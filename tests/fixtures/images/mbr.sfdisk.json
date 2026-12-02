@@ -1,0 +1,33 @@
+{
+   "partitiontable": {
+      "label": "dos",
+      "id": "0x0deadbee",
+      "device": "mbr.raw",
+      "unit": "sectors",
+      "grain": "512",
+      "sectorsize": 512,
+      "partitions": [
+         {
+            "node": "mbr.raw1",
+            "start": 2048,
+            "size": 1024,
+            "type": "83"
+         },{
+            "node": "mbr.raw2",
+            "start": 3072,
+            "size": 5120,
+            "type": "5"
+         },{
+            "node": "mbr.raw5",
+            "start": 3080,
+            "size": 3000,
+            "type": "83"
+         },{
+            "node": "mbr.raw6",
+            "start": 6144,
+            "size": 2048,
+            "type": "7"
+         }
+      ]
+   }
+}

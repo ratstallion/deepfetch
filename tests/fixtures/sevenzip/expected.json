@@ -1,0 +1,2352 @@
+{
+ "aes-copy.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "+",
+    "Method": "Copy 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "23408",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   }
+  ]
+ },
+ "aes-he.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9456",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "aes.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9456",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "+",
+    "Method": "LZMA2:48k 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "anti.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Anti": "-",
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-12-01 09:51:21.6006068",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Anti": "+",
+    "Attributes": "",
+    "Block": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "",
+    "Packed Size": "0",
+    "Path": "tree/b.bin",
+    "Size": "0"
+   }
+  ]
+ },
+ "bcj-deflate.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "BCJ Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9343",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "bcj2.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "BCJ2 LZMA:14 LZMA:14 LZMA:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8106",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "bzip2.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "10854",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "copy.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "Copy",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "23400",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "1",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "Copy",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9000",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "2",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "Copy",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "800",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "3",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "Copy",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "3500",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "4",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "Copy",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "800",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "5",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "Copy",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "240",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "deep.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "deep",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "83615E4E",
+    "Encrypted": "-",
+    "Method": "LZMA2:3m",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "643",
+    "Path": "deep/0-big.txt",
+    "Size": "2097152",
+    "sha256": "b0397b46a45232f8c866c59141469d59ae5d7c7e8c5b36184bbdc36c9e8d80af"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "C36C55CA",
+    "Encrypted": "-",
+    "Method": "LZMA2:3m",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "deep/1-last.txt",
+    "Size": "8",
+    "sha256": "00df70a2ec5a8bfe4e68d00aba75792b839ea84aa70aa1dd4dfe0e7116e253cc"
+   }
+  ]
+ },
+ "deflate.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "11169",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "Deflate",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "deflate64.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "Deflate64",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "11179",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "Deflate64",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "Deflate64",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "Deflate64",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "Deflate64",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "Deflate64",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "delta-bzip2.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "Delta:2 BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "11340",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "Delta:2 BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "Delta:2 BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "Delta:2 BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "Delta:2 BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "Delta:2 BZip2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "delta-lzma2.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "Delta:4 LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "10037",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "Delta:4 LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "Delta:4 LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "Delta:4 LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "Delta:4 LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "Delta:4 LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "empties.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   }
+  ]
+ },
+ "filter-ARM.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "ARM LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8465",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-ARM64.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "ARM64 LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8444",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-ARMT.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "ARMT LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8077",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-BCJ.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "BCJ LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8120",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-IA64.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "IA64 LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8091",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-PPC.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "PPC LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8534",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-RISCV.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "RISCV LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8089",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "filter-SPARC.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "prog",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "738ADAD7",
+    "Encrypted": "-",
+    "Method": "SPARC LZMA2:14",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "8086",
+    "Path": "prog/prog.exe",
+    "Size": "16380",
+    "sha256": "d717e7518bd200232250e7f4c0ff9be55ec503f8baed36a23af19b914865f980"
+   }
+  ]
+ },
+ "links.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "links",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A lrwxrwxrwx",
+    "Block": "0",
+    "CRC": "00A4BA49",
+    "Encrypted": "-",
+    "Method": "LZMA2:12",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "21",
+    "Path": "links/link.txt",
+    "Size": "10",
+    "sha256": "199b3badd968634ea14e351d1134ada738894a90a2efa66983101ece99a33572"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "869AD78B",
+    "Encrypted": "-",
+    "Method": "LZMA2:12",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "links/target.txt",
+    "Size": "7",
+    "sha256": "c97ecfda4d205190b973232dcfdb0c29748521c2534dd866bcc782f30b086738"
+   }
+  ]
+ },
+ "lzma.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "LZMA:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9447",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "LZMA:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "LZMA:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "LZMA:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "LZMA:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "LZMA:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "lzma2-nonsolid.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "267",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "1",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9004",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "2",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "34",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "3",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "37",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "4",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "29",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "5",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "21",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "lzma2-solid.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9454",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "multi.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "9383",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "1",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "58",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "1",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "2",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "37",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "2",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "LZMA2:48k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "nested.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "F5258D79",
+    "Encrypted": "-",
+    "Method": "LZMA2:12k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "10241",
+    "Path": "inner.7z",
+    "Size": "9742",
+    "sha256": "c722e4e5d7d33b4a182af3bb145922cab37e24a4d8446018944a99adb0904fce"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "EDE5FBA0",
+    "Encrypted": "-",
+    "Method": "LZMA2:12k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "inner.zip",
+    "Size": "502",
+    "sha256": "a0246f7af8f72a13acc6408db0fd1c645236ba64efa48cfc02fa0a033b692b97"
+   }
+  ]
+ },
+ "ppmd.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/café",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/emptydir",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub",
+    "Size": "0"
+   },
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/sub/deeper",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "tree/empty.txt",
+    "Size": "0",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Encrypted": "-",
+    "Method": "PPMD:o6:mem20",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "10287",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "95F409F0",
+    "Encrypted": "-",
+    "Method": "PPMD:o6:mem20",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/b.bin",
+    "Size": "9000",
+    "sha256": "cf0bb0c494da7a9fe92631257aa4f1ac87cb671e7477ecf774675a86dcc1fa01"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "047F4188",
+    "Encrypted": "-",
+    "Method": "PPMD:o6:mem20",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/café/naïve.txt",
+    "Size": "800",
+    "sha256": "5c48c2a7b3cdd401591979213dc50cb8448351b12bd639a1d2c4437260607cd7"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "920190BC",
+    "Encrypted": "-",
+    "Method": "PPMD:o6:mem20",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/sub/deeper/c.txt",
+    "Size": "3500",
+    "sha256": "7e08eedee2d02f282e9eeb1f1fab18d017a307b63de2947467568382f80f6f6e"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "1BF2D84C",
+    "Encrypted": "-",
+    "Method": "PPMD:o6:mem20",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/日本語.txt",
+    "Size": "800",
+    "sha256": "62781de57d59b1b1d04e692911651aaa60b9477165cb46a54010cb600837915c"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "E6A8F5EE",
+    "Encrypted": "-",
+    "Method": "PPMD:o6:mem20",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "tree/🎉.txt",
+    "Size": "240",
+    "sha256": "d21a8c207aa2bd07049243a3d24b76bfbe770aecee050e3e8ff6c8a042e7ec35"
+   }
+  ]
+ },
+ "times.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Accessed": "2026-01-02 03:04:05.0000000",
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "04AC7F08",
+    "Created": "2026-12-01 09:51:20.8652086",
+    "Encrypted": "-",
+    "Method": "LZMA2:24k",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "267",
+    "Path": "tree/a.txt",
+    "Size": "23400",
+    "sha256": "a98db287655cb2112043767d9d9800cc35a9895c78d03f6f5b4dee1ae33429ff"
+   }
+  ]
+ }
+}

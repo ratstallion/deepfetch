@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): a pointer or Member key that one release writes, every later release reads and fetches (see [CONTRIBUTING.md](CONTRIBUTING.md)). Each release's full behaviour is in [docs/spec/](docs/spec/).
+
+## Unreleased
+
+## 1.0.0 - 2026-12-03
+
+The first stable release: pointers, Member keys and Manifests written by 1.0 are read by every later release (see [docs/guide.md](docs/guide.md#compatibility)).
+
+### Added
+- Virtual disks: VHD (fixed and dynamic), VHDX, and VMDK (monolithic sparse and streamOptimized), also inside an OVA, read as the media they hold.
+- Bare xz, bzip2 and Zstandard streams scan as one file, or as the tar inside.
+- Split raw Images and byte-split zips (`disk.dd.001`, `dump.zip.001`) are found from their first object, as E01 segments are.
+- `tests/fuzz.py`, a mutation fuzzer over every format.
+
+### Fixed
+- Found by fuzzing: a Stored zip Member whose sizes differ raised a bare ValueError; a VMDK with a huge grain size could exhaust memory. Both raise InvalidArchive, and virtual disk reads are capped at 8 MiB.
+
+### Changed
+- Stored ranges over 32 MiB read as 8 MiB pieces, 4 at a time, and E01 reads load 3 runs ahead: large files read 3 to 5 times faster from S3.
+- LZNT1 and XPRESS decode about twice as fast.
+- A tar scan reads 3 windows ahead while headers follow on: a tar of small files (an iOS file system extraction) scans 2.4 times faster from S3.
+
+## 0.9.0
+
+### Added
+- File metadata on every record (`record.meta()`): modified, accessed, changed and created times at their stored precision and zone, owner, mode and attributes; NTFS `$FILE_NAME` times.
+- E01 and Ex01 scans report the stored media hashes and acquisition fields (`header.image`).
+- Deleted files from NTFS, FAT and exFAT with `deleted=True`.
+- `Client.walk` and `deepfetch ls`: everything at every depth. `detect_format`, `NotAnArchive`, `path` and `size` on every record.
+- NTFS lists a hard-linked file once per name.
+
+### Changed
+- Manifests are format version 3; versions 1 and 2 still read. `read_manifest` returns a Scan.
+- Decoding runs in worker threads; SyncClient batches records and pieces; many scans make far fewer requests (see docs/spec/0.9.md).
+
+### Fixed
+- An EWF run of zeroed chunks could decode gigabytes into memory.
+- A zip `ux` extra field hid every extra field after it.
+- Ten other findings of an adversarial review, each with a test.
+
+## 0.8.0
+- 7z Archives, Ex01 Images, FAT, exFAT and ext2/3/4 Filesystems, NTFS named streams and CompactOS (WOF) files, Brotli zip Members.
+
+## 0.7.0
+- LZNT1-compressed NTFS files.
+
+## 0.6.0
+- Encrypted zip Members: ZipCrypto and WinZip AES.
+
+## 0.5.0
+- Disk Images: E01 and raw, MBR and GPT partition tables, NTFS.
+
+## 0.4.0
+- Nested Archives, tar, gzip, and seek checkpoints for tar inside compressed streams.
+
+## 0.3.0
+- Split zip Archives, spanned and byte-split.
+
+## 0.2.0
+- Deflate64, BZIP2, LZMA, XZ and Zstandard zip Members.
+
+## 0.1.0
+- Manifests of zip Archives in S3, and fetches of single Members from a self-contained pointer.

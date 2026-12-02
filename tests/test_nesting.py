@@ -1,0 +1,377 @@
+"""Nested Archives end to end: zip in zip, tar, tar.gz, gzip, tar in zip, zip in tar."""
+
+import gzip
+import io
+import random
+import tarfile
+import zipfile
+
+import pytest
+
+from deepfetch import Client, DiscardLimitExceeded, read_manifest
+
+import zipfix
+from memory import MemoryReader
+
+INNER = {
+    "a.txt": b"alpha " * 3000,
+    "b.bin": random.Random(7).randbytes(20_000),
+    "empty": b"",
+}
+
+
+def tar_of(members: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime = len(data), 1_700_000_000
+            tf.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+async def scan_all(client, scan):
+    return {r.name: scan.pointer(r) async for r in scan}
+
+
+async def fetch_all(client, ptrs):
+    return {n: await client.fetch(p) for n, p in ptrs.items()}
+
+
+@pytest.mark.parametrize("outer", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED], ids=["stored", "deflate"])
+async def test_zip_in_zip(outer):
+    inner = zipfix.make(INNER.items(), compression=zipfile.ZIP_DEFLATED)
+    reader = MemoryReader()
+    reader.put(zipfix.make([("inner.zip", inner), ("x.txt", b"x")], compression=outer))
+    async with Client(reader) as client:
+        top = await scan_all(client, await client.scan("b", "a.zip"))
+        scan = await client.scan_member(top["inner.zip"])
+        assert scan.header.container_type == "zip" and len(scan.header.prefix) == 1
+        ptrs = await scan_all(client, scan)
+        assert await fetch_all(client, ptrs) == INNER
+        assert await client.fetch(ptrs["a.txt"], first=10) == INNER["a.txt"][:10]
+        if outer == zipfile.ZIP_STORED:
+            # A Stored Member inside a Stored Member: one GET once the outer header is cached.
+            reader.calls.clear()
+            await client.fetch(ptrs["b.bin"])
+            assert len(reader.gets()) == 1
+
+
+async def test_plain_tar_and_its_manifest():
+    reader = MemoryReader()
+    reader.put(tar_of(INNER), key="a.tar")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "a.tar")
+        assert scan.header.container_type == "tar" and scan.header.member_count is None
+        out = io.BytesIO()
+        await client.write_manifest(scan, out)
+        header, records = await read_manifest(io.BytesIO(out.getvalue()))
+        ptrs = {r.name: (await client.scan("b", "a.tar")).pointer(r) async for r in records}
+        assert await fetch_all(client, ptrs) == INNER
+
+
+async def test_tar_gz_scans_through_the_gzip_layer():
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of(INNER)), key="a.tar.gz")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "a.tar.gz")
+        assert scan.header.container_type == "tar"
+        assert [type(layer).__name__ for layer in scan.header.prefix] == ["GzipLayer"]
+        ptrs = await scan_all(client, scan)
+        assert await fetch_all(client, ptrs) == INNER
+
+
+async def test_gzip_without_tar_is_one_record():
+    reader = MemoryReader()
+    data = b"log line\n" * 10_000
+    buf = io.BytesIO()
+    with gzip.GzipFile("app.log", "wb", fileobj=buf, mtime=1_700_000_000) as f:
+        f.write(data)
+    reader.put(buf.getvalue() + gzip.compress(b"more\n"), key="app.log.gz")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "app.log.gz")
+        records = [r async for r in scan]
+        assert scan.header.container_type == "gzip"
+        assert [(r.name, r.mtime) for r in records] == [("app.log", "2023-11-14T22:13:20Z")]
+        p = scan.pointer(records[0])
+        assert await client.fetch(p) == data + b"more\n"
+        assert await client.fetch(p, first=5) == b"log l"
+
+
+@pytest.mark.parametrize("outer", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED], ids=["stored", "deflate"])
+async def test_tar_in_zip_and_zip_in_tar(outer):
+    reader = MemoryReader()
+    reader.put(zipfix.make([("t.tar", tar_of(INNER))], compression=outer))
+    inner_zip = zipfix.make(INNER.items(), compression=zipfile.ZIP_DEFLATED)
+    reader.put(tar_of({"z.zip": inner_zip}), key="z.tar")
+    async with Client(reader) as client:
+        top = await scan_all(client, await client.scan("b", "a.zip"))
+        ptrs = await scan_all(client, await client.scan_member(top["t.tar"]))
+        assert await fetch_all(client, ptrs) == INNER
+        top = await scan_all(client, await client.scan("b", "z.tar"))
+        ptrs = await scan_all(client, await client.scan_member(top["z.zip"]))
+        assert await fetch_all(client, ptrs) == INNER
+
+
+async def test_discard_limit_guards_reads_deep_in_compressed_bytes():
+    big = {"first": random.Random(1).randbytes(300_000), "last": b"the end"}
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of(big)), key="a.tar.gz")
+    async with Client(reader) as client:
+        ptrs = await scan_all(client, await client.scan("b", "a.tar.gz"))
+        with pytest.raises(DiscardLimitExceeded) as e:
+            await client.fetch(ptrs["last"], discard_limit=100_000)
+        assert e.value.discard > 300_000
+        assert await client.fetch(ptrs["last"], discard_limit=None) == b"the end"
+        assert await client.fetch(ptrs["last"]) == b"the end"  # under the 64 MiB default
+    async with Client(reader, discard_limit=100_000) as client:
+        with pytest.raises(DiscardLimitExceeded):
+            await client.fetch(ptrs["last"])  # the Client's limit is every call's default
+        assert await client.fetch(ptrs["last"], discard_limit=None) == b"the end"
+
+
+async def test_undetectable_bytes_raise_not_an_archive():
+    from deepfetch import InvalidArchive, NotAnArchive
+
+    reader = MemoryReader()
+    reader.put(b"neither zip nor tar nor gzip" * 40, key="x.bin")
+    async with Client(reader) as client:
+        with pytest.raises(NotAnArchive, match="no format deepfetch reads"):
+            await client.scan("b", "x.bin")
+    assert issubclass(NotAnArchive, InvalidArchive)
+
+
+async def test_a_compressed_file_that_is_no_archive_is_decoded_once():
+    """Only the first 2 KiB are decoded: no zip probe decodes the whole Member
+    for its tail, unless the head starts like a zip or an executable."""
+    from deepfetch import NotAnArchive
+
+    reader = MemoryReader()
+    text = b"".join(b"line %d of a log file\n" % i for i in range(200_000))
+    reader.put(zipfix.make([("app.log", text)], compression=zipfile.ZIP_DEFLATED))
+    async with Client(reader) as client:
+        top = await scan_all(client, await client.scan("b", "a.zip"))
+        before = len(reader.gets())
+        with pytest.raises(NotAnArchive):
+            await client.scan_member(top["app.log"])
+        assert len(reader.gets()) - before == 1
+
+
+def test_cli_manifest_of_a_member(tmp_path, capsysbinary):
+    from deepfetch.cli import main
+
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "a.zip").write_bytes(zipfix.make([("t.tar", tar_of(INNER))]))
+    out = tmp_path / "m.jsonl"
+    assert main(["--local", str(tmp_path), "manifest", "s3://b/a.zip", "-o", str(out)]) == 0
+    capsysbinary.readouterr()
+    main(["manifest", "pointers", str(out)])
+    (tar_pointer,) = capsysbinary.readouterr().out.decode().split()
+    assert main(["--local", str(tmp_path), "manifest", tar_pointer, "-o", str(out)]) == 0
+    capsysbinary.readouterr()
+    main(["manifest", "pointers", str(out)])
+    pointers = capsysbinary.readouterr().out.decode().split()
+    assert main(["--local", str(tmp_path), "fetch", pointers[0]]) == 0
+    assert capsysbinary.readouterr().out == INNER["a.txt"]
+
+
+def _mixed(n: int, seed: int) -> bytes:
+    """Text with random stretches, so zlib emits byte-aligned stored blocks often."""
+    rnd = random.Random(seed)
+    out = bytearray()
+    while len(out) < n:
+        out += b"line of text %d\n" % rnd.randrange(1000) * rnd.randrange(50, 500)
+        out += rnd.randbytes(rnd.randrange(20_000, 40_000))
+    return bytes(out[:n])
+
+
+@pytest.mark.parametrize("wrap", ["tar.gz", "tar in deflate zip"])
+async def test_checkpoints_let_deep_reads_skip_the_start(tmp_path, monkeypatch, wrap):
+    from deepfetch import CorruptData, LocalReader, RecordingReader, checkpoint
+
+    if checkpoint.libz() is None:
+        pytest.skip("no loadable libz (Windows)")
+    monkeypatch.setattr(checkpoint, "SPACING", 64 << 10)
+    members = {f"m{i}.bin": _mixed(150_000, i) for i in range(12)}
+    tar = tar_of(members)
+    (tmp_path / "b").mkdir()
+    if wrap == "tar.gz":
+        (tmp_path / "b" / "a").write_bytes(gzip.compress(tar))
+    else:
+        (tmp_path / "b" / "a").write_bytes(zipfix.make([("t.tar", tar)], compression=zipfile.ZIP_DEFLATED))
+    reader = RecordingReader(LocalReader(tmp_path))
+    async with Client(reader) as client:
+        scan = await client.scan("b", "a", checkpoints="s3://b/a.dfi")
+        if wrap != "tar.gz":
+            top = await scan_all(client, scan)
+            scan = await client.scan_member(top["t.tar"], checkpoints="s3://b/a.dfi")
+        records = [r async for r in scan]
+        ptrs = {r.name: scan.pointer(r) for r in records}
+        assert sum(r.seek is not None for r in records) >= 6
+    async with Client(reader) as client:
+        # 1.6 MB into the stream, yet a 200 KB discard limit is enough from a checkpoint.
+        assert await client.fetch(ptrs["m11.bin"], discard_limit=200_000) == members["m11.bin"]
+        assert {n: await client.fetch(p) for n, p in ptrs.items()} == members
+    index = tmp_path / "b" / "a.dfi"
+    index.write_bytes(bytes(b ^ 0xFF for b in index.read_bytes()))
+    async with Client(reader) as client:
+        with pytest.raises(CorruptData, match="index"):
+            await client.fetch(ptrs["m11.bin"])
+
+
+# Regressions from the review of the nesting build.
+
+
+def _pax_tar(records: dict[str, str], data: bytes = b"x") -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        info = tarfile.TarInfo("a")
+        info.size, info.pax_headers = len(data), records
+        tf.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+async def test_hostile_pax_size_raises():
+    from deepfetch import InvalidArchive
+
+    reader = MemoryReader()
+    reader.put(_pax_tar({"size": "-1536"}), key="a.tar")
+    async with Client(reader) as client:
+        with pytest.raises(InvalidArchive):
+            [r async for r in await client.scan("b", "a.tar")]
+
+
+async def test_a_pax_time_that_is_not_a_number_falls_back_to_the_header():
+    reader = MemoryReader()
+    reader.put(_pax_tar({"mtime": "inf", "atime": "x"}), key="a.tar")
+    async with Client(reader) as client:
+        [r] = [r async for r in await client.scan("b", "a.tar")]
+    assert r.mtime == "1970-01-01T00:00:00Z" and r.atime is None
+
+
+async def test_stray_end_record_in_a_tar_falls_back_to_tar():
+    reader = MemoryReader()
+    reader.put(tar_of({"a.txt": b"a", "fw.bin": b"\0" * 100 + b"PK\x05\x06" + b"\xff" * 18}), key="a.tar")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "a.tar")
+        assert scan.header.container_type == "tar"
+        assert [r.name async for r in scan] == ["a.txt", "fw.bin"]
+
+
+async def test_gzip_member_of_unknown_size_is_detected():
+    reader = MemoryReader()
+    reader.put(gzip.compress(gzip.compress(tar_of(INNER))), key="a.gz")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "a.gz")
+        (record,) = [r async for r in scan]
+        inner = await client.scan_member(scan.pointer(record))
+        assert inner.header.container_type == "tar"
+        ptrs = await scan_all(client, inner)
+        assert await fetch_all(client, ptrs) == INNER
+
+
+async def test_zip_behind_a_stub_reads_its_head_from_the_tail():
+    reader = MemoryReader()
+    reader.put(b"#!stub\n" + zipfix.make(INNER.items()), key="s.zip")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "s.zip")
+        assert scan.header.container_type == "zip"
+    assert len(reader.gets()) == 1
+
+
+async def test_bad_checkpoints_argument_raises_at_scan():
+    reader = MemoryReader()
+    reader.put(tar_of(INNER), key="a.tar")
+    async with Client(reader) as client:
+        with pytest.raises((ValueError, TypeError)):
+            await client.scan("b", "a.tar", checkpoints="not-a-url")
+
+
+async def test_truncated_tar_gz_with_checkpoints_raises(tmp_path):
+    from deepfetch import CorruptData, LocalReader, checkpoint
+
+    if checkpoint.libz() is None:
+        pytest.skip("no loadable libz (Windows)")
+    (tmp_path / "b").mkdir()
+    data = gzip.compress(tar_of({f"m{i}": _mixed(50_000, i) for i in range(10)}))
+    (tmp_path / "b" / "a.tgz").write_bytes(data[: len(data) // 2])
+    async with Client(LocalReader(tmp_path)) as client:
+        with pytest.raises(CorruptData):
+            [r async for r in await client.scan("b", "a.tgz", checkpoints="s3://b/a.dfi")]
+
+
+async def test_walk_enters_every_archive_by_its_bytes_not_its_name():
+    from deepfetch import SyncClient
+
+    inner = zipfix.make(INNER.items(), compression=zipfile.ZIP_DEFLATED)
+    tgz = gzip.compress(tar_of({"report.dat": inner, "notes.txt": b"PK but not a zip " * 100}))
+    reader = MemoryReader()
+    reader.put(zipfix.make([("bundle.tgz", tgz), ("x.txt", b"x")], compression=zipfile.ZIP_DEFLATED))
+    want = ["bundle.tgz", "bundle.tgz/report.dat", "bundle.tgz/report.dat/a.txt", "bundle.tgz/report.dat/b.bin",
+            "bundle.tgz/report.dat/empty", "bundle.tgz/notes.txt", "x.txt"]
+    async with Client(reader) as client:
+        walked = [(path, pointer) async for path, _, pointer in client.walk("b", "a.zip")]
+        assert [p for p, _ in walked] == want
+        assert await client.fetch(dict(walked)["bundle.tgz/report.dat/a.txt"]) == INNER["a.txt"]
+        flat = [path async for path, _, _ in client.walk("b", "a.zip", nested=False)]
+        assert flat == ["bundle.tgz", "x.txt"]
+    with SyncClient(reader) as client:
+        assert [path for path, _, _ in client.walk("b", "a.zip")] == want
+
+
+async def test_walk_stops_at_its_depth_and_closes_its_tasks(monkeypatch):
+    import asyncio
+
+    import deepfetch.client
+
+    monkeypatch.setattr(deepfetch.client, "WALK_DEPTH", 2)
+    c = zipfix.make([("f.txt", b"f")])
+    b = zipfix.make([("c.zip", c)])
+    reader = MemoryReader()
+    reader.put(zipfix.make([("b.zip", b)] + [(f"x{i}.txt", b"x") for i in range(40)]))
+    async with Client(reader) as client:
+        paths = [p async for p, _, _ in client.walk("b", "a.zip")]
+        assert paths[:2] == ["b.zip", "b.zip/c.zip"] and "b.zip/c.zip/f.txt" not in paths
+        walk = client.walk("b", "a.zip")
+        async for _ in walk:
+            break
+        await walk.aclose()
+        left = [t for t in asyncio.all_tasks() if "inside" in repr(t.get_coro()) and not t.done()]
+        assert left == []
+
+
+def _compress(method: str, data: bytes) -> bytes:
+    import bz2
+    import lzma
+
+    if method == "xz":
+        return lzma.compress(data)
+    if method == "bzip2":
+        half = len(data) // 2  # two streams back to back, as pbzip2 writes
+        return bz2.compress(data[:half]) + bz2.compress(data[half:])
+    from deepfetch.decode import _zstd_module
+
+    zstd = _zstd_module()
+    return zstd.compress(data[:1000]) + zstd.compress(data[1000:])  # two frames
+
+
+@pytest.mark.parametrize("method", ["xz", "bzip2", "zstd"])
+async def test_bare_compressed_streams_scan_as_one_file_or_as_their_tar(method):
+    from deepfetch import StreamRecord, detect_format
+
+    text = b"".join(b"line %d\n" % i for i in range(50_000))
+    reader = MemoryReader()
+    reader.put(_compress(method, text), key="log")
+    reader.put(_compress(method, tar_of(INNER)), key="t")
+    reader.put(zipfix.make([("inner.dat", _compress(method, text))]), key="z.zip")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "log")
+        [record] = [r async for r in scan]
+        assert isinstance(record, StreamRecord) and record.method == method
+        assert await client.fetch(scan.pointer(record)) == text
+        assert detect_format(_compress(method, text)[:2048]) == method
+        scan = await client.scan("b", "t")
+        assert scan.header.container_type == "tar"
+        assert await fetch_all(client, await scan_all(client, scan)) == INNER
+        walked = {p: ptr async for p, _, ptr in client.walk("b", "z.zip")}
+        assert await client.fetch(walked["inner.dat"]) == text and list(walked) == ["inner.dat"]

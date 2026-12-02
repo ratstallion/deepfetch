@@ -1,0 +1,951 @@
+"""The async core: scan an Archive into Manifest records, fetch Members from pointers.
+
+Format-neutral by design (ADR 0007): the client walks a pointer's Layers, and each
+format's Container turns the bytes above it into the bytes of one Layer. Mounted
+Containers are cached, so a worker reads each Container's metadata once.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import bisect
+import contextlib
+import hashlib
+import itertools
+import tarfile
+from collections import OrderedDict, deque
+from typing import AsyncIterator, BinaryIO, Mapping, Sequence
+
+from . import __version__
+from . import manifest as _manifest
+from .decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
+from .errors import DeepfetchError, InvalidArchive, NotAnArchive, ObjectChanged
+from .gzip import MAGIC as GZIP_MAGIC
+from .gzip import GzipContainer, gzip_record
+from .stream import StreamContainer, stream_method, stream_record
+from .vdisk import vdisk_kind
+from .models import (
+    MANIFEST_FORMAT_VERSION,
+    EwfLayer,
+    EwfRecord,
+    ExtLayer,
+    FatLayer,
+    PartitionLayer,
+    GzipLayer,
+    ImageFacts,
+    Layer,
+    ManifestHeader,
+    MemberPointer,
+    NtfsLayer,
+    Record,
+    Seek,
+    SevenZipLayer,
+    SourceObject,
+    SourceSeries,
+    StreamLayer,
+    TarLayer,
+    VdiskLayer,
+    VdiskRecord,
+    ZipLayer,
+    make_series,
+    pointer_for,
+)
+from .source import UNBOUNDED, DecodedSource, read_all
+from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink
+from .tar import TarContainer, scan_tar
+from .zip import NotZip, Parts, ZipContainer, scan_zip
+
+# The default most bytes one fetch may decode and discard to reach its start
+# ("Decide what a read inside compressed bytes may cost").
+DISCARD_LIMIT = 64 << 20
+WALK_DEPTH = 32  # most Layers a walk enters
+MOUNT_CACHE_BYTES = 512 << 20  # most bytes the caches of mounted Containers hold together
+
+
+class _Default:
+    """The default of a per-call argument whose value the Client holds."""
+
+    def __repr__(self) -> str:
+        return "DEFAULT"
+
+
+DEFAULT = _Default()
+
+
+_EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
+_7Z_SIGNATURE = b"7z\xbc\xaf\x27\x1c"
+_EWF2_SIGNATURE = b"EVF2\r\n\x81\x00"  # Ex01 (ADR 0014)
+_EWF_LOGICAL = (b"LVF\x09\x0d\x0a\xff\x00", b"LEF2\r\n\x81\x00")  # L01 and Lx01, not read
+
+
+class Scan:
+    """One Archive's Manifest as it streams: `header` now, records as you iterate.
+    A scan and a Manifest read both give one.
+
+    Iterate once: a second iteration raises RuntimeError. Records come out in the
+    Archive's own order.
+    """
+
+    def __init__(self, header: ManifestHeader, records: AsyncIterator[Record]) -> None:
+        self.header = header
+        self._records = records
+        self._iterated = False
+
+    def __aiter__(self) -> AsyncIterator[Record]:
+        if self._iterated:
+            raise RuntimeError("a Scan iterates once; scan again, or write a Manifest and read it back")
+        self._iterated = True
+        return self._records
+
+    async def __aenter__(self) -> Scan:
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        """Stop the scan: cancels reads still in flight and aborts a checkpoint index
+        upload. Call it, or use `async with`, when you stop iterating before the end."""
+        await self._records.aclose()
+
+    def pointer(self, record: Record) -> MemberPointer:
+        return pointer_for(self.header, record)
+
+
+class Client:
+    """Scans Archives and fetches Members through one ObjectReader.
+
+    With no reader, an ObstoreReader is built from the AWS_* environment variables,
+    and `store_kwargs` go to each per-bucket S3Store, for example `endpoint=`,
+    `access_key_id=`, `secret_access_key=` and `client_options={"allow_http": True}`
+    for MinIO. The writer defaults to the reader when the reader can also upload.
+    `discard_limit` is the default for every fetch and stream (see `fetch`).
+    `decoders` maps compression method codes to decoder factories and overrides
+    the built-ins (ADR 0006).
+    """
+
+    def __init__(
+        self,
+        reader: ObjectReader | None = None,
+        *,
+        writer: ObjectWriter | None = None,
+        decoders: Mapping[int, DecoderFactory] | None = None,
+        mount_cache_size: int = 256,
+        discard_limit: int | None = DISCARD_LIMIT,
+        **store_kwargs,
+    ) -> None:
+        if reader is None:
+            from .storage.obstore import ObstoreReader
+
+            reader = ObstoreReader(**store_kwargs)
+        elif store_kwargs:
+            raise TypeError("store keyword arguments apply only when deepfetch builds the reader")
+        self.reader = reader
+        self.writer = writer if writer is not None else (reader if isinstance(reader, ObjectWriter) else None)
+        self._decoders = dict(decoders or {})
+        self.discard_limit = discard_limit
+        # Mounted Containers keyed by (source, Layers above, format), least recently used first.
+        self._mounted: OrderedDict[tuple, object] = OrderedDict()
+        self._mount_cache_size = mount_cache_size
+
+    async def __aenter__(self) -> Client:
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        close = getattr(self.reader, "close", None)
+        if close is not None:
+            result = close()
+            if hasattr(result, "__await__"):
+                await result
+        self._mounted.clear()
+
+    # Scan
+
+    async def scan(
+        self,
+        bucket: str,
+        key: str | Sequence[str],
+        *,
+        version_id: str | None = None,
+        chunk_size: int = 8 << 20,
+        concurrency: int = 4,
+        checkpoints: str | None = None,
+        password: str | bytes | None = None,
+        deleted: bool = False,
+    ) -> Scan:
+        """HEAD the Archive, detect its format, and return a Scan of its Members.
+
+        `key` is one object, or the Parts of a split zip or raw Image in order. A key
+        ending in `.001` or `.000` (any number of digits) is the first of a split set:
+        the following numbers are found next to it, up to the first that is missing. A single key
+        whose end record names disk N above 0 is a spanned Archive: deepfetch HEADs
+        its Parts `.z01` to `.zN` next to it ("Decide how a caller names an
+        Archive's Parts"). `checkpoints` is an `s3://bucket/key` for the seek
+        checkpoint index of a tar inside gzip (ADR 0009). `password` decrypts a 7z
+        end header packed with 7zAES; the Scan does not keep it. `deleted` also
+        lists the deleted files an NTFS or FAT Filesystem still records (ADR 0017).
+        """
+        self._check_checkpoints(checkpoints)
+        discover = isinstance(key, str)
+        if discover:
+            source = (await self._head(bucket, key, version_id),)
+            if version_id is None and _NUMBERED.search(key) and int(_NUMBERED.search(key).group(1)) <= 1:
+                source = await self._numbered_parts(source[0])
+        else:
+            if version_id is not None:
+                raise ValueError("version_id pins one object; it does not apply to several Parts")
+            if not key:
+                raise ValueError("scan needs at least one key")
+            source = tuple(await asyncio.gather(*(self._head(bucket, k) for k in key)))
+        return await self._scan(source, (), Parts(self.reader, source), discover=discover,
+                                chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
+                                password=_password(password), deleted=deleted)
+
+    async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool = True, concurrency: int = 16,
+                   password: str | bytes | None = None,
+                   deleted: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+        """Every record of an object and of what it holds, as (path, record, pointer).
+        The path joins each level's record path with `/`, such as
+        `partition2/Users/a/b.zip/c.txt`. A record that holds more comes before the
+        records inside it.
+
+        Partitions are always scanned. With `nested`, each file whose first 2 KiB name
+        a format deepfetch reads is scanned too, at one small GET per file, up to
+        `concurrency` at a time. A file that turns out not to be an Archive, or that
+        deepfetch cannot open (encrypted with no password, an unsupported method,
+        corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
+        Layers, so a zip that contains itself ends."""
+        scan = await self.scan(bucket, key, password=password, deleted=deleted)
+        async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, deleted)) as items:
+            async for item in items:
+                yield item
+
+    async def _walk(self, scan: Scan, base: str, nested: bool, concurrency: int,
+                    password, deleted: bool) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+        async def inside(record: Record, pointer: MemberPointer) -> Scan | None:
+            if len(pointer.layers) >= WALK_DEPTH:
+                return None
+            try:
+                if record.kind == "file" and nested and record.size != 0:
+                    if detect_format(await self.fetch(pointer, first=2048, password=password)) is None:
+                        return None
+                elif record.kind != "container":
+                    return None
+                return await self.scan_member(pointer, password=password, deleted=deleted)
+            except ObjectChanged:
+                raise
+            except DeepfetchError:
+                return None
+
+        pending: deque[tuple[str, Record, MemberPointer, asyncio.Future]] = deque()
+        try:
+            async with scan:
+                async for record in scan:
+                    pointer = scan.pointer(record)
+                    path = f"{base}/{record.path}" if base and record.path else base or record.path
+                    pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer))))
+                    while len(pending) >= concurrency:
+                        async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
+                                                                      password, deleted)) as items:
+                            async for item in items:
+                                yield item
+            while pending:
+                async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
+                                                              password, deleted)) as items:
+                    async for item in items:
+                        yield item
+        finally:
+            for *_, task in pending:
+                task.cancel()
+            await asyncio.gather(*(task for *_, task in pending), return_exceptions=True)
+
+    async def _walk_one(self, item, nested: bool, concurrency: int, password, deleted: bool):
+        path, record, pointer, task = item
+        inner = await task
+        yield path, record, pointer
+        if inner is not None:
+            async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, deleted)) as subs:
+                async for sub in subs:
+                    yield sub
+
+    async def scan_member(self, pointer: MemberPointer | str, *, chunk_size: int = 8 << 20, concurrency: int = 4,
+                          checkpoints: str | None = None, password: str | bytes | None = None,
+                          deleted: bool = False) -> Scan:
+        """Scan the Archive that a Member holds ("Decide how a caller scans inside a
+        Member"). The Scan's records point through the Member's Layers. `password`
+        decrypts every encrypted Layer on the way; fetches of the records need it too.
+        `deleted` is as for `scan`."""
+        pointer = as_pointer(pointer)
+        self._check_checkpoints(checkpoints)
+        password = _password(password)
+        parent = self._opened(_root(pointer), pointer.layers, password=password)
+        return await self._scan(pointer.source, pointer.layers, parent, discover=False, series=pointer.series,
+                                chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
+                                password=password, deleted=deleted)
+
+    def _check_checkpoints(self, checkpoints: str | None) -> None:
+        """Raise now, not at the first record, when `checkpoints=` cannot be honored."""
+        if checkpoints is None:
+            return
+        parse_s3_url(checkpoints)
+        if self.writer is None:
+            raise TypeError("this reader cannot upload a checkpoint index; pass writer= to Client")
+        from . import checkpoint
+
+        if checkpoint.libz() is None:
+            raise ValueError("building seek checkpoints needs a loadable libz (Linux or macOS)")
+
+    async def _head(self, bucket: str, key: str, version_id: str | None = None) -> SourceObject:
+        info = await self.reader.head(bucket, key, version_id)
+        return SourceObject(bucket=bucket, key=key, etag=info.etag, version_id=info.version_id, size=info.size)
+
+    async def _spanned_parts(self, last: SourceObject, disk: int) -> tuple[SourceObject, ...]:
+        """The Parts of a spanned Archive whose end record, in `last`, is on `disk`."""
+        if not last.key.lower().endswith(".zip"):
+            raise InvalidArchive(
+                f"s3://{last.bucket}/{last.key} is the last of {disk + 1} Parts but does not end in .zip; "
+                "pass every Part to scan() in order")
+        stem = last.key[:-4]
+        names = [f"{stem}.z{n:02d}" for n in range(1, disk + 1)]
+        limit = asyncio.Semaphore(16)  # a hostile disk number must not open thousands of requests at once
+
+        async def head(k: str) -> SourceObject:
+            async with limit:
+                return await self._head(last.bucket, k)
+
+        heads = await asyncio.gather(*(head(k) for k in names))
+        return (*heads, last)
+
+    async def _scan(self, source: tuple[SourceObject, ...], prefix: tuple[Layer, ...], parent: ByteSource, *,
+                    discover: bool, chunk_size: int, concurrency: int, checkpoints: str | None,
+                    series: SourceSeries | None = None, password: bytes | None = None,
+                    deleted: bool = False) -> Scan:
+        """Detect the format of `parent` and scan it: zip by its end record, then by
+        the first bytes 7z, gzip, tar, EWF, NTFS, FAT, a partition table and ext.
+        NotAnArchive when none matches."""
+        if chunk_size < 1 or concurrency < 1:
+            raise ValueError("chunk_size and concurrency must be at least 1")
+
+        def header(container_type: str, src=source, layers=prefix, **facts) -> ManifestHeader:
+            # Many objects that follow one naming rule are written as a series (ADR 0010).
+            ser = series if series is not None else make_series(src)
+            return ManifestHeader(format_version=MANIFEST_FORMAT_VERSION,
+                                  container_type=container_type, source=() if ser is not None else src,
+                                  series=ser, prefix=layers, generator=f"deepfetch {__version__}", **facts)
+
+        async def find_parts(disk: int) -> tuple[SourceObject, ...]:
+            return await self._spanned_parts(source[-1], disk)
+
+        head = None
+        zip_error: Exception | None = None
+        ewf_key = not prefix and len(source) == 1 and source[0].key.lower().endswith((".e01", ".ex01"))
+        if prefix and not parent.seekable:
+            # Each read of a compressed parent decodes from the start, so the cheap head
+            # check runs before a zip scan that would decode the whole Member for its tail.
+            # 2 KiB covers an ext superblock too (review 08), which lies past the 512-byte head.
+            # The zip probe runs only for a head that starts like a zip or an executable
+            # (a self-extracting zip), so a compressed file that is no Archive decodes once.
+            ahead = await read_all(parent, 0, 2048)
+            head, ext_ahead = ahead[:512], _is_ext_head(ahead)
+            no_zip = head[:2] not in (b"PK", b"MZ")
+        else:
+            ext_ahead = no_zip = False
+        try:
+            if ewf_key or no_zip or head is not None and (_other_format(head) or ext_ahead):
+                raise NotZip("the first bytes name another format")
+            facts, records = await scan_zip(
+                self.reader, source, find_parts=find_parts if discover else None,
+                parent=parent if prefix else None, chunk_size=chunk_size, concurrency=concurrency)
+        except Exception as e:
+            # An end record signature can sit inside a tar or gzip by chance, or be the
+            # last Member's. Any zip failure falls through to the other formats.
+            zip_error = e
+        else:
+            # A tar or gzip whose last Member is a zip ends in that zip's end record, so
+            # a zip found behind leading bytes is checked against the other formats.
+            if facts.delta:
+                head = facts.head or await read_all(parent, 0, 512)
+            # A zip stored in an ext Filesystem starts on a block boundary past the superblock.
+            in_ext = facts.delta >= 2048 and facts.delta % 1024 == 0 and await _is_ext_at(parent)
+            if not facts.delta or not (_other_format(head) or in_ext):
+                return Scan(header("zip", src=facts.source, member_count=facts.member_count, zip64=facts.zip64,
+                                   comment=facts.comment), records)
+            await records.aclose()
+
+        if head is None:
+            head = await read_all(parent, 0, 512)
+        if head[:6] == _7Z_SIGNATURE:
+            from .sevenzip import read_header, records as sevenzip_records
+
+            sz = await read_header(parent, password)
+            return Scan(header("7z", member_count=sz.member_count), _each(sevenzip_records(sz)))
+        if head[:2] == GZIP_MAGIC:
+            gz_layer = GzipLayer()
+            decoded = self._container_on(source, prefix, gz_layer, parent, password).open(gz_layer)
+            if _is_tar(await read_all(decoded, 0, 512)):
+                records = self._tar_records(decoded, chunk_size, checkpoints)
+                return Scan(header("tar", layers=(*prefix, gz_layer)), records)
+            return Scan(header("gzip"), _one(gzip_record(head)))
+        method = stream_method(head)
+        if method is not None:
+            layer = StreamLayer(method=method)
+            decoded = self._container_on(source, prefix, layer, parent, password).open(layer)
+            if _is_tar(await read_all(decoded, 0, 512)):
+                return Scan(header("tar", layers=(*prefix, layer)), self._tar_records(decoded, chunk_size, None))
+            return Scan(header("stream"), _one(stream_record(method)))
+        if _is_tar(head):
+            return Scan(header("tar"), self._tar_records(parent, chunk_size, checkpoints))
+        if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE) and not prefix:
+            if discover and len(source) == 1:
+                source = await self._ewf_segments(source[0], head[:8] == _EWF2_SIGNATURE)
+            return await self._scan_ewf(source, series, chunk_size, header, deleted)
+        kind = vdisk_kind(head)
+        if kind is not None:
+            return await self._scan_vdisk(source, prefix, parent, kind, chunk_size, header, deleted, password)
+        if head[:8] in _EWF_LOGICAL:
+            raise InvalidArchive("a logical evidence file (L01 or Lx01): deepfetch reads only E01 and Ex01 Images")
+        # A compressed parent's 2 KiB head already told whether it holds ext.
+        ext = ext_ahead if prefix and not parent.seekable else None
+        media = await self._scan_media(parent, head, prefix, chunk_size, header, ext, concurrency, deleted)
+        if media is not None:
+            return media
+        if zip_error is not None and not isinstance(zip_error, NotZip):
+            raise zip_error
+        raise NotAnArchive("no format deepfetch reads: not a zip, 7z, gzip, tar, EWF, NTFS, FAT, ext or "
+                           "partition table")
+
+    async def _scan_media(self, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
+                          header, ext: bool | None = None, concurrency: int = 4,
+                          deleted: bool = False) -> Scan | None:
+        """A Scan of disk bytes: an NTFS Filesystem or a partition table. None for neither."""
+        if head[3:11] == b"NTFS    ":
+            from .ntfs import scan_ntfs
+
+            return Scan(header("ntfs", layers=prefix), scan_ntfs(parent, chunk_size=chunk_size, deleted=deleted))
+        from .fat import is_fat, scan_fat
+
+        if is_fat(head):
+            return Scan(header("fat", layers=prefix), scan_fat(parent, chunk_size=chunk_size, deleted=deleted))
+        from .part import is_partition_table, scan_partitions
+
+        if is_partition_table(head):
+            return Scan(header("part", layers=prefix), scan_partitions(parent))
+        if ext if ext is not None else await _is_ext_at(parent):
+            from .ext import scan_ext
+
+            return Scan(header("ext", layers=prefix), scan_ext(parent, chunk_size=chunk_size, concurrency=concurrency))
+        return None
+
+    async def _scan_ewf(self, source: tuple[SourceObject, ...], series, chunk_size: int, header,
+                        deleted: bool = False) -> Scan:
+        """An EWF Image: mount its segments, then scan the media it holds, the way a
+        gzip scan descends into its tar ("Decide the Image Layers and what they check")."""
+        from .ewf import EwfContainer
+
+        container = EwfContainer(self._parts(series if series is not None else source))
+        facts = await container.facts()
+        layer = EwfLayer(size=facts.size, chunk=facts.chunk)
+        root = series if series is not None else (make_series(source) or source)
+        self._keep((root, (), "ewf", None), container)
+        media = container.open(layer)
+        prefix = (layer,)
+
+        image = ImageFacts(md5=facts.md5, sha1=facts.sha1, info=facts.info)
+
+        def ewf_header(container_type: str, layers=prefix, **more):
+            return header(container_type, src=source, layers=layers, image=image, **more)
+
+        scan = await self._scan_media(media, await read_all(media, 0, 512), prefix, chunk_size, ewf_header,
+                                      deleted=deleted)
+        if scan is not None:
+            return scan
+        return Scan(ewf_header("ewf", layers=()), _one(EwfRecord(kind="file", size=facts.size, chunk=facts.chunk)))
+
+    async def _scan_vdisk(self, source, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
+                          deleted: bool, password) -> Scan:
+        """A virtual disk: mount it, then scan the media it holds, as for an E01."""
+        from .vdisk import VdiskContainer
+
+        probe = VdiskContainer(parent, kind)
+        layer = VdiskLayer(kind=kind, size=(await probe.mapping()).size)
+        container = self._container_on(source, prefix, layer, parent, password)
+        container._map = probe._map  # the mount just read
+        media = container.open(layer)
+        layers = (*prefix, layer)
+        scan = await self._scan_media(media, await read_all(media, 0, 512), layers, chunk_size, header,
+                                      deleted=deleted)
+        if scan is not None:
+            return scan
+        return Scan(header("vdisk"), _one(VdiskRecord(kind=kind, size=layer.size)))
+
+    async def _numbered_parts(self, first: SourceObject) -> tuple[SourceObject, ...]:
+        """`first` and the objects numbered after it (`image.001`, `image.002` …),
+        HEADed ahead in parallel windows of 4 doubling to 64, up to the first name
+        storage does not have. Any other storage error raises: a set is never
+        silently cut short."""
+        from .models import series_keys
+
+        parts, window = [first], 4
+        while len(parts) < 100_000:
+            names = series_keys(first.key, len(parts) + window, "num")[len(parts):]
+            heads = await asyncio.gather(*(self._head(first.bucket, k) for k in names), return_exceptions=True)
+            for found in heads:
+                if isinstance(found, BaseException):
+                    if _not_found(found):
+                        return tuple(parts)
+                    raise found
+                parts.append(found)
+            window = min(window * 2, 64)
+        raise InvalidArchive(f"s3://{first.bucket}/{first.key} starts a set of more than 100,000 objects")
+
+    async def _ewf_segments(self, first: SourceObject, v2: bool = False) -> tuple[SourceObject, ...]:
+        """Every segment of an EWF Image from its .E01, or its .Ex01 when `v2`: each
+        segment ends in a `next` or `done` section descriptor, so one GET of 76 bytes
+        (64 for Ex01) per segment says whether another follows. After the first
+        segment says `next`, the following names are looked up ahead in windows of
+        4, doubling to 64, HEADs and tail GETs each in parallel, and read in order:
+        the walk stops at the first `done`, and a name that a `next` promised but
+        storage does not have raises its storage error."""
+        from .models import series_keys
+
+        size, naming = (64, "ewf2") if v2 else (76, "ewf")
+        segments = [first]
+        kind = await self._segment_end(first, size, v2)
+        window = 4
+        while kind != b"done":
+            n = len(segments)
+            if n >= 14_000:
+                raise InvalidArchive("an EWF Image of more than 14,000 segments")
+            try:
+                keys = series_keys(first.key, min(n + window, 14_000), naming)[n:]
+            except ValueError:  # the naming runs out inside the window: look up the names it has
+                keys = []
+                for k in range(n + 1, n + window + 1):
+                    try:
+                        keys.append(series_keys(first.key, k, naming)[-1])
+                    except ValueError as e:
+                        if not keys:
+                            raise InvalidArchive(f"s3://{first.bucket}/{first.key}: no name for segment {k}: "
+                                                 f"{e}") from None
+                        break
+            heads = await asyncio.gather(*(self._head(first.bucket, k) for k in keys), return_exceptions=True)
+            found = list(itertools.takewhile(lambda h: not isinstance(h, BaseException), heads))
+            ends = await asyncio.gather(*(self._segment_end(o, size, v2) for o in found), return_exceptions=True)
+            for obj, kind in zip(found, ends):
+                if isinstance(kind, BaseException):
+                    raise kind
+                segments.append(obj)
+                if kind == b"done":
+                    break
+            else:
+                if len(found) < len(heads):
+                    raise heads[len(found)]  # the last segment said `next`, but the next name is missing
+            window = min(window * 2, 64)
+        return tuple(segments)
+
+    async def _segment_end(self, obj: SourceObject, size: int, v2: bool) -> bytes:
+        """`next` or `done`: the section an EWF segment ends in. InvalidArchive for neither."""
+        if obj.size < size:
+            raise InvalidArchive(f"s3://{obj.bucket}/{obj.key} is too small to be an EWF segment")
+        tail = await Parts(self.reader, (obj,)).get(obj.size - size, obj.size)
+        kind = {13: b"next", 15: b"done"}.get(int.from_bytes(tail[:4], "little")) if v2 else tail[:16].rstrip(b"\0")
+        if kind not in (b"next", b"done") and not v2:
+            # Some writers append bytes after `done`; walk the section chain instead.
+            from .ewf import last_section
+
+            kind = await last_section(Parts(self.reader, (obj,)), obj.size)
+        if kind not in (b"next", b"done"):
+            raise InvalidArchive(f"s3://{obj.bucket}/{obj.key} does not end in a next or done section")
+        return kind
+
+    async def _tar_records(self, parent: ByteSource, chunk_size: int, checkpoints: str | None) -> AsyncIterator[Record]:
+        """scan_tar over `parent`, building a seek checkpoint index when asked and the
+        parent is a Deflate or gzip stream."""
+        kind = getattr(parent, "kind", None)
+        if checkpoints is None or kind is None:
+            async for record in scan_tar(parent, chunk_size=chunk_size):
+                yield record
+            return
+        from . import checkpoint
+
+        bucket, key = parse_s3_url(checkpoints)  # scan and scan_member checked the rest
+        sink = await self.writer.open_upload(bucket, key)
+        indexing = _Indexing(parent, checkpoint.IndexWriter(sink.write), bucket, key)
+        try:
+            async for record in scan_tar(indexing, chunk_size=chunk_size, seek_at=indexing.seek_at):
+                yield record
+        except BaseException:
+            await sink.abort()
+            raise
+        await sink.close()
+
+    async def write_manifest(self, scan: Scan, out: str | os.PathLike | BinaryIO | UploadSink, *,
+                             gzip: bool = False) -> int:
+        """Write a Scan as JSON Lines to `s3://bucket/key`, a local path, a file object
+        or an UploadSink. Returns the record count.
+
+        An S3 upload is aborted on any error, so a partial Manifest never becomes visible.
+        """
+        if isinstance(out, str) and out.startswith("s3://"):
+            if self.writer is None:
+                raise TypeError("this reader cannot upload; pass writer= to Client")
+            bucket, key = parse_s3_url(out)
+            out = await self.writer.open_upload(bucket, key)
+        elif isinstance(out, (str, os.PathLike)):
+            with open(out, "wb") as f:
+                return await _manifest.write_manifest(scan.header, scan, f, gzip=gzip)
+        return await _manifest.write_manifest(scan.header, scan, out, gzip=gzip)
+
+    async def read_manifest(self, source: str | os.PathLike | BinaryIO) -> Scan:
+        """A Manifest from `s3://bucket/key` (one HEAD, one GET), a local path or a file
+        object, as a Scan: `header` now, records as you iterate."""
+        if isinstance(source, str) and source.startswith("s3://"):
+            bucket, key = parse_s3_url(source)
+            info = await self.reader.head(bucket, key)
+            obj = SourceObject(bucket=bucket, key=key, etag=info.etag, version_id=info.version_id)
+            chunks = self.reader.read_range(obj, 0, info.size)
+        elif isinstance(source, (str, os.PathLike)):
+            chunks = _file_chunks(source)
+        else:
+            chunks = source
+        return Scan(*await _manifest.read_manifest(chunks))
+
+    # Fetch
+
+    async def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
+                    discard_limit: int | None = DEFAULT, password: str | bytes | None = None) -> bytes:
+        """The Member's bytes, decoded and checked. `first=N` returns only the first N
+        bytes and skips the CRC unless N covers the Member. `raw=True` returns stored
+        bytes. `discard_limit` caps the bytes decoded and thrown away to reach a Member
+        inside compressed bytes; None allows any amount, and the default is the Client's.
+        `password` (a str is UTF-8)
+        decrypts every encrypted zip Layer on the pointer's path. Raw fetch of an
+        encrypted Member returns its encrypted stored bytes without it."""
+        return b"".join([chunk async for chunk in self._read(pointer, first, raw, discard_limit, password)])
+
+    def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
+               password: str | bytes | None = None) -> AsyncIterator[bytes]:
+        """The Member's bytes in chunks of at most 1 MiB. The CRC and size checks run
+        when the iterator ends, so treat the output as bad until it ends cleanly.
+        Breaking out early closes the response body and drops that connection."""
+        return self._read(pointer, None, raw, discard_limit, password)
+
+    async def _read(self, pointer: MemberPointer | str, first: int | None, raw: bool,
+                    discard_limit: int | None, password: str | bytes | None) -> AsyncIterator[bytes]:
+        if first is not None and first < 0:
+            raise ValueError("first must be at least 0")
+        if discard_limit is DEFAULT:
+            discard_limit = self.discard_limit
+        pointer = as_pointer(pointer)
+        # open() resolves the decoder, so EncryptedMember and UnsupportedCompressionMethod
+        # raise before any GET (ADR 0006).
+        src = self._opened(_root(pointer), pointer.layers, stored=raw, password=_password(password))
+        end = UNBOUNDED if first is None else first
+        if src.size is not None:
+            end = min(end, src.size)
+        # Every fetch makes at least one GET, even for an empty Member or first=0, so the
+        # pin and the wrong-target checks still run and a stale pointer never returns b"".
+        async for chunk in src.read(0, end, discard_limit=discard_limit):
+            for i in range(0, len(chunk), OUTPUT_WINDOW):
+                yield chunk[i : i + OUTPUT_WINDOW]
+
+    # Layers and mounted Containers
+
+    def _opened(self, source: tuple[SourceObject, ...] | SourceSeries, layers: tuple[Layer, ...], *,
+                stored: bool = False, password: bytes | None = None) -> ByteSource:
+        """The bytes the last of `layers` addresses: decoded, or stored for raw fetch.
+        `password` decrypts every encrypted zip Layer."""
+        layer = layers[-1]
+        container = self._container(source, layers[:-1], layer, password)
+        if stored:
+            return container.open_stored(layer)
+        if isinstance(layer, (ZipLayer, SevenZipLayer)):
+            return container.open(layer, password)
+        return container.open(layer)
+
+    def _container(self, source: tuple[SourceObject, ...] | SourceSeries, above: tuple[Layer, ...], layer: Layer,
+                   password: bytes | None = None):
+        """The mounted Container that `layer` reads from, built on the Layers above it."""
+        key = _mount_key(source, above, layer, password)
+        container = self._mounted.get(key)
+        if container is not None:
+            self._mounted.move_to_end(key)
+            return container
+        parent = self._parts(source) if not above else self._opened(source, above, password=password)
+        return self._container_on(source, above, layer, parent, password)
+
+    def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None = None):
+        """Mount the Container for `layer` on `parent` and cache it."""
+        key = _mount_key(source, above, layer, password)
+        if isinstance(layer, ZipLayer):
+            container = ZipContainer(parent, decoders=self._decoders, restore=self._restore_deflate)
+        elif isinstance(layer, TarLayer):
+            container = TarContainer(parent)
+        elif isinstance(layer, NtfsLayer):
+            from .ntfs import NtfsContainer
+
+            container = NtfsContainer(parent)
+        elif isinstance(layer, EwfLayer):
+            from .ewf import EwfContainer
+
+            container = EwfContainer(parent)
+        elif isinstance(layer, PartitionLayer):
+            from .part import PartitionContainer
+
+            container = PartitionContainer(parent)
+        elif isinstance(layer, SevenZipLayer):
+            from .sevenzip import SevenZipContainer
+
+            container = SevenZipContainer(parent)
+        elif isinstance(layer, ExtLayer):
+            from .ext import ExtContainer
+
+            container = ExtContainer(parent)
+        elif isinstance(layer, FatLayer):
+            from .fat import FatContainer
+
+            container = FatContainer(parent)
+        elif isinstance(layer, StreamLayer):
+            container = StreamContainer(parent)
+        elif isinstance(layer, VdiskLayer):
+            from .vdisk import VdiskContainer
+
+            container = VdiskContainer(parent, layer.kind)
+        else:
+            container = GzipContainer(parent, restore=self._restore_gzip)
+        self._keep(key, container)
+        return container
+
+    def _keep(self, key, container) -> None:
+        """Cache a mounted Container, then drop the least recently used ones past
+        `mount_cache_size` Containers or MOUNT_CACHE_BYTES of their caches (an
+        Image's chunk tables and decoded chunks, a FAT's pages)."""
+        self._mounted[key] = container
+        self._mounted.move_to_end(key)
+        while len(self._mounted) > 1 and (
+                len(self._mounted) > self._mount_cache_size
+                or sum(getattr(c, "nbytes", 0) for c in self._mounted.values()) > MOUNT_CACHE_BYTES):
+            self._mounted.popitem(last=False)
+
+    def _parts(self, source: tuple[SourceObject, ...] | SourceSeries) -> Parts:
+        """The storage objects a root reads: a source tuple, or a series (ADR 0010)."""
+        if isinstance(source, SourceSeries):
+            return Parts(self.reader, (), source)
+        return Parts(self.reader, source)
+
+    async def _restore(self, seek: Seek, gzip: bool) -> Decoder:
+        """A decoder that starts at a seek checkpoint: one GET of the index entry, CRC
+        checked (ADR 0009)."""
+        from .checkpoint import read_window, restore_decoder
+
+        index = Parts(self.reader, (SourceObject(bucket=seek.bucket, key=seek.key, etag=UNPINNED),))
+        entry = await index.get(seek.at, seek.at + seek.n)
+        return restore_decoder(read_window(entry, seek.crc), gzip=gzip)
+
+    async def _restore_deflate(self, seek: Seek) -> Decoder:
+        return await self._restore(seek, False)
+
+    async def _restore_gzip(self, seek: Seek) -> Decoder:
+        return await self._restore(seek, True)
+
+
+class _Indexing:
+    """The decoded bytes of a Deflate or gzip DecodedSource, decoded through libz so
+    the scan finds seek checkpoints as it reads. Each one's window goes to the index
+    before the bytes after it are yielded, so `seek_at` always has it in time."""
+
+    seekable = False
+
+    def __init__(self, decoded: DecodedSource, index, bucket: str, key: str):
+        self.size = decoded.size
+        self._decoded = decoded
+        self._index = index
+        self._bucket, self._key = bucket, key
+        self._seeks: list[Seek] = []
+        self._uouts: list[int] = []
+
+    def seek_at(self, offset: int) -> Seek | None:
+        """The last checkpoint at or before decoded `offset`, if any is past 0."""
+        i = bisect.bisect_right(self._uouts, offset) - 1
+        return self._seeks[i] if i >= 0 and self._seeks[i].uout > 0 else None
+
+    async def read(self, start: int, end: int, *, seek=None, discard_limit=None) -> AsyncIterator[bytes]:
+        from . import checkpoint
+        from .checkpoint import CheckpointDecoder
+
+        if start != 0:
+            raise ValueError("an indexing scan reads from the start")
+        decoder = CheckpointDecoder(gzip=self._decoded.kind == "gzip", spacing=checkpoint.SPACING)
+        d = self._decoded
+        whole = d.size is not None and end >= d.size
+        if whole:
+            checked = CheckedDecoder(lambda: decoder, d.size, d.crc32)
+        elif d.size is None and end >= UNBOUNDED:
+            checked = CheckedDecoder(lambda: decoder, None, None)  # checks the stream ends whole
+        else:
+            checked = CheckedDecoder(lambda: decoder, None, None, limit=end)
+        done = 0
+        stored_end = d.stored.size if d.stored.size is not None else 1 << 62
+        async for chunk in d.stored.read(0, stored_end):
+            for piece in checked.feed(chunk):
+                while done < len(decoder.found):
+                    cp = decoder.found[done]
+                    at, n, crc = await self._index.add(cp.window)
+                    self._seeks.append(Seek(bucket=self._bucket, key=self._key, at=at, n=n, crc=crc,
+                                            cin=cp.cin, uout=cp.uout))
+                    self._uouts.append(cp.uout)
+                    done += 1
+                yield piece
+        checked.finish()
+
+
+def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None) -> tuple:
+    """The mount cache key: (source, Layers above, format, secret). The secret is the
+    SHA-256 of the password when a Layer above is encrypted, so a Container mounted on
+    decrypted bytes is never reused by a call with another password or none."""
+    secret = None
+    if password is not None and any(_encrypted(upper) for upper in above):
+        secret = hashlib.sha256(password).digest()
+    return (source, above, layer.__struct_config__.tag, secret)
+
+
+def _encrypted(layer: Layer) -> bool:
+    return isinstance(layer, ZipLayer) and (layer.encrypted or layer.method == 99) or (
+        isinstance(layer, SevenZipLayer) and layer.encrypted)
+
+
+def _password(password: str | bytes | None) -> bytes | None:
+    """A password as bytes: a str is encoded as UTF-8. An error never carries the password."""
+    if not isinstance(password, str):
+        return password
+    try:
+        return password.encode("utf-8")
+    except UnicodeEncodeError:
+        pass  # raised below, outside the handler, so the error holds no reference to the password
+    raise ValueError("password is not valid Unicode; pass bytes instead")
+
+
+def _root(pointer: MemberPointer) -> tuple[SourceObject, ...] | SourceSeries:
+    """What a pointer's first Layer reads: its series, or its source objects."""
+    return pointer.series if pointer.series is not None else pointer.source
+
+
+_NUMBERED = re.compile(r"\.(\d{3,})$")  # the first object of a split set: image.001, dump.zip.000
+
+
+def _not_found(e: BaseException) -> bool:
+    """Whether a storage error means the object does not exist: FileNotFoundError
+    (obstore, local files), or a 404 from boto3."""
+    if isinstance(e, FileNotFoundError):
+        return True
+    error = getattr(e, "response", None)
+    code = error.get("Error", {}).get("Code") if isinstance(error, dict) else None
+    return code in ("404", "NoSuchKey", "NotFound")
+
+
+def detect_format(head: bytes) -> str | None:
+    """The format the first bytes of a file name, for the formats a scan reads: zip,
+    7z, gzip, tar, ewf, ntfs, fat, part (a partition table) or ext. None for none.
+    Pass at least the first 2 KiB: ext is known by its superblock at byte 1024. A
+    name is a guess from a few bytes: a scan can still raise NotAnArchive."""
+    from .fat import is_fat
+    from .part import is_partition_table
+
+    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+        return "zip"
+    if head[:6] == _7Z_SIGNATURE:
+        return "7z"
+    if head[:2] == GZIP_MAGIC:
+        return "gzip"
+    if stream_method(head) is not None:
+        return stream_method(head)
+    if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE):
+        return "ewf"
+    if vdisk_kind(head) is not None:
+        return vdisk_kind(head)
+    if head[3:11] == b"NTFS    ":
+        return "ntfs"
+    if is_fat(head[:512]):
+        return "fat"
+    if _is_tar(head[:512]):
+        return "tar"
+    if is_partition_table(head[:512]):
+        return "part"
+    if _is_ext_head(head):
+        return "ext"
+    return None
+
+
+def _other_format(head: bytes) -> bool:
+    """Whether the first bytes name a format other than zip."""
+    from .fat import is_fat
+    from .part import is_partition_table
+
+    return (is_fat(head[:512]) or head[:2] == GZIP_MAGIC or stream_method(head) is not None
+            or vdisk_kind(head) is not None
+            or head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL)
+            or head[:6] == _7Z_SIGNATURE or _is_tar(head)
+            or head[3:11] == b"NTFS    " or is_partition_table(head[:512]))
+
+
+async def _is_ext_at(parent: ByteSource) -> bool:
+    """Whether an ext superblock sits at byte 1024 of `parent`: one 1 KiB read,
+    past the 512-byte head the other formats are detected by."""
+    from .ext import SB_OFFSET, is_ext
+
+    if parent.size is not None and parent.size < SB_OFFSET + 1024:
+        return False
+    return is_ext(await read_all(parent, SB_OFFSET, SB_OFFSET + 1024))
+
+
+def _is_ext_head(ahead: bytes) -> bool:
+    """Whether the first 2 KiB of a parent hold an ext superblock at byte 1024."""
+    from .ext import SB_OFFSET, is_ext
+
+    return len(ahead) >= SB_OFFSET + 1024 and is_ext(ahead[SB_OFFSET : SB_OFFSET + 1024])
+
+
+def _is_tar(block: bytes) -> bool:
+    """Whether `block` is a valid tar header: 512 bytes with a good checksum."""
+    if len(block) < 512:
+        return False
+    try:
+        tarfile.TarInfo.frombuf(block[:512], "utf-8", "surrogateescape")
+    except tarfile.HeaderError:
+        return False
+    return True
+
+
+async def _one(record: Record) -> AsyncIterator[Record]:
+    yield record
+
+
+async def _each(records) -> AsyncIterator[Record]:
+    for record in records:
+        yield record
+
+
+def as_pointer(pointer: MemberPointer | str | bytes) -> MemberPointer:
+    return pointer if isinstance(pointer, MemberPointer) else MemberPointer.decode(pointer)
+
+
+async def _file_chunks(path: str | os.PathLike) -> AsyncIterator[bytes]:
+    with open(path, "rb") as f:
+        while chunk := f.read(_manifest.FLUSH_SIZE):
+            yield chunk
+
+
+def parse_s3_url(url: str) -> tuple[str, str]:
+    if not url.startswith("s3://"):
+        raise ValueError(f"expected s3://bucket/key, got {url!r}")
+    bucket, _, key = url[5:].partition("/")
+    if not bucket or not key:
+        raise ValueError(f"expected s3://bucket/key, got {url!r}")
+    return bucket, key
+
+

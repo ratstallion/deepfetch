@@ -1,0 +1,61 @@
+{
+ "entries": [
+  {
+   "path": "xpress4k.txt",
+   "record": 64,
+   "size": 30001,
+   "algorithm": 0,
+   "provider": 2,
+   "sha256": "2e218bfef2f568a55bf24a4621bdaa1637b1dfdf0ad371c6bf3a23d6610ba8f9"
+  },
+  {
+   "path": "xpress8k.txt",
+   "record": 65,
+   "size": 40003,
+   "algorithm": 2,
+   "provider": 2,
+   "sha256": "6b928bac494192773539fe22a5fef03f2183ceaa690b06ea33777e366e30d85b"
+  },
+  {
+   "path": "xpress16k.txt",
+   "record": 66,
+   "size": 50005,
+   "algorithm": 3,
+   "provider": 2,
+   "sha256": "25634d94be6af6f5112699bd0f6bf614c410723a6bf9fef8336b4d1026bc60dd"
+  },
+  {
+   "path": "lzx.txt",
+   "record": 67,
+   "size": 100007,
+   "algorithm": 1,
+   "provider": 2,
+   "sha256": "0219dd281a3446b17b9d0a583219d362d1a2fc18473135227865758876b8ea74"
+  },
+  {
+   "path": "big/xpress4k.log",
+   "record": 69,
+   "size": 1632000,
+   "algorithm": 0,
+   "provider": 2,
+   "sha256": "27d5bdb32cdfa9967e62a0f16d7272ebb273447bb27a41990925efc239b22ddf"
+  },
+  {
+   "path": "big/lzx.log",
+   "record": 70,
+   "size": 1632000,
+   "algorithm": 1,
+   "provider": 2,
+   "sha256": "27d5bdb32cdfa9967e62a0f16d7272ebb273447bb27a41990925efc239b22ddf"
+  },
+  {
+   "path": "wimboot.bin",
+   "record": 71,
+   "size": 5000,
+   "algorithm": 0,
+   "provider": 1,
+   "sha256": "7ca5bd879f393d9dd05b14f38add9c0fc6b67928f7f2d261b2e47a32ee8219e3"
+  }
+ ],
+ "zone": "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/x.zip\r\n"
+}

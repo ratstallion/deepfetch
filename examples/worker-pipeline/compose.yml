@@ -1,0 +1,64 @@
+# RabbitMQ, Mongo, MinIO and dramatiq workers, with deepfetch doing every fetch
+# and the per-file work stubbed out. See README.md.
+name: deepfetch-worker-pipeline
+
+x-worker: &worker
+  build:
+    context: ../..
+    dockerfile: examples/worker-pipeline/Dockerfile
+  depends_on:
+    rabbit: {condition: service_healthy}
+    mongo: {condition: service_started}
+    minio: {condition: service_started}
+  environment:
+    dramatiq_queue_prefetch: 1
+
+services:
+  rabbit:
+    image: rabbitmq:3-management
+    ports: ["127.0.0.1:15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 5s
+      retries: 10
+
+  mongo:
+    image: mongo:7.0
+    ports: ["127.0.0.1:27018:27017"]
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment: {MINIO_ROOT_USER: example, MINIO_ROOT_PASSWORD: example-secret}
+    ports: ["127.0.0.1:9100:9000", "127.0.0.1:9101:9001"]
+
+  worker-scan:
+    <<: *worker
+    command: dramatiq pipeline.tasks --processes 1 --threads 2 -Q deepfetch-scan
+
+  worker-fetch:
+    <<: *worker
+    deploy: {replicas: 4}
+    command: dramatiq pipeline.tasks --processes 1 --threads 8 -Q deepfetch-fetch
+
+  worker-batch:
+    <<: *worker
+    command: dramatiq pipeline.tasks --processes 1 --threads 1 -Q deepfetch-batch
+
+  worker-verify:
+    <<: *worker
+    deploy: {replicas: 4}
+    command: dramatiq pipeline.tasks --processes 1 --threads 4 -Q deepfetch-verify
+
+  # One-shot jobs: docker compose run --rm seed, then check
+  seed:
+    <<: *worker
+    profiles: [jobs]
+    command: python -m pipeline.seed
+    volumes: ["./inputs:/inputs"]
+
+  check:
+    <<: *worker
+    profiles: [jobs]
+    command: python -m pipeline.check
+    volumes: ["./inputs:/inputs"]
