@@ -1,0 +1,9 @@
+# Text files are stored with LF; fixtures are binary.
+* text=auto eol=lf
+*.xz binary
+*.gz binary
+*.zip binary
+*.7z binary
+*.img binary
+*.E0* binary
+*.Ex0* binary

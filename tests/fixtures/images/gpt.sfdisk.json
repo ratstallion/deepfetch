@@ -1,0 +1,33 @@
+{
+   "partitiontable": {
+      "label": "gpt",
+      "id": "0E6A5C1C-6C2F-4C55-9B6A-1A2B3C4D5E6F",
+      "device": "gpt.raw",
+      "unit": "sectors",
+      "firstlba": 34,
+      "lastlba": 8175,
+      "sectorsize": 512,
+      "partitions": [
+         {
+            "node": "gpt.raw1",
+            "start": 2048,
+            "size": 1024,
+            "type": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+            "uuid": "11111111-2222-4333-8444-555555555555",
+            "name": "deepfetch data"
+         },{
+            "node": "gpt.raw2",
+            "start": 4096,
+            "size": 2048,
+            "type": "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7",
+            "uuid": "66666666-7777-4888-9999-AAAAAAAAAAAA"
+         },{
+            "node": "gpt.raw3",
+            "start": 6144,
+            "size": 2032,
+            "type": "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F",
+            "uuid": "BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF"
+         }
+      ]
+   }
+}
