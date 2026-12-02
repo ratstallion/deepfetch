@@ -53,7 +53,7 @@ from .models import (
     pointer_for,
 )
 from .source import UNBOUNDED, DecodedSource, read_all
-from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink
+from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
 from .tar import TarContainer, scan_tar
 from .zip import NotZip, Parts, ZipContainer, scan_zip
 
@@ -143,7 +143,7 @@ class Client:
         elif store_kwargs:
             raise TypeError("store keyword arguments apply only when deepfetch builds the reader")
         self.reader = reader
-        self.writer = writer if writer is not None else (reader if isinstance(reader, ObjectWriter) else None)
+        self.writer = writer if writer is not None else (reader if can_upload(reader) else None)
         self._decoders = dict(decoders or {})
         self.discard_limit = discard_limit
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.

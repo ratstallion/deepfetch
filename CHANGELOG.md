@@ -15,6 +15,8 @@ The first stable release: pointers, Member keys and Manifests written by 1.0 are
 - `tests/fuzz.py`, a mutation fuzzer over every format.
 
 ### Fixed
+- On Python 3.12 and later, a reader that forwards `open_upload` through `__getattr__` (such as `RecordingReader`) was not seen as able to upload, so `write_manifest` to S3 raised. Uploading is now detected by the method itself.
+- CI and the example use RustFS as the S3-compatible test server: MinIO no longer publishes its Docker images or binaries.
 - Found by fuzzing: a Stored zip Member whose sizes differ raised a bare ValueError; a VMDK with a huge grain size could exhaust memory. Both raise InvalidArchive, and virtual disk reads are capped at 8 MiB.
 
 ### Changed

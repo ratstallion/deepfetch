@@ -80,17 +80,17 @@ uv venv --python 3.11 && uv pip install -e ".[dev]"
 .venv/Scripts/python -m pytest -q
 ```
 
-The S3 tests run against moto. Set `DEEPFETCH_TEST_S3_ENDPOINT` plus AWS credentials to run them against MinIO or another endpoint too.
+The S3 tests run against moto. Set `DEEPFETCH_TEST_S3_ENDPOINT` plus AWS credentials to run them against a real S3-compatible server too.
 
-To run the S3 suite and `check-store` against a local MinIO, as CI does:
+To run the S3 suite and `check-store` against a local RustFS, an S3-compatible server, as CI does:
 
 ```
-docker run -d --name deepfetch-minio -p 127.0.0.1:9000:9000 \
-  -e MINIO_ROOT_USER=deepfetch -e MINIO_ROOT_PASSWORD=deepfetch-secret minio/minio server /data
+docker run -d --name deepfetch-s3 -p 127.0.0.1:9000:9000 \
+  -e RUSTFS_ACCESS_KEY=deepfetch -e RUSTFS_SECRET_KEY=deepfetch-secret rustfs/rustfs:1.0.7
 export AWS_ACCESS_KEY_ID=deepfetch AWS_SECRET_ACCESS_KEY=deepfetch-secret AWS_DEFAULT_REGION=us-east-1
 DEEPFETCH_TEST_S3_ENDPOINT=http://127.0.0.1:9000 python -m pytest -q tests/test_storage_s3.py
 AWS_ENDPOINT_URL=http://127.0.0.1:9000 AWS_ALLOW_HTTP=true AWS_VIRTUAL_HOSTED_STYLE_REQUEST=false \
   deepfetch check-store s3://deepfetch-test/ci
 ```
 
-`.github/workflows/ci.yml` runs the suite on Linux, macOS and Windows, these MinIO steps, and a checked build of the package.
+`.github/workflows/ci.yml` runs the suite on Linux, macOS and Windows, these S3 server steps, and a checked build of the package.
