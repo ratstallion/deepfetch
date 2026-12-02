@@ -55,7 +55,7 @@ def client() -> SyncClient:
         if _client is None:
             # discard_limit=None: reach any Member, however deep in a solid or compressed stream.
             _client = SyncClient(
-                endpoint=os.environ.get("PIPELINE_S3", "http://minio:9000"), virtual_hosted_style_request=False,
+                endpoint=os.environ.get("PIPELINE_S3", "http://s3:9000"), virtual_hosted_style_request=False,
                 client_options={"allow_http": True}, access_key_id="example", secret_access_key="example-secret",
                 region="us-east-1", discard_limit=None)
         return _client

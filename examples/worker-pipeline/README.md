@@ -1,6 +1,6 @@
 # Worker pipeline example
 
-A queue-driven pipeline of dramatiq workers over RabbitMQ, Mongo and MinIO, with deepfetch doing every scan and fetch and the per-file work stubbed out. Messages carry only a `dfp1.` pointer string and a path. Each stage that needs a file's bytes fetches them from the pointer alone, in its own container, so a run shows that a pointer made by one worker delivers the right bytes to another.
+A queue-driven pipeline of dramatiq workers over RabbitMQ, Mongo and RustFS (an S3-compatible server), with deepfetch doing every scan and fetch and the per-file work stubbed out. Messages carry only a `dfp1.` pointer string and a path. Each stage that needs a file's bytes fetches them from the pointer alone, in its own container, so a run shows that a pointer made by one worker delivers the right bytes to another.
 
 | Queue | Worker does |
 | --- | --- |
@@ -38,7 +38,7 @@ docker compose run --rm check
 docker compose down -v
 ```
 
-Mongo listens on `mongodb://127.0.0.1:27018` and MinIO's console on http://127.0.0.1:9101 (`example` / `example-secret`).
+Mongo listens on `mongodb://127.0.0.1:27018` and RustFS's console on http://127.0.0.1:9101 (`example` / `example-secret`).
 
 `make_inputs.py` builds Archives and Images from the repository's test fixtures, in every format deepfetch reads, and writes `inputs/expected.json`, the SHA-256 each file should arrive with. `check` compares Mongo against it. Files with no expected hash, such as those of a real disk Image passed as an extra argument, go to `inputs/unverified.tsv` (partition start, MFT record, SHA-256, path) to check with The Sleuth Kit's `icat`.
 

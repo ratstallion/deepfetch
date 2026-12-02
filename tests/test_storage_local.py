@@ -4,7 +4,8 @@ import pytest
 
 from deepfetch.errors import ObjectChanged
 from deepfetch.models import SourceObject
-from deepfetch.storage import LocalReader, ObjectReader, ObjectWriter, RecordingReader, check_store
+from deepfetch.storage import LocalReader, ObjectReader, RecordingReader, check_store
+from deepfetch.storage.base import can_upload
 
 DATA = bytes(range(256)) * 10_000  # 2.56 MB, more than two 1 MiB chunks
 
@@ -68,7 +69,7 @@ async def test_upload_visible_only_after_close(reader, tmp_path):
 
 async def test_recording_reader_counts_and_delegates(reader):
     rec = RecordingReader(reader)
-    assert isinstance(rec, ObjectReader) and isinstance(rec, ObjectWriter)
+    assert isinstance(rec, ObjectReader) and can_upload(rec)
     await rec.head("bkt", "dir/a.bin")
     await read(rec, source(), 0, 3)
     assert rec.calls == [("head", "bkt", "dir/a.bin"), ("read", "bkt", "dir/a.bin", 0, 3)]
@@ -83,7 +84,7 @@ def test_recording_reader_is_writer_only_when_inner_is():
         def read_range(self, obj, start, end): ...
 
     rec = RecordingReader(ReadOnly())
-    assert isinstance(rec, ObjectReader) and not isinstance(rec, ObjectWriter)
+    assert isinstance(rec, ObjectReader) and not can_upload(rec)
 
 
 async def test_check_store_passes_on_local(reader):

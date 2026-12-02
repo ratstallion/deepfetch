@@ -79,7 +79,7 @@ A pipeline that spreads work over many workers scans one level per message inste
 2. In the fetch worker, read the file. If `deepfetch.detect_format(first_2_kib)` names a format, send it to the scan queue.
 3. In the scan worker, `client.scan_member(pointer)` scans what a file or partition holds. Catch `NotAnArchive` and treat the item as a plain file: its first bytes only looked like an Archive.
 
-[examples/worker-pipeline](../examples/worker-pipeline) is this pipeline, complete, on dramatiq, RabbitMQ, MinIO and Mongo.
+[examples/worker-pipeline](../examples/worker-pipeline) is this pipeline, complete, on dramatiq, RabbitMQ, an S3-compatible server and Mongo.
 
 ### Keep a Manifest
 

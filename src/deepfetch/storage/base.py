@@ -57,6 +57,13 @@ class ObjectWriter(Protocol):
     async def open_upload(self, bucket: str, key: str) -> UploadSink: ...
 
 
+def can_upload(obj) -> bool:
+    """Whether `obj` can write objects: it has an `open_upload` method. Unlike
+    isinstance(obj, ObjectWriter), this sees methods a wrapper forwards through
+    __getattr__, which Python 3.12 and later leave out of Protocol checks."""
+    return callable(getattr(obj, "open_upload", None))
+
+
 class ByteSource(Protocol):
     """Bytes one step produces: the storage objects, a Member's stored or decoded
     bytes, a tar Member, a gzip stream (ADR 0007, "Decide the Container interface

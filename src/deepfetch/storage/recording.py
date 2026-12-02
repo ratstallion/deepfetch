@@ -12,8 +12,8 @@ from .base import ObjectInfo
 class RecordingReader:
     """Records `("head", bucket, key)` and `("read", bucket, key, start, end)` in
     `calls`. Any other attribute, such as `open_upload` or `delete`, comes from the
-    inner reader, so `isinstance(rec, ObjectWriter)` holds exactly when it holds
-    for the inner reader."""
+    inner reader, so `can_upload(rec)` holds exactly when it holds for the inner
+    reader."""
 
     def __init__(self, inner) -> None:
         self.inner = inner

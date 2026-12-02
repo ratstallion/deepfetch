@@ -17,7 +17,7 @@ from botocore.config import Config
 
 from pipeline.tasks import BUCKET, scan_object
 
-s3 = boto3.client("s3", endpoint_url="http://minio:9000", region_name="us-east-1", aws_access_key_id="example",
+s3 = boto3.client("s3", endpoint_url="http://s3:9000", region_name="us-east-1", aws_access_key_id="example",
                   aws_secret_access_key="example-secret", config=Config(s3={"addressing_style": "path"}))
 try:
     s3.head_bucket(Bucket=BUCKET)
