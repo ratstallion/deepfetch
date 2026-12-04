@@ -9,7 +9,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 from .client import Client, Scan, detect_format
 from .decode import Decoder, DecoderFactory

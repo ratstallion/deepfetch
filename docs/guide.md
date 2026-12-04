@@ -4,10 +4,10 @@ How to use deepfetch, from install to running it across many workers. The [READM
 
 ## Install
 
-deepfetch is not on PyPI. Install it from its git repository, with the extras you need:
+Install deepfetch from PyPI, with the extras you need:
 
 ```
-pip install "deepfetch[aes,brotli,deflate64,zstd] @ git+<repository URL>@<branch or tag>"
+pip install "deepfetch[aes,brotli,deflate64,zstd]"
 ```
 
 | Extra | Adds | Install it when |
