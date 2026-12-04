@@ -7,7 +7,7 @@ Python 3.11+. Depends on `msgspec`, `isal` and `obstore`. MIT license. Extras: `
 ## Install
 
 ```
-pip install "deepfetch[aes,brotli,deflate64,zstd] @ git+<repository URL>@<branch or tag>"
+pip install "deepfetch[aes,brotli,deflate64,zstd]"
 ```
 
 The extras add encrypted Archives, Brotli, Deflate64 and Zstandard; the [guide](docs/guide.md#install) says when each is needed.

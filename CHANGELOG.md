@@ -4,6 +4,11 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 1.0.1 - 2026-12-04
+
+### Fixed
+- The README and guide install deepfetch from PyPI, not from its git repository.
+
 ## 1.0.0 - 2026-12-03
 
 The first stable release: pointers, Member keys and Manifests written by 1.0 are read by every later release (see [docs/guide.md](docs/guide.md#compatibility)).
