@@ -18,6 +18,8 @@ import tarfile
 from collections import OrderedDict, deque
 from typing import AsyncIterator, BinaryIO, Mapping, Sequence
 
+import msgspec
+
 from . import __version__
 from . import manifest as _manifest
 from .decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
@@ -48,6 +50,7 @@ from .models import (
     TarLayer,
     VdiskLayer,
     VdiskRecord,
+    VssLayer,
     ZipLayer,
     make_series,
     pointer_for,
@@ -177,6 +180,7 @@ class Client:
         checkpoints: str | None = None,
         password: str | bytes | None = None,
         deleted: bool = False,
+        snapshots: bool = False,
     ) -> Scan:
         """HEAD the Archive, detect its format, and return a Scan of its Members.
 
@@ -189,6 +193,9 @@ class Client:
         checkpoint index of a tar inside gzip (ADR 0009). `password` decrypts a 7z
         end header packed with 7zAES; the Scan does not keep it. `deleted` also
         lists the deleted files an NTFS or FAT Filesystem still records (ADR 0017).
+        `snapshots` lists the Volume Shadow Copy snapshots of an NTFS volume instead
+        of its files, as a `vss` Scan; scan_member on one lists its files. It raises
+        ValueError when the object holds no NTFS volume at its top.
         """
         self._check_checkpoints(checkpoints)
         discover = isinstance(key, str)
@@ -202,13 +209,14 @@ class Client:
             if not key:
                 raise ValueError("scan needs at least one key")
             source = tuple(await asyncio.gather(*(self._head(bucket, k) for k in key)))
-        return await self._scan(source, (), Parts(self.reader, source), discover=discover,
+        scan = await self._scan(source, (), Parts(self.reader, source), discover=discover,
                                 chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
-                                password=_password(password), deleted=deleted)
+                                password=_password(password), deleted=deleted, snapshots=snapshots)
+        return await _only_snapshots(scan, snapshots)
 
     async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool = True, concurrency: int = 16,
                    password: str | bytes | None = None,
-                   deleted: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+                   deleted: bool = False, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
         """Every record of an object and of what it holds, as (path, record, pointer).
         The path joins each level's record path with `/`, such as
         `partition2/Users/a/b.zip/c.txt`. A record that holds more comes before the
@@ -219,14 +227,17 @@ class Client:
         `concurrency` at a time. A file that turns out not to be an Archive, or that
         deepfetch cannot open (encrypted with no password, an unsupported method,
         corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
-        Layers, so a zip that contains itself ends."""
+        Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
+        volume's Volume Shadow Copy snapshots follow its files, each followed by its
+        own files, at the path `@GMT-YYYY.MM.DD-HH.MM.SS` beside the volume's files."""
         scan = await self.scan(bucket, key, password=password, deleted=deleted)
-        async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, deleted)) as items:
+        async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, deleted,
+                                                  snapshots)) as items:
             async for item in items:
                 yield item
 
     async def _walk(self, scan: Scan, base: str, nested: bool, concurrency: int,
-                    password, deleted: bool) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+                    password, deleted: bool, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
         async def inside(record: Record, pointer: MemberPointer) -> Scan | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
@@ -251,12 +262,18 @@ class Client:
                     pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer))))
                     while len(pending) >= concurrency:
                         async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                                      password, deleted)) as items:
+                                                                      password, deleted, snapshots)) as items:
                             async for item in items:
                                 yield item
             while pending:
                 async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                              password, deleted)) as items:
+                                                              password, deleted, snapshots)) as items:
+                    async for item in items:
+                        yield item
+            if snapshots and scan.header.container_type == "ntfs" and not any(
+                    isinstance(layer, VssLayer) for layer in scan.header.prefix):
+                async with contextlib.aclosing(self._walk(await self._snapshot_scan(scan.header), base, nested,
+                                                          concurrency, password, deleted, snapshots)) as items:
                     async for item in items:
                         yield item
         finally:
@@ -264,29 +281,39 @@ class Client:
                 task.cancel()
             await asyncio.gather(*(task for *_, task in pending), return_exceptions=True)
 
-    async def _walk_one(self, item, nested: bool, concurrency: int, password, deleted: bool):
+    async def _walk_one(self, item, nested: bool, concurrency: int, password, deleted: bool, snapshots: bool):
         path, record, pointer, task = item
         inner = await task
         yield path, record, pointer
         if inner is not None:
-            async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, deleted)) as subs:
+            async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, deleted,
+                                                      snapshots)) as subs:
                 async for sub in subs:
                     yield sub
 
     async def scan_member(self, pointer: MemberPointer | str, *, chunk_size: int = 8 << 20, concurrency: int = 4,
                           checkpoints: str | None = None, password: str | bytes | None = None,
-                          deleted: bool = False) -> Scan:
+                          deleted: bool = False, snapshots: bool = False) -> Scan:
         """Scan the Archive that a Member holds ("Decide how a caller scans inside a
         Member"). The Scan's records point through the Member's Layers. `password`
         decrypts every encrypted Layer on the way; fetches of the records need it too.
-        `deleted` is as for `scan`."""
+        `deleted` and `snapshots` are as for `scan`."""
         pointer = as_pointer(pointer)
         self._check_checkpoints(checkpoints)
         password = _password(password)
         parent = self._opened(_root(pointer), pointer.layers, password=password)
-        return await self._scan(pointer.source, pointer.layers, parent, discover=False, series=pointer.series,
+        scan = await self._scan(pointer.source, pointer.layers, parent, discover=False, series=pointer.series,
                                 chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
-                                password=password, deleted=deleted)
+                                password=password, deleted=deleted, snapshots=snapshots)
+        return await _only_snapshots(scan, snapshots)
+
+    async def _snapshot_scan(self, header: ManifestHeader) -> Scan:
+        """The `vss` Scan of the NTFS volume that a Scan header names."""
+        from .vss import scan_vss
+
+        root = header.series if header.series is not None else header.source
+        parent = self._opened(root, header.prefix) if header.prefix else self._parts(root)
+        return Scan(msgspec.structs.replace(header, container_type="vss"), scan_vss(parent))
 
     def _check_checkpoints(self, checkpoints: str | None) -> None:
         """Raise now, not at the first record, when `checkpoints=` cannot be honored."""
@@ -324,7 +351,7 @@ class Client:
     async def _scan(self, source: tuple[SourceObject, ...], prefix: tuple[Layer, ...], parent: ByteSource, *,
                     discover: bool, chunk_size: int, concurrency: int, checkpoints: str | None,
                     series: SourceSeries | None = None, password: bytes | None = None,
-                    deleted: bool = False) -> Scan:
+                    deleted: bool = False, snapshots: bool = False) -> Scan:
         """Detect the format of `parent` and scan it: zip by its end record, then by
         the first bytes 7z, gzip, tar, EWF, NTFS, FAT, a partition table and ext.
         NotAnArchive when none matches."""
@@ -403,15 +430,17 @@ class Client:
         if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE) and not prefix:
             if discover and len(source) == 1:
                 source = await self._ewf_segments(source[0], head[:8] == _EWF2_SIGNATURE)
-            return await self._scan_ewf(source, series, chunk_size, header, deleted)
+            return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots)
         kind = vdisk_kind(head)
         if kind is not None:
-            return await self._scan_vdisk(source, prefix, parent, kind, chunk_size, header, deleted, password)
+            return await self._scan_vdisk(source, prefix, parent, kind, chunk_size, header, deleted, password,
+                                          snapshots)
         if head[:8] in _EWF_LOGICAL:
             raise InvalidArchive("a logical evidence file (L01 or Lx01): deepfetch reads only E01 and Ex01 Images")
         # A compressed parent's 2 KiB head already told whether it holds ext.
         ext = ext_ahead if prefix and not parent.seekable else None
-        media = await self._scan_media(parent, head, prefix, chunk_size, header, ext, concurrency, deleted)
+        media = await self._scan_media(parent, head, prefix, chunk_size, header, ext, concurrency, deleted,
+                                       snapshots)
         if media is not None:
             return media
         if zip_error is not None and not isinstance(zip_error, NotZip):
@@ -421,10 +450,16 @@ class Client:
 
     async def _scan_media(self, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
                           header, ext: bool | None = None, concurrency: int = 4,
-                          deleted: bool = False) -> Scan | None:
-        """A Scan of disk bytes: an NTFS Filesystem or a partition table. None for neither."""
+                          deleted: bool = False, snapshots: bool = False) -> Scan | None:
+        """A Scan of disk bytes: an NTFS Filesystem or a partition table. None for neither.
+        `snapshots` turns an NTFS Scan into the `vss` Scan of its snapshots."""
         if head[3:11] == b"NTFS    ":
             from .ntfs import scan_ntfs
+
+            if snapshots:
+                from .vss import scan_vss
+
+                return Scan(header("vss", layers=prefix), scan_vss(parent))
 
             return Scan(header("ntfs", layers=prefix), scan_ntfs(parent, chunk_size=chunk_size, deleted=deleted))
         from .fat import is_fat, scan_fat
@@ -442,7 +477,7 @@ class Client:
         return None
 
     async def _scan_ewf(self, source: tuple[SourceObject, ...], series, chunk_size: int, header,
-                        deleted: bool = False) -> Scan:
+                        deleted: bool = False, snapshots: bool = False) -> Scan:
         """An EWF Image: mount its segments, then scan the media it holds, the way a
         gzip scan descends into its tar ("Decide the Image Layers and what they check")."""
         from .ewf import EwfContainer
@@ -461,13 +496,13 @@ class Client:
             return header(container_type, src=source, layers=layers, image=image, **more)
 
         scan = await self._scan_media(media, await read_all(media, 0, 512), prefix, chunk_size, ewf_header,
-                                      deleted=deleted)
+                                      deleted=deleted, snapshots=snapshots)
         if scan is not None:
             return scan
         return Scan(ewf_header("ewf", layers=()), _one(EwfRecord(kind="file", size=facts.size, chunk=facts.chunk)))
 
     async def _scan_vdisk(self, source, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
-                          deleted: bool, password) -> Scan:
+                          deleted: bool, password, snapshots: bool = False) -> Scan:
         """A virtual disk: mount it, then scan the media it holds, as for an E01."""
         from .vdisk import VdiskContainer
 
@@ -478,7 +513,7 @@ class Client:
         media = container.open(layer)
         layers = (*prefix, layer)
         scan = await self._scan_media(media, await read_all(media, 0, 512), layers, chunk_size, header,
-                                      deleted=deleted)
+                                      deleted=deleted, snapshots=snapshots)
         if scan is not None:
             return scan
         return Scan(header("vdisk"), _one(VdiskRecord(kind=kind, size=layer.size)))
@@ -712,6 +747,10 @@ class Client:
             container = FatContainer(parent)
         elif isinstance(layer, StreamLayer):
             container = StreamContainer(parent)
+        elif isinstance(layer, VssLayer):
+            from .vss import VssContainer
+
+            container = VssContainer(parent)
         elif isinstance(layer, VdiskLayer):
             from .vdisk import VdiskContainer
 
@@ -949,3 +988,12 @@ def parse_s3_url(url: str) -> tuple[str, str]:
     return bucket, key
 
 
+
+
+async def _only_snapshots(scan: Scan, snapshots: bool) -> Scan:
+    """`scan`, or ValueError when `snapshots` asked for an NTFS volume's snapshots
+    and the scan found something else."""
+    if snapshots and scan.header.container_type != "vss":
+        await scan.aclose()
+        raise ValueError(f"snapshots= lists the snapshots of an NTFS volume, and this holds {scan.header.container_type}")
+    return scan

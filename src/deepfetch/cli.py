@@ -49,6 +49,8 @@ def _parser() -> argparse.ArgumentParser:
     ls.add_argument("target", help="s3://bucket/key")
     ls.add_argument("--flat", action="store_true", help="do not look inside files, only inside partitions")
     ls.add_argument("--deleted", action="store_true", help="also list deleted NTFS and FAT files, marked deleted")
+    ls.add_argument("--snapshots", action="store_true",
+                    help="also list each NTFS volume's Volume Shadow Copy snapshots and their files")
     ls.set_defaults(run=_ls)
 
     f = sub.add_parser("fetch", help="fetch one Member's bytes from a pointer")
@@ -121,7 +123,7 @@ def _ls(args) -> int:
     async def run() -> None:
         async with _client(args) as client:
             async for path, record, pointer in client.walk(bucket, key, nested=not args.flat,
-                                                           deleted=args.deleted):
+                                                           deleted=args.deleted, snapshots=args.snapshots):
                 size = "" if record.size is None else record.size
                 kind = f"deleted {record.kind}" if getattr(record, "deleted", False) else record.kind
                 print(f"{path}\t{kind}\t{size}\t{pointer}")
