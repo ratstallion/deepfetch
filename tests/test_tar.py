@@ -132,6 +132,31 @@ async def test_seekable_scan_skips_large_data():
     assert src.reads == [(0, 64 << 10), (after, after + (64 << 10))]
 
 
+async def test_scan_reads_through_small_gaps_and_hops_over_large_ones(monkeypatch):
+    """Data up to _SKIP is read through from the windows read ahead, so the next
+    header needs no GET of its own. Larger data is hopped over with a GET at the
+    next header."""
+    from deepfetch.tar import _Window
+    monkeypatch.setattr(_Window, "_WINDOW", 64 << 10)
+    monkeypatch.setattr(_Window, "_AHEAD", 4)
+    monkeypatch.setattr(_Window, "_SKIP", 256 << 10)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
+        _add(t, "a", b"a")
+        _add(t, "mid", bytes(200 << 10))
+        _add(t, "big", bytes(1 << 20))
+        _add(t, "b", b"b")
+    src = BytesSource(buf.getvalue())
+    recs = await scan(src, chunk_size=8 << 20)
+    assert [r.name for r in recs] == ["a", "mid", "big", "b"]
+    after_mid = recs[1].offset + (200 << 10)
+    after_big = recs[2].offset + (1 << 20)
+    starts = [start for start, _ in src.reads]
+    assert after_mid not in starts
+    assert after_big in starts
+    assert all(end - start <= 64 << 10 for start, end in src.reads)
+
+
 async def test_seek_at_gets_header_offsets():
     data = build("ustar")
     recs = await scan(BytesSource(data), seek_at=lambda at: Seek("b", "k.idx", at, 1, 0, 0, 0))
@@ -216,3 +241,62 @@ async def test_names_that_are_not_utf8_fit_in_a_pointer():
             scan = await client.scan("b", key)
             got |= {r.name: await client.fetch(MemberPointer.decode(str(scan.pointer(r)))) async for r in scan}
     assert got == {r"caf\xe9.txt": b"latin", "x" * 120 + r"\xff.bin": b"pax"}
+
+
+def _frombuf(block: bytes):
+    """tarfile's reading of one header block, as the fields _header returns, or the
+    error class it raises."""
+    from deepfetch.tar import _Header
+    try:
+        i = tarfile.TarInfo.frombuf(block, "utf-8", "backslashreplace")
+    except tarfile.HeaderError as e:
+        return type(e)
+    return _Header(i.name, i.mode, i.uid, i.gid, i.size, i.mtime, i.type, i.linkname, i.uname, i.gname)
+
+
+def _fast(block: bytes):
+    from deepfetch.tar import _header
+    try:
+        return _header(block)
+    except tarfile.HeaderError as e:
+        return type(e)
+
+
+def _rechecksum(block: bytearray) -> None:
+    block[148:156] = b" " * 8
+    block[148:156] = b"%06o\0 " % sum(block)
+
+
+def test_header_parser_matches_tarfile():
+    """_header reads every block the way tarfile.TarInfo.frombuf does, or raises the
+    same error: headers of each format and type, then the same blocks with random
+    bytes changed, with and without a fixed checksum."""
+    rng = random.Random(7)
+    blocks = []
+    types = [tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE,
+             tarfile.CHRTYPE, tarfile.GNUTYPE_SPARSE, tarfile.CONTTYPE, b"V"]
+    for fmt in FORMATS.values():
+        for n in range(300):
+            info = tarfile.TarInfo(rng.choice(["a.txt", "d/", "x/" * 40 + "deep.bin", "naïve ✓.txt", "p" * 99]))
+            info.type = rng.choice(types)
+            info.size = rng.choice([0, 1, 511, 8 ** 11 - 1, 8 ** 11, 1 << 40])
+            info.mtime = rng.choice([0, 1_700_000_000, 8 ** 11 - 1, -5])
+            info.uid = info.gid = rng.choice([0, 501, 8 ** 7, 1 << 30])
+            info.uname, info.gname = rng.choice([("", ""), ("mobile", "staff"), ("ü", "g" * 40)])
+            info.linkname = rng.choice(["", "target", "l" * 99])
+            try:
+                blocks.append(info.tobuf(fmt, "utf-8", "surrogateescape")[-512:])
+            except ValueError:
+                pass  # a value this format cannot store
+    blocks.append(bytes(512))
+    for block in list(blocks):
+        for _ in range(20):
+            b = bytearray(block)
+            for _ in range(rng.randint(1, 4)):
+                b[rng.randrange(512)] = rng.choice([0, 0x20, 0x30, 0x37, 0x38, 0x80, 0xff, rng.randrange(256)])
+            if rng.random() < 0.7:
+                _rechecksum(b)
+            blocks.append(bytes(b))
+    agree = sum(_fast(b) == _frombuf(b) for b in blocks)
+    assert agree == len(blocks)
+    assert sum(isinstance(_frombuf(b), tuple) for b in blocks) > len(blocks) // 3  # most still parse
