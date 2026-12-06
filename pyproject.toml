@@ -56,6 +56,9 @@ dev = [
     "moto[server]>=5.0",
     "build>=1.2",
     "twine>=5.0",
+    # Test oracle only, not a deepfetch dependency: test_vss reads synthetic
+    # volumes with libvshadow (LGPL-3.0-or-later) and compares the bytes.
+    "libvshadow-python>=20240501",
 ]
 
 [project.scripts]

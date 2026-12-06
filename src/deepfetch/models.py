@@ -174,6 +174,18 @@ class PartitionLayer(_Layer, tag="part", tag_field="format", **_STRUCT):
     ecrc: int
 
 
+class VssLayer(_Layer, tag="vss", tag_field="format", **_STRUCT):
+    """The media of one Volume Shadow Copy snapshot of an NTFS volume. `store` is
+    the store GUID from the volume's VSS catalog, which stays the same while older
+    snapshots are deleted, and `size` the volume size the store records; both are
+    checked at the first read."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("store",)
+
+    store: str
+    size: int
+
+
 class NtfsLayer(_Layer, tag="ntfs", tag_field="format", **_STRUCT):
     """One file in an NTFS Filesystem: MFT `record` number and its sequence number
     `seq`, which with `name` detect a reused record, and the data `size`. `stream`
@@ -273,7 +285,7 @@ class FatLayer(_Layer, tag="fat", tag_field="format", **_STRUCT):
 
 
 # The tagged union of every Layer type.
-Layer = Union[ZipLayer, TarLayer, GzipLayer, EwfLayer, PartitionLayer, NtfsLayer, SevenZipLayer, ExtLayer, FatLayer,
+Layer = Union[ZipLayer, TarLayer, GzipLayer, EwfLayer, PartitionLayer, VssLayer, NtfsLayer, SevenZipLayer, ExtLayer, FatLayer,
               StreamLayer, VdiskLayer]
 
 
@@ -569,6 +581,30 @@ class PartitionRecord(_Record, **_STRUCT):
     LAYER: ClassVar[type] = PartitionLayer
 
 
+class VssRecord(_Record, **_STRUCT):
+    """One Volume Shadow Copy snapshot of an NTFS volume, listed by a scan with
+    `snapshots=True`. `copy` is the shadow copy ID that Windows tools show,
+    `created` its creation time. `kind` is "container": scan_member lists the
+    snapshot's files."""
+
+    kind: str
+    store: str
+    size: int
+    copy: str
+    created: str | None
+
+    @property
+    def path(self) -> str:
+        """`@GMT-YYYY.MM.DD-HH.MM.SS`, the name Windows gives a snapshot in a share,
+        or the store GUID when the time is unreadable."""
+        t = self.created
+        if t is None or len(t) < 19:
+            return self.store
+        return f"@GMT-{t[0:4]}.{t[5:7]}.{t[8:10]}-{t[11:13]}.{t[14:16]}.{t[17:19]}"
+
+    LAYER: ClassVar[type] = VssLayer
+
+
 class NtfsRecord(FileMeta, **_STRUCT):
     """One in-use file or directory of an NTFS Filesystem, or one named $DATA
     `stream` of it. `kind` is file, dir or link (a reparse point other than WOF
@@ -654,7 +690,7 @@ class FatRecord(FileMeta, **_STRUCT):
 
 # Every record has `kind`, `path` (its location inside its parent, `/`-joined) and
 # `size` (None when unknown), and every record that names a file has the FileMeta fields.
-Record = Union[ZipRecord, TarRecord, GzipRecord, EwfRecord, PartitionRecord, NtfsRecord, SevenZipRecord, ExtRecord,
+Record = Union[ZipRecord, TarRecord, GzipRecord, EwfRecord, PartitionRecord, VssRecord, NtfsRecord, SevenZipRecord, ExtRecord,
                FatRecord, StreamRecord, VdiskRecord]
 
 
@@ -672,6 +708,7 @@ _record_decoders = {
     "vdisk": msgspec.json.Decoder(VdiskRecord),
     "ewf": msgspec.json.Decoder(EwfRecord),
     "part": msgspec.json.Decoder(PartitionRecord),
+    "vss": msgspec.json.Decoder(VssRecord),
     "ntfs": msgspec.json.Decoder(NtfsRecord),
     "7z": msgspec.json.Decoder(SevenZipRecord),
     "ext": msgspec.json.Decoder(ExtRecord),
