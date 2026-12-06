@@ -157,6 +157,23 @@ async def test_scan_reads_through_small_gaps_and_hops_over_large_ones(monkeypatc
     assert all(end - start <= 64 << 10 for start, end in src.reads)
 
 
+@pytest.mark.parametrize("chunk_size", [1000, 1024])
+async def test_request_past_every_window_in_flight(chunk_size):
+    """Review 1.1: a header or PAX payload that runs past the last window read
+    ahead is read on, not returned short. 1000-byte windows put a header across the
+    end of the 32nd; 1024-byte windows hold less than a 40,000-byte PAX path."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
+        _add(t, "a", bytes(32256))
+        _add(t, "p" * 40000, b"x")
+        _add(t, "b", b"b" * 10)
+    recs = await scan(BytesSource(buf.getvalue()), chunk_size=chunk_size)
+    assert [r.name for r in recs] == ["a", "p" * 40000, "b"]
+    buf.seek(0)
+    with tarfile.open(fileobj=buf) as t:
+        assert [r.offset for r in recs] == [m.offset_data for m in t.getmembers()]
+
+
 async def test_seek_at_gets_header_offsets():
     data = build("ustar")
     recs = await scan(BytesSource(data), seek_at=lambda at: Seek("b", "k.idx", at, 1, 0, 0, 0))

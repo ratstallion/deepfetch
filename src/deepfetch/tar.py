@@ -96,10 +96,20 @@ class _Window:
             # Windows read ahead hold pos: join as many as the request spans.
             start, task = self._ahead.popleft()
             data = await task
-            while (pos + n > start + len(data) and len(data) % self._chunk == 0 and self._ahead
-                   and self._ahead[0][0] == start + len(data)):
-                data += await self._ahead.popleft()[1]
-            want = len(data) if len(data) % self._chunk == 0 else len(data) + 1  # a short window ends the bytes
+            # A request can run past every window in flight (a small chunk_size, or a
+            # long extended header): read the rest here.
+            ended = False
+            while pos + n > start + len(data) and len(data) % self._chunk == 0:
+                if self._ahead and self._ahead[0][0] == start + len(data):
+                    more = await self._ahead.popleft()[1]
+                else:
+                    more = await self._read(start + len(data), self._chunk)
+                ended = not more
+                if ended:
+                    break
+                data += more
+            # A short window, or nothing past a full one, ends the bytes.
+            want = len(data) if len(data) % self._chunk == 0 and not ended else len(data) + 1
         else:
             want = max(min(self._PROBE, self._chunk) if not sequential else self._chunk, n)
             start, data = pos, await self._read(pos, want)
