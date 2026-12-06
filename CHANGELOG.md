@@ -4,6 +4,12 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-07
+
+### Changed
+- A tar scan reads 32 windows of 4 MiB ahead and hops only over Members larger than 64 MiB. On a simulated store with 20 ms per GET, an iOS file system extraction of 1 million files and about 740 GB scans in about 8 minutes, down from 49. A tar scan now holds up to 128 MiB in flight, up from 24 MiB.
+- Tar headers are read by deepfetch's own parser instead of `tarfile.TarInfo.frombuf`. It reads every header block the way `frombuf` does, which a test checks on more than 14,000 blocks, and makes the CPU cost of a tar scan about 40% lower.
+
 ## 1.0.1 - 2026-12-04
 
 ### Fixed
