@@ -104,6 +104,8 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 - Name the first segment (`.E01` or `.Ex01`). deepfetch finds the rest (`.E02` … `.E99`, `.EAA` …) next to it. A raw Image split into `disk.dd.001`, `disk.dd.002` … (as FTK Imager writes it) is found the same way from its first object; so is a byte-split zip.
 - A scan of a disk Image lists its partitions (`kind == "container"`), not their files. `client.scan_member(scan.pointer(partition))` lists a partition's files with their paths, and `walk` does both. An Image of a single volume, with no partition table, lists its files directly. NTFS, ext2/3/4, FAT12/16/32 and exFAT are read.
 - `scan.header.image` holds what the imager stored: the media MD5 and SHA-1, and acquisition fields such as `case_number`, `examiner`, `acquired`, `model` and `serial_number`, as stored.
+- Volume Shadow Copies: pass `snapshots=True` to `scan` or `scan_member` of an NTFS volume (`deepfetch ls --snapshots`) to list its snapshots instead of its files, one `container` record each, named `@GMT-YYYY.MM.DD-HH.MM.SS` from its creation time. `scan_member` of a snapshot lists the files as they were then. `walk(..., snapshots=True)` lists the live files, then each snapshot's. A snapshot's pointer names its store GUID, so it still fetches after older snapshots are deleted; a fetch after the store itself is gone raises `MemberMismatch`.
+- Logical evidence files (EnCase L01 and Lx01) scan like an Archive: one `file` or `dir` record per entry, with paths below the collection's root, `name:stream` for an NTFS named stream, and `deleted` set for an entry EnCase marked deleted. `record.md5` and `record.sha1` are the hashes EnCase stored; a fetch of the whole file checks the MD5 and raises `CorruptData` on a mismatch. A fetch reads only the file's bytes, never the file list. Name the first segment (`.L01` or `.Lx01`).
 - Deleted files: pass `deleted=True` to `scan`, `scan_member` or `walk` (`deepfetch ls --deleted`) to also list the deleted files NTFS, FAT and exFAT still record, with `record.deleted` set. They fetch like any file, but their clusters may have been reused since the deletion, and a deleted FAT file is read as one contiguous run from its first cluster. See [ADR 0017](adr/0017-deleted-files-are-an-opt-in-flag-on-the-filesystem-layer.md).
 - The journal and encrypted volumes (BitLocker, fscrypt, EnCase encryption) are not read.
 
@@ -166,6 +168,7 @@ A FAT access time is a date, `2024-05-17`. Which fields each format fills:
 | tar | `mtime`, and `atime`, `ctime` from PAX | `mode`, `uid`, `gid`, `uname`, `gname` | none |
 | 7z | `mtime`, `btime`, `atime`, to 100 ns | `mode` when stored | yes |
 | gzip | `mtime` | none | none |
+| L01, Lx01 | all four, to 1 s | none | none (`flags` holds EnCase's entry flags) |
 
 A hard-linked file is one record per name, with the same Member key. Each format's record type adds its own fields, such as `ZipRecord.method` or `PartitionRecord.type`; their docstrings in `deepfetch.models` describe them. [ADR 0016](adr/0016-file-metadata-is-one-field-set-of-exact-time-strings.md) explains the choices.
 
