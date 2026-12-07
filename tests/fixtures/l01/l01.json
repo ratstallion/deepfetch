@@ -1,0 +1,1078 @@
+{
+ "ntfs.L01": {
+  "sha256": "99fe17810813996e3b835e1af0caecb08fd65dc9890adc9df8bc6c26fd14e8eb",
+  "media": 15546564,
+  "entries": [
+   {
+    "name": "Disk Image",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": null,
+    "btime": null,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "C",
+    "size": 4096,
+    "md5": "aca90c6c026b9b6d69b6296604a736b2",
+    "mtime": null,
+    "btime": 1574425751,
+    "sha256": null
+   },
+   {
+    "name": "$Extend",
+    "size": 552,
+    "md5": "c64e342af5282216c7123f473b6620a2",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": null
+   },
+   {
+    "name": "$Deleted",
+    "size": 65536,
+    "md5": "fcd6bcb56c1689fcef28b57c22475bad",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": null
+   },
+   {
+    "name": "$RmMetadata",
+    "size": 336,
+    "md5": "bfa8f94558fbbc49fddf524c72eec55f",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": null
+   },
+   {
+    "name": "$Txf",
+    "size": 48,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": null
+   },
+   {
+    "name": "$TxfLog",
+    "size": 144,
+    "md5": "a92bc67e16e3f95ec0dcc6e0c80e22e3",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": null
+   },
+   {
+    "name": "$Tops",
+    "size": 100,
+    "md5": "0ec0c2850da284cc448a7ed62fe0bdc4",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "989ce04ceaa64da9d30df0ae1e2dc0573047174f75881b0ccc23ee683abbff99"
+   },
+   {
+    "name": "$Tops\u00b7$T",
+    "size": 1048576,
+    "md5": "b6d81b360a5672d80c27430f39153e2c",
+    "mtime": null,
+    "btime": null,
+    "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+   },
+   {
+    "name": "$Repair",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Repair\u00b7$Config",
+    "size": 8,
+    "md5": "ab981967d9f545695c396db3787f8a49",
+    "mtime": null,
+    "btime": null,
+    "sha256": "30656bde983020b4a04d4fb8027463ad8cd15d89d4b953f961654b1d6579b9b9"
+   },
+   {
+    "name": "$Txf\u00b7$TXF_DATA",
+    "size": 56,
+    "md5": "05fd424e782a656a2c95fc424778b5e9",
+    "mtime": null,
+    "btime": null,
+    "sha256": "5a55cabdffc5f3560bef9bac32540cdee065eb6a31545345f472a857092e9e07"
+   },
+   {
+    "name": "$Quota",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Quota\u00b7$Q",
+    "size": 208,
+    "md5": "36efad3776de0306b09989891738c538",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b8f4bb1eb49b0b51512796a4da3339cea74ab4f755512b66d96143d3480d305d"
+   },
+   {
+    "name": "$Quota\u00b7$O",
+    "size": 88,
+    "md5": "6c768abe7517044afcd418e6c8a18a33",
+    "mtime": null,
+    "btime": null,
+    "sha256": "0d44d3d04114afde5eb66b6131b5b2479b6cc9461c6b929ef8882f3ffc4a3cf4"
+   },
+   {
+    "name": "$ObjId",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$ObjId\u00b7$O",
+    "size": 48,
+    "md5": "51f03672d2152c11f0ff3f399e272922",
+    "mtime": null,
+    "btime": null,
+    "sha256": "e490de5181fd875fc9006534bc503ec0163b7d3b5e28d356f54e2887f8583a5a"
+   },
+   {
+    "name": "$Reparse",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Reparse\u00b7$R",
+    "size": 272,
+    "md5": "a83b75980b140959f763af5d90d409e9",
+    "mtime": null,
+    "btime": null,
+    "sha256": "fa91950567e0a74a6a0f6d1f4a78d6262c05b8f8a3676cd3396094a534ce5fa9"
+   },
+   {
+    "name": "directory_ads1",
+    "size": 48,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": null
+   },
+   {
+    "name": "directory_junction1",
+    "size": 48,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": null
+   },
+   {
+    "name": "directory_symboliclink1",
+    "size": 48,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": null
+   },
+   {
+    "name": "System Volume Information",
+    "size": 280,
+    "md5": "4456fe83ab0a58ba87cfaff2e735b812",
+    "mtime": 1574425753,
+    "btime": 1574425752,
+    "sha256": null
+   },
+   {
+    "name": "IndexerVolumeGuid",
+    "size": 76,
+    "md5": "98a786d5b6fd6311b707caa3dcdd7750",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "33cbd90052f53b0abb20ddf27c25f09d02105a268b85109288678b0b8cad0781"
+   },
+   {
+    "name": "WPSettings.dat",
+    "size": 12,
+    "md5": "a5af6e6369a4a16edfe8d87871c66b6b",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "f5922d2394db789bce3620be5b60a84e12fddaa6260165855006935222b8bbb3"
+   },
+   {
+    "name": "testdir1",
+    "size": 4096,
+    "md5": "d61353e3904e2bda1ad6835871bcc4bf",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": null
+   },
+   {
+    "name": "testfile2",
+    "size": 18652,
+    "md5": "eacc0b19e3fb8dd12d2e110b24be0452",
+    "mtime": 1574317442,
+    "btime": 1574425753,
+    "sha256": "cce5d01fa4a83b794271bd2c28cffdf99afd43c803e6ddefddae39b591ea7448"
+   },
+   {
+    "name": "lzxpress4k_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzxpress4k_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "lzxpress8k_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzxpress8k_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "lzxpress16k_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzxpress16k_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "lzx_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzx_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "testfile1",
+    "size": 10,
+    "md5": "56ce189e6d3b85242b9eac3dbd06c5c6",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "030a89d2fee52cf92a303025ea17ac1b9b1f37a4ce7d83f856c9504ae1678d1a"
+   },
+   {
+    "name": "testdir2",
+    "size": 256,
+    "md5": "c330aa9ec1b343b6539eb3888d9e2b2c",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": null
+   },
+   {
+    "name": "testfile1",
+    "size": 17,
+    "md5": "a7784b3d7b8bfb68adf46a3479c85b79",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "2db573cbbf0e364840f2a7ad3df04dc10f4d1d0fc8c26d569aac41c2bb6097ff"
+   },
+   {
+    "name": "TestFile1",
+    "size": 16,
+    "md5": "933bbac3a199af3a9833159d17b14c72",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "6ec4ae63d7cf4af24b2456f2f8b60f7e0d91be6a0415b52632ecc2b370c0235c"
+   },
+   {
+    "name": "$MFT",
+    "size": 262144,
+    "md5": "29cea92395d9ad06fbf8897375e99bd7",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "9ead3ee03f0ab9ee98c471605b46dc5384bfd7173a7efdcb552a808c7f96bad9"
+   },
+   {
+    "name": "$MFTMirr",
+    "size": 4096,
+    "md5": "0f941f2f71c9199b0471c31dd90d1a09",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "080bb77bcf6905fff62b1c4a607dcfabc51aeba329581e0b3ffcb5bb04c8185f"
+   },
+   {
+    "name": "$LogFile",
+    "size": 2097152,
+    "md5": "287219de6616832164caa15f4536a3a7",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "3a9bf3959550db9dc007c794aeb88d81a99ac3f49b6b736d2f4385d3d0e6f92a"
+   },
+   {
+    "name": "$Volume",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$AttrDef",
+    "size": 2560,
+    "md5": "ad617ac3906958de35eacc3d90d31043",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "d7de5b1b2f79f45f235ceb1adbc46908ed64eae174eb90ed66aefe5f25165da3"
+   },
+   {
+    "name": "C\u00b7$TXF_DATA",
+    "size": 56,
+    "md5": "754922f2c7a050e068b4bfe40161dbf2",
+    "mtime": null,
+    "btime": null,
+    "sha256": "d4612487297e2a5b2db61aae29fb51fe62483c90e4b914078408591b1ef55033"
+   },
+   {
+    "name": "$Bitmap",
+    "size": 224,
+    "md5": "bdc95ab4f3bc915ed17112d7999ee97c",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e6f1decab35c5dd756d2b55e9d5a17e5867bc4a2a1d726b13d1e4019b17bb5fd"
+   },
+   {
+    "name": "$Boot",
+    "size": 8192,
+    "md5": "f4559c05d02b77b38c140a0903db41b3",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "2d7b156717678dcbb903e294181146df253487bfe9bd39d8c3d1c18e9988cbca"
+   },
+   {
+    "name": "$BadClus",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$BadClus\u00b7$Bad",
+    "size": 7270400,
+    "md5": "e2381fa084df04c0e1b58ffdd2ce91df",
+    "mtime": null,
+    "btime": null,
+    "sha256": "7681f1579c429ac4f2178973749ce2d4a13bb490c80bdfbdaea1e1e5a0999c52"
+   },
+   {
+    "name": "$Secure",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Secure\u00b7$SDH",
+    "size": 4096,
+    "md5": "d4e5eb7d2d30a1551d6b6cfd0f89a037",
+    "mtime": null,
+    "btime": null,
+    "sha256": "521bf132771129b5d588088602ea05932b2d88cff4e105f0cf0eea005cb043a0"
+   },
+   {
+    "name": "$Secure\u00b7$SII",
+    "size": 408,
+    "md5": "cde07ebd4803c327bce441614c5aad6a",
+    "mtime": null,
+    "btime": null,
+    "sha256": "0c131fe43efc411ea4d1053f02d31a37902ef26198329b4d5346d581d3018ba1"
+   },
+   {
+    "name": "$Secure\u00b7$SDS",
+    "size": 263404,
+    "md5": "0bbd540616c7e6b539622fc7053ec3b5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "d5010f9b95cba66f637315e4fdebbaab8c55af441aa00f0c8a1212ea344b8a7d"
+   },
+   {
+    "name": "$UpCase",
+    "size": 131072,
+    "md5": "7ff498a44e45e77374cc7c962b1b92f2",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "41c26bc7a12bdaeb26025c93118697c7e3ef81ee048b00fe5cce2a472e0e0742"
+   },
+   {
+    "name": "$UpCase\u00b7$Info",
+    "size": 32,
+    "md5": "dd81a6db3b14245dc2e5ae4d3bf40140",
+    "mtime": null,
+    "btime": null,
+    "sha256": "4b6f0d5d301eb1a4e83546b2479f3d65c6a89c8921d8a0eef602019afba998bc"
+   },
+   {
+    "name": "emptyfile",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_hardlink1",
+    "size": 10,
+    "md5": "56ce189e6d3b85242b9eac3dbd06c5c6",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "030a89d2fee52cf92a303025ea17ac1b9b1f37a4ce7d83f856c9504ae1678d1a"
+   },
+   {
+    "name": "My long, very long file name, so very long",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_symboliclink1",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_ads1",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_ads1\u00b7myads",
+    "size": 14,
+    "md5": "fac5eb639eff7b9b8e4e52b4bea99373",
+    "mtime": null,
+    "btime": null,
+    "sha256": "2cf03fa9043d2c2a8c7164030136db36742adb9b0c6709aaeca3cccf84d3f199"
+   },
+   {
+    "name": "directory_ads1\u00b7myads",
+    "size": 19,
+    "md5": "56e472afd7464f5bd5595ee6ab7261a5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "595f81f4ff1858c0c6c9e886d2a07e4dbf23cdb592df67eaedd8f1dfb14d1ebc"
+   },
+   {
+    "name": "MFT Allocation Bitmap",
+    "size": 32,
+    "md5": "d853e5d1513d643c68bd8ba93e400632",
+    "mtime": null,
+    "btime": null,
+    "sha256": "ee506ff760b0e192293443a027bfa118518240e0827bff16cd62f6b23786c662"
+   },
+   {
+    "name": "Lost Files",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": null,
+    "btime": null,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "Volume Slack",
+    "size": 4096,
+    "md5": "de371ace57f10ca0e018290ae5fd0988",
+    "mtime": null,
+    "btime": null,
+    "sha256": "bfbe482056d056683fae206a89ffea6b63b56ae36053af2e6274b236ce7cdeb9"
+   },
+   {
+    "name": "Unallocated Clusters",
+    "size": 3289088,
+    "md5": "ae5c9a14b8c185873565eedcbcc6e464",
+    "mtime": null,
+    "btime": null,
+    "sha256": "3294cab4d7709e699e44bf9438e18e146f4c84b819a9f5dcbb5035cc6020bb18"
+   },
+   {
+    "name": "Unused Disk Area",
+    "size": 1114112,
+    "md5": "ccabdef1087c26efdb126a917f10b8ba",
+    "mtime": null,
+    "btime": null,
+    "sha256": "2d0d70296e464b76cde27443e7c42521c3d4a4f2e1a58b3de709bed3a73cd38c"
+   }
+  ]
+ },
+ "ntfs.Lx01": {
+  "sha256": "72971f4d9ddc2e925f3e99b30c0aa70d1ee49b54e68b7d15aa3fcf318435e552",
+  "media": 14432450,
+  "entries": [
+   {
+    "name": "$Extend",
+    "size": 0,
+    "md5": "c64e342af5282216c7123f473b6620a2",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Deleted",
+    "size": 0,
+    "md5": "fcd6bcb56c1689fcef28b57c22475bad",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$RmMetadata",
+    "size": 0,
+    "md5": "bfa8f94558fbbc49fddf524c72eec55f",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Txf",
+    "size": 0,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$TxfLog",
+    "size": 0,
+    "md5": "a92bc67e16e3f95ec0dcc6e0c80e22e3",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Tops",
+    "size": 100,
+    "md5": "0ec0c2850da284cc448a7ed62fe0bdc4",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "989ce04ceaa64da9d30df0ae1e2dc0573047174f75881b0ccc23ee683abbff99"
+   },
+   {
+    "name": "$Tops\u00b7$T",
+    "size": 1048576,
+    "md5": "b6d81b360a5672d80c27430f39153e2c",
+    "mtime": null,
+    "btime": null,
+    "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+   },
+   {
+    "name": "$Repair",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Repair\u00b7$Config",
+    "size": 8,
+    "md5": "ab981967d9f545695c396db3787f8a49",
+    "mtime": null,
+    "btime": null,
+    "sha256": "30656bde983020b4a04d4fb8027463ad8cd15d89d4b953f961654b1d6579b9b9"
+   },
+   {
+    "name": "$Txf\u00b7$TXF_DATA",
+    "size": 56,
+    "md5": "05fd424e782a656a2c95fc424778b5e9",
+    "mtime": null,
+    "btime": null,
+    "sha256": "5a55cabdffc5f3560bef9bac32540cdee065eb6a31545345f472a857092e9e07"
+   },
+   {
+    "name": "$Quota",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Quota\u00b7$Q",
+    "size": 208,
+    "md5": "36efad3776de0306b09989891738c538",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b8f4bb1eb49b0b51512796a4da3339cea74ab4f755512b66d96143d3480d305d"
+   },
+   {
+    "name": "$Quota\u00b7$O",
+    "size": 88,
+    "md5": "6c768abe7517044afcd418e6c8a18a33",
+    "mtime": null,
+    "btime": null,
+    "sha256": "0d44d3d04114afde5eb66b6131b5b2479b6cc9461c6b929ef8882f3ffc4a3cf4"
+   },
+   {
+    "name": "$ObjId",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$ObjId\u00b7$O",
+    "size": 48,
+    "md5": "51f03672d2152c11f0ff3f399e272922",
+    "mtime": null,
+    "btime": null,
+    "sha256": "e490de5181fd875fc9006534bc503ec0163b7d3b5e28d356f54e2887f8583a5a"
+   },
+   {
+    "name": "$Reparse",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Reparse\u00b7$R",
+    "size": 272,
+    "md5": "a83b75980b140959f763af5d90d409e9",
+    "mtime": null,
+    "btime": null,
+    "sha256": "fa91950567e0a74a6a0f6d1f4a78d6262c05b8f8a3676cd3396094a534ce5fa9"
+   },
+   {
+    "name": "directory_ads1",
+    "size": 0,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "directory_junction1",
+    "size": 0,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "directory_symboliclink1",
+    "size": 0,
+    "md5": "ab9a6395505ab2912fa4c6d7927cf359",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "System Volume Information",
+    "size": 0,
+    "md5": "4456fe83ab0a58ba87cfaff2e735b812",
+    "mtime": 1574425753,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "IndexerVolumeGuid",
+    "size": 76,
+    "md5": "98a786d5b6fd6311b707caa3dcdd7750",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "33cbd90052f53b0abb20ddf27c25f09d02105a268b85109288678b0b8cad0781"
+   },
+   {
+    "name": "WPSettings.dat",
+    "size": 12,
+    "md5": "a5af6e6369a4a16edfe8d87871c66b6b",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "f5922d2394db789bce3620be5b60a84e12fddaa6260165855006935222b8bbb3"
+   },
+   {
+    "name": "testdir1",
+    "size": 0,
+    "md5": "d61353e3904e2bda1ad6835871bcc4bf",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "testfile2",
+    "size": 18652,
+    "md5": "eacc0b19e3fb8dd12d2e110b24be0452",
+    "mtime": 1574317442,
+    "btime": 1574425753,
+    "sha256": "cce5d01fa4a83b794271bd2c28cffdf99afd43c803e6ddefddae39b591ea7448"
+   },
+   {
+    "name": "lzxpress4k_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzxpress4k_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "lzxpress8k_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzxpress8k_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "lzxpress16k_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzxpress16k_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "lzx_compressed1",
+    "size": 18652,
+    "md5": "57c0939014e0dbf9e0ce617c34df02f5",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "ef38ea3e222c06725dc7abd6068fa5a40bf3335e2821803273212f0b39934a29"
+   },
+   {
+    "name": "lzx_compressed1\u00b7WofCompressedData",
+    "size": 8534,
+    "md5": "e4cd6386d02a6c0be3dd2c55f5096ab5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "b146ddd107e5c8587a25c61594a224a6f4cded9b36b4728a6d0234deb840ff58"
+   },
+   {
+    "name": "testfile1",
+    "size": 10,
+    "md5": "56ce189e6d3b85242b9eac3dbd06c5c6",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "030a89d2fee52cf92a303025ea17ac1b9b1f37a4ce7d83f856c9504ae1678d1a"
+   },
+   {
+    "name": "testdir2",
+    "size": 0,
+    "md5": "c330aa9ec1b343b6539eb3888d9e2b2c",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "testfile1",
+    "size": 17,
+    "md5": "a7784b3d7b8bfb68adf46a3479c85b79",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "2db573cbbf0e364840f2a7ad3df04dc10f4d1d0fc8c26d569aac41c2bb6097ff"
+   },
+   {
+    "name": "TestFile1",
+    "size": 16,
+    "md5": "933bbac3a199af3a9833159d17b14c72",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "6ec4ae63d7cf4af24b2456f2f8b60f7e0d91be6a0415b52632ecc2b370c0235c"
+   },
+   {
+    "name": "$MFT",
+    "size": 262144,
+    "md5": "29cea92395d9ad06fbf8897375e99bd7",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "9ead3ee03f0ab9ee98c471605b46dc5384bfd7173a7efdcb552a808c7f96bad9"
+   },
+   {
+    "name": "$MFTMirr",
+    "size": 4096,
+    "md5": "0f941f2f71c9199b0471c31dd90d1a09",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "080bb77bcf6905fff62b1c4a607dcfabc51aeba329581e0b3ffcb5bb04c8185f"
+   },
+   {
+    "name": "$LogFile",
+    "size": 2097152,
+    "md5": "287219de6616832164caa15f4536a3a7",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "3a9bf3959550db9dc007c794aeb88d81a99ac3f49b6b736d2f4385d3d0e6f92a"
+   },
+   {
+    "name": "$Volume",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$AttrDef",
+    "size": 2560,
+    "md5": "ad617ac3906958de35eacc3d90d31043",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "d7de5b1b2f79f45f235ceb1adbc46908ed64eae174eb90ed66aefe5f25165da3"
+   },
+   {
+    "name": "C\u00b7$TXF_DATA",
+    "size": 56,
+    "md5": "754922f2c7a050e068b4bfe40161dbf2",
+    "mtime": null,
+    "btime": null,
+    "sha256": "d4612487297e2a5b2db61aae29fb51fe62483c90e4b914078408591b1ef55033"
+   },
+   {
+    "name": "$Bitmap",
+    "size": 224,
+    "md5": "bdc95ab4f3bc915ed17112d7999ee97c",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e6f1decab35c5dd756d2b55e9d5a17e5867bc4a2a1d726b13d1e4019b17bb5fd"
+   },
+   {
+    "name": "$Boot",
+    "size": 8192,
+    "md5": "f4559c05d02b77b38c140a0903db41b3",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "2d7b156717678dcbb903e294181146df253487bfe9bd39d8c3d1c18e9988cbca"
+   },
+   {
+    "name": "$BadClus",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$BadClus\u00b7$Bad",
+    "size": 7270400,
+    "md5": "e2381fa084df04c0e1b58ffdd2ce91df",
+    "mtime": null,
+    "btime": null,
+    "sha256": "7681f1579c429ac4f2178973749ce2d4a13bb490c80bdfbdaea1e1e5a0999c52"
+   },
+   {
+    "name": "$Secure",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "$Secure\u00b7$SDH",
+    "size": 4096,
+    "md5": "d4e5eb7d2d30a1551d6b6cfd0f89a037",
+    "mtime": null,
+    "btime": null,
+    "sha256": "521bf132771129b5d588088602ea05932b2d88cff4e105f0cf0eea005cb043a0"
+   },
+   {
+    "name": "$Secure\u00b7$SII",
+    "size": 408,
+    "md5": "cde07ebd4803c327bce441614c5aad6a",
+    "mtime": null,
+    "btime": null,
+    "sha256": "0c131fe43efc411ea4d1053f02d31a37902ef26198329b4d5346d581d3018ba1"
+   },
+   {
+    "name": "$Secure\u00b7$SDS",
+    "size": 263404,
+    "md5": "0bbd540616c7e6b539622fc7053ec3b5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "d5010f9b95cba66f637315e4fdebbaab8c55af441aa00f0c8a1212ea344b8a7d"
+   },
+   {
+    "name": "$UpCase",
+    "size": 131072,
+    "md5": "7ff498a44e45e77374cc7c962b1b92f2",
+    "mtime": 1574425751,
+    "btime": 1574425751,
+    "sha256": "41c26bc7a12bdaeb26025c93118697c7e3ef81ee048b00fe5cce2a472e0e0742"
+   },
+   {
+    "name": "$UpCase\u00b7$Info",
+    "size": 32,
+    "md5": "dd81a6db3b14245dc2e5ae4d3bf40140",
+    "mtime": null,
+    "btime": null,
+    "sha256": "4b6f0d5d301eb1a4e83546b2479f3d65c6a89c8921d8a0eef602019afba998bc"
+   },
+   {
+    "name": "emptyfile",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_hardlink1",
+    "size": 10,
+    "md5": "56ce189e6d3b85242b9eac3dbd06c5c6",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "030a89d2fee52cf92a303025ea17ac1b9b1f37a4ce7d83f856c9504ae1678d1a"
+   },
+   {
+    "name": "My long, very long file name, so very long",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_symboliclink1",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_ads1",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425753,
+    "btime": 1574425753,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "file_ads1\u00b7myads",
+    "size": 14,
+    "md5": "fac5eb639eff7b9b8e4e52b4bea99373",
+    "mtime": null,
+    "btime": null,
+    "sha256": "2cf03fa9043d2c2a8c7164030136db36742adb9b0c6709aaeca3cccf84d3f199"
+   },
+   {
+    "name": "directory_ads1\u00b7myads",
+    "size": 19,
+    "md5": "56e472afd7464f5bd5595ee6ab7261a5",
+    "mtime": null,
+    "btime": null,
+    "sha256": "595f81f4ff1858c0c6c9e886d2a07e4dbf23cdb592df67eaedd8f1dfb14d1ebc"
+   },
+   {
+    "name": "MFT Allocation Bitmap",
+    "size": 32,
+    "md5": "d853e5d1513d643c68bd8ba93e400632",
+    "mtime": null,
+    "btime": null,
+    "sha256": "ee506ff760b0e192293443a027bfa118518240e0827bff16cd62f6b23786c662"
+   },
+   {
+    "name": "Lost Files",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": null,
+    "btime": null,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "",
+    "size": 0,
+    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "mtime": 1574425752,
+    "btime": 1574425752,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "name": "Volume Slack",
+    "size": 4096,
+    "md5": "de371ace57f10ca0e018290ae5fd0988",
+    "mtime": null,
+    "btime": null,
+    "sha256": "bfbe482056d056683fae206a89ffea6b63b56ae36053af2e6274b236ce7cdeb9"
+   },
+   {
+    "name": "Unallocated Clusters",
+    "size": 3289088,
+    "md5": "ae5c9a14b8c185873565eedcbcc6e464",
+    "mtime": null,
+    "btime": null,
+    "sha256": "3294cab4d7709e699e44bf9438e18e146f4c84b819a9f5dcbb5035cc6020bb18"
+   }
+  ]
+ }
+}

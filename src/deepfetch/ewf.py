@@ -19,8 +19,13 @@ point back to the one before, so a segment is walked from its end, and `sector
 table` sections that list each chunk's offset, size and flags. The geometry is in
 the compressed `device information` and `case data` sections. A chunk is a zlib
 or bzip2 stream, raw bytes with or without an Adler-32, or an 8-byte pattern
-repeated (pattern fill). Encrypted Ex01 and the logical formats (L01, Lx01) raise.
+repeated (pattern fill). Encrypted Ex01 raises.
 Both versions share EwfContainer, which learns the version from the signature.
+
+A logical evidence file (L01, or Lx01 on EWF2) is the same container whose media
+is the collected files laid end to end. Its file list, the `ltree` section (L01)
+or section type 0x20 (Lx01), is UTF-16 text that `deepfetch.l01` reads; the scan
+here only finds it and takes the media size from its `rec` category.
 """
 
 from __future__ import annotations
@@ -62,6 +67,7 @@ _SIZE = _UNCHECKED - 1
 
 SIGNATURE2 = b"EVF2\r\n\x81\x00"
 LOGICAL = (b"LVF\x09\x0d\x0a\xff\x00", b"LEF2\r\n\x81\x00")  # L01 and Lx01
+LTREE_HEADER = 48  # L01 ltree header: MD5 of the text, text size, Adler-32 of the header
 HEADER2 = 32  # signature, version, compression method, segment number, set GUID
 DESCRIPTOR2 = 64
 TABLE2_HEADER = 32  # 20 bytes and 12 of padding
@@ -71,6 +77,20 @@ _MAX_ENTRIES = 1 << 20  # most chunks in one Ex01 sector table
 _MAX_CHUNK = 16 << 20  # largest Ex01 chunk; EnCase writes at most 1024 sectors of 4 KiB
 # Ex01 section types.
 _DEVICE, _CASE, _TABLE, _MD5, _SHA1, _KEYS, _NEXT, _DONE = 0x1, 0x2, 0x4, 0x8, 0x9, 0xB, 0xD, 0xF
+_SINGLE_FILES = 0x20  # Lx01 file list
+
+
+class Ltree:
+    """Where a logical evidence file's file list lies: `at` is the Parts offset of
+    the text, `size` its length in bytes, `hashed` the bytes from `at` its `md5`
+    covers (the text plus anything after it), `md5` None when the Image stores
+    none, and `version` 1 (UTF-16LE, no byte order mark) or 2 (UTF-16 after a byte
+    order mark, followed by its Adler-32)."""
+
+    __slots__ = ("at", "size", "hashed", "md5", "version")
+
+    def __init__(self, at: int, size: int, hashed: int, md5: bytes | None, version: int):
+        self.at, self.size, self.hashed, self.md5, self.version = at, size, hashed, md5, version
 
 
 class TableInfo:
@@ -94,14 +114,15 @@ class EwfFacts:
     `chunk_count`, and the per-table metadata in chunk order. `version` is 1 for
     E01 and 2 for Ex01, `method` the Ex01 compression method (1 zlib, 2 bzip2), and
     `md5` and `sha1` the media hashes the Image stores, as hex, or None, and `info`
-    its acquisition fields (see `_INFO_NAMES`)."""
+    its acquisition fields (see `_INFO_NAMES`). `ltree` is set for a logical
+    evidence file (L01, Lx01): its file list."""
 
     def __init__(self, size: int, chunk: int, chunk_count: int, tables: list[TableInfo], *, version: int = 1,
                  method: int = 1, md5: str | None = None, sha1: str | None = None,
-                 info: dict[str, str] | None = None):
+                 info: dict[str, str] | None = None, ltree: Ltree | None = None):
         self.size, self.chunk, self.chunk_count, self.tables = size, chunk, chunk_count, tables
         self.version, self.method, self.md5, self.sha1 = version, method, md5, sha1
-        self.info = info or {}
+        self.info, self.ltree = info or {}, ltree
         self.firsts = [t.first for t in tables]
 
     def table_of(self, i: int) -> int:
@@ -130,18 +151,15 @@ async def _scan_segment(parts: Parts, n: int, seg_start: int, seg_end: int) -> d
     the geometry if this segment has it, and the tables in segment order."""
     seg_size = seg_end - seg_start
     head = await parts.get(seg_start, seg_start + min(HEADER + _PEEK, seg_size))
-    if head[:8] == SIGNATURE2:
+    if head[:8] in (SIGNATURE2, LOGICAL[1]):
         return await _scan_segment2(parts, n, seg_start, seg_size, head)
-    if head[:8] in LOGICAL:
-        raise InvalidArchive(f"EWF segment {n + 1} is a logical evidence file (L01 or Lx01), which deepfetch "
-                             "does not read")
-    if head[:8] != SIGNATURE:
+    if head[:8] not in (SIGNATURE, LOGICAL[0]):
         raise InvalidArchive(f"EWF segment {n + 1} has no EVF signature")
     number = struct.unpack_from("<H", head, 9)[0]
     if number != n + 1:
         raise InvalidArchive(f"EWF source object {n + 1} is segment {number}")
     volume, tables, bounds = None, [], []
-    found: dict = {"md5": None, "sha1": None, "info": None}
+    found: dict = {"md5": None, "sha1": None, "info": None, "ltree": None, "logical": head[:8] == LOGICAL[0]}
     pos, buf = HEADER, head[HEADER:]
     while True:
         if len(buf) < DESCRIPTOR:
@@ -176,6 +194,17 @@ async def _scan_segment(parts: Parts, n: int, seg_start: int, seg_end: int) -> d
             raw = data[: size - DESCRIPTOR] if len(data) >= size - DESCRIPTOR else await parts.get(
                 seg_start + pos + DESCRIPTOR, seg_start + pos + size)
             found["info"] = _e01_info(raw)
+        elif kind == b"ltree" and found["logical"]:
+            if len(data) < LTREE_HEADER:
+                raise InvalidArchive(f"L01 segment {n + 1}: ltree header is cut short")
+            header = bytearray(data[:LTREE_HEADER])
+            header[24:28] = bytes(4)  # the checksum covers the header with itself zeroed
+            _check(bytes(header), struct.unpack_from("<I", data, 24)[0], "ltree header")
+            text = struct.unpack_from("<Q", data, 16)[0]
+            if text > size - DESCRIPTOR - LTREE_HEADER:
+                raise InvalidArchive(f"L01 segment {n + 1}: ltree of {text} bytes in a section of {size}")
+            md5 = data[:16] if any(data[:16]) else None
+            found["ltree"] = Ltree(seg_start + pos + DESCRIPTOR + LTREE_HEADER, text, text, md5, 1)
         if kind in (b"done", b"next") or nxt == pos:
             break
         if not pos < nxt < seg_size:
@@ -321,7 +350,9 @@ async def _scan_segment2(parts: Parts, n: int, seg_start: int, seg_size: int, he
     if method not in (0, 1, 2):
         raise InvalidArchive(f"Ex01 segment {n + 1} names compression method {method}")
     w = _Backward(parts, n, seg_start, seg_size, head)
-    out = {"version": 2, "method": method, "volume": None, "tables": [], "md5": None, "sha1": None}
+    logical = head[:8] == LOGICAL[1]
+    out = {"version": 2, "method": method, "volume": None, "tables": [], "md5": None, "sha1": None,
+           "ltree": None, "logical": logical}
     device = case = None
     pos, last = seg_size - DESCRIPTOR2, True
     while True:
@@ -356,6 +387,12 @@ async def _scan_segment2(parts: Parts, n: int, seg_start: int, seg_size: int, he
         elif kind in (_MD5, _SHA1):
             name, length = ("md5", 16) if kind == _MD5 else ("sha1", 20)
             out[name] = _hash(await w.get(start, start + min(size, 64)), length, name.upper())
+        elif kind == _SINGLE_FILES and logical:
+            pad = struct.unpack_from("<I", desc, 28)[0]
+            if pad + 4 > size:
+                raise InvalidArchive(f"Lx01 segment {n + 1}: file list of {size} bytes has {pad} of padding")
+            # The text, its Adler-32, then padding. The descriptor's MD5 covers all three (data flag 1).
+            out["ltree"] = Ltree(seg_start + start, size - pad - 4, size, desc[32:48] if flags & 1 else None, 2)
         if prev == 0:
             break
         pos, last = prev, False
@@ -364,8 +401,10 @@ async def _scan_segment2(parts: Parts, n: int, seg_start: int, seg_size: int, he
     if device is not None and case is not None:
         sector = _number(device, "bp", "device information")
         per_chunk = _number(case, "sb", "case data")
-        out["volume"] = {"size": _number(device, "ts", "device information") * sector, "chunk": per_chunk * sector,
-                         "chunk_count": _number(case, "tb", "case data")}
+        # An Lx01 leaves `ts` and `tb` empty: scan_ewf counts the chunks and reads the size from the file list.
+        out["volume"] = {"size": 0 if logical else _number(device, "ts", "device information") * sector,
+                         "chunk": per_chunk * sector,
+                         "chunk_count": 0 if logical else _number(case, "tb", "case data")}
     return out
 
 
@@ -381,9 +420,11 @@ async def scan_ewf(parts: Parts) -> EwfFacts:
             return await _scan_segment(parts, n, starts[n], starts[n + 1])
 
     results = await asyncio.gather(*(one(n) for n in range(len(parts.source))))
-    version = results[0]["version"]
+    version, logical = results[0]["version"], results[0]["logical"]
     if any(r["version"] != version for r in results):
         raise InvalidArchive("EWF Image mixes E01 and Ex01 segments")
+    if any(r["logical"] != logical for r in results):
+        raise InvalidArchive("EWF Image mixes logical (L01, Lx01) and media segments")
     volume = next((r["volume"] for r in results if r["volume"] is not None), None)
     if volume is None:
         raise InvalidArchive("EWF Image has no volume section" if version == 1 else
@@ -396,6 +437,15 @@ async def scan_ewf(parts: Parts) -> EwfFacts:
             t.first = first
             tables.append(t)
             first += t.count
+    ltree = None
+    if logical:
+        found = [r["ltree"] for r in results if r["ltree"] is not None]
+        if len(found) != 1:
+            raise InvalidArchive(f"logical evidence file has {len(found)} file lists, not 1")
+        from .l01 import media_size
+
+        ltree = found[0]
+        volume = {**volume, "chunk_count": first, "size": await media_size(parts, ltree)}
     if first != volume["chunk_count"]:
         raise InvalidArchive(f"EWF tables list {first} chunks, the volume section {volume['chunk_count']}")
     if (volume["chunk"] <= 0 or volume["size"] > volume["chunk_count"] * volume["chunk"]
@@ -407,12 +457,12 @@ async def scan_ewf(parts: Parts) -> EwfFacts:
     info = next((r["info"] for r in results if r["info"]), None)
     if version == 1:
         return EwfFacts(volume["size"], volume["chunk"], volume["chunk_count"], tables, md5=md5, sha1=sha1,
-                        info=info)
+                        info=info, ltree=ltree)
     methods = {r["method"] for r in results}
     if len(methods) != 1:
         raise InvalidArchive(f"Ex01 segments name different compression methods: {sorted(methods)}")
     return EwfFacts(volume["size"], volume["chunk"], volume["chunk_count"], tables, version=2,
-                    method=methods.pop(), md5=md5, sha1=sha1, info=info)
+                    method=methods.pop(), md5=md5, sha1=sha1, info=info, ltree=ltree)
 
 
 async def load_table(parts: Parts, t: TableInfo, chunk: int = 0) -> ChunkTable:
@@ -467,17 +517,20 @@ async def _load_table2(parts: Parts, t: TableInfo, chunk: int) -> ChunkTable:
 
 
 def decode_chunk(stored: bytes, compressed: bool, want: int, i: int, *, method: int = 1,
-                 checked: bool = True) -> bytes:
+                 checked: bool = True, extra: int = 0) -> bytes:
     """A chunk's media bytes: zlib-decoded (zlib checks its Adler-32), bzip2-decoded
     (bzip2 checks its CRC) for an Ex01 with `method` 2, or the raw bytes checked
-    against the trailing Adler-32. An unchecked raw chunk is exactly its bytes."""
+    against the trailing Adler-32. An unchecked raw chunk is exactly its bytes.
+    Up to `extra` bytes past `want` are decoded, checked and dropped: the media of
+    a logical evidence file ends inside its last chunk, which holds more."""
+    most = want + extra
     if compressed and method == 2:
         d = bz2.BZ2Decompressor()
         try:
-            out = d.decompress(stored, want + 1)
+            out = d.decompress(stored, most + 1)
         except (OSError, EOFError) as e:
             raise CorruptData(f"EWF chunk {i} does not decode") from e
-        if len(out) > want or not d.eof:
+        if len(out) > most or not d.eof:
             raise CorruptData(f"EWF chunk {i} does not decode to {want} bytes")
     elif compressed and method != 1:
         raise CorruptData(f"EWF chunk {i} is compressed but the Image names no compression method")
@@ -486,18 +539,19 @@ def decode_chunk(stored: bytes, compressed: bool, want: int, i: int, *, method: 
     elif compressed:
         d = isal_zlib.decompressobj()  # about twice zlib's speed; checks the Adler-32 too
         try:
-            out = d.decompress(stored, want + 1)  # bounded: a chunk never decodes past its size
+            out = d.decompress(stored, most + 1)  # bounded: a chunk never decodes past its size
         except (zlib.error, isal_zlib.error) as e:
             raise CorruptData(f"EWF chunk {i} does not decode") from e
-        if len(out) > want or not d.eof:
+        if len(out) > most or not d.eof:
             raise CorruptData(f"EWF chunk {i} does not decode to {want} bytes")
     else:
-        out = stored[:want]
-        if len(stored) < want + 4 or zlib.adler32(out) != struct.unpack_from("<I", stored, want)[0]:
+        n = want if not extra else min(len(stored) - 4, most)  # a logical tail: every stored byte but the sum
+        out = stored[:n]
+        if n < want or len(stored) < n + 4 or zlib.adler32(out) != struct.unpack_from("<I", stored, n)[0]:
             raise CorruptData(f"EWF chunk {i} checksum mismatch")
-    if len(out) != want:
+    if not want <= len(out) <= most:
         raise CorruptData(f"EWF chunk {i} decodes to {len(out)} bytes, not {want}")
-    return out
+    return out[:want] if len(out) > want else out
 
 
 class EwfContainer:
@@ -606,8 +660,9 @@ class EwfContainer:
             for k, (o, s) in enumerate(run):
                 n = i + k
                 want = min(facts.chunk, facts.size - n * facts.chunk)
+                extra = facts.chunk - want if facts.ltree is not None else 0
                 out.append(decode_chunk(raw[o - off : o - off + (s & _SIZE)], bool(s & _COMPRESSED), want, n,
-                                        method=facts.method, checked=not s & _UNCHECKED))
+                                        method=facts.method, checked=not s & _UNCHECKED, extra=extra))
             return out
 
         # zlib, isal and bz2 release the GIL, so runs of several reads decode in parallel.

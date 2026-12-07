@@ -54,7 +54,8 @@ class SourceSeries(msgspec.Struct, **_STRUCT):
     """Many storage objects named by one rule (ADR 0010). `naming` "ewf" derives
     .E01 … .E99, .EAA … .ZZZ from `first`; "num" counts up its trailing digits at
     their width (.001, .002); "ewf2" derives .Ex01 … .Ex99, .ExAA … .EzZZ
-    (ADR 0014). `digest` is unpadded base64url of the first 16 bytes
+    (ADR 0014), or the same from .Lx01; "l01" derives .L01 … .L99, .LAA … .ZZZ.
+    `digest` is unpadded base64url of the first 16 bytes
     of SHA-256 over the canonical JSON list of [key, etag] pairs, checked at mount."""
 
     bucket: str
@@ -186,6 +187,24 @@ class VssLayer(_Layer, tag="vss", tag_field="format", **_STRUCT):
     size: int
 
 
+class L01Layer(_Layer, tag="l01", tag_field="format", **_STRUCT):
+    """One file entry of a logical evidence file (L01 or Lx01), on the EwfLayer of
+    its media. `id` is the entry's GUID from the file list, `name` its name as
+    stored, and `size` bytes of it start at media `offset`. `fill` marks a sparse
+    entry stored as one byte that repeats `size` times. `md5` is the MD5 the file
+    list stores for the data, checked when a read covers the whole file; None
+    when the file list stores none."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("id",)
+
+    id: str
+    name: str
+    offset: int
+    size: int
+    md5: str | None = None
+    fill: bool = False
+
+
 class NtfsLayer(_Layer, tag="ntfs", tag_field="format", **_STRUCT):
     """One file in an NTFS Filesystem: MFT `record` number and its sequence number
     `seq`, which with `name` detect a reused record, and the data `size`. `stream`
@@ -286,7 +305,7 @@ class FatLayer(_Layer, tag="fat", tag_field="format", **_STRUCT):
 
 # The tagged union of every Layer type.
 Layer = Union[ZipLayer, TarLayer, GzipLayer, EwfLayer, PartitionLayer, VssLayer, NtfsLayer, SevenZipLayer, ExtLayer, FatLayer,
-              StreamLayer, VdiskLayer]
+              StreamLayer, VdiskLayer, L01Layer]
 
 
 class MemberPointer(msgspec.Struct, **_STRUCT):
@@ -605,6 +624,30 @@ class VssRecord(_Record, **_STRUCT):
     LAYER: ClassVar[type] = VssLayer
 
 
+class L01Record(FileMeta, **_STRUCT):
+    """One file entry of a logical evidence file (L01 or Lx01). `kind` is file or
+    dir. `path` is the entry names below the file list's root, `/`-joined, with
+    `:stream` after a file's path for an NTFS named stream, which EnCase lists as
+    an entry named `file·stream`. An entry stored with no name takes its `id`.
+    `flags` are EnCase's entry flags as stored, `deleted` is flag 0x80, and `sha1`
+    the SHA-1 the file list stores, or None. A directory's size is 0: EnCase
+    keeps no directory data."""
+
+    kind: str
+    id: str
+    name: str
+    offset: int
+    size: int
+    path: str
+    md5: str | None = None
+    fill: bool = False
+    sha1: str | None = None
+    flags: int = 0
+    deleted: bool = False
+
+    LAYER: ClassVar[type] = L01Layer
+
+
 class NtfsRecord(FileMeta, **_STRUCT):
     """One in-use file or directory of an NTFS Filesystem, or one named $DATA
     `stream` of it. `kind` is file, dir or link (a reparse point other than WOF
@@ -691,7 +734,7 @@ class FatRecord(FileMeta, **_STRUCT):
 # Every record has `kind`, `path` (its location inside its parent, `/`-joined) and
 # `size` (None when unknown), and every record that names a file has the FileMeta fields.
 Record = Union[ZipRecord, TarRecord, GzipRecord, EwfRecord, PartitionRecord, VssRecord, NtfsRecord, SevenZipRecord, ExtRecord,
-               FatRecord, StreamRecord, VdiskRecord]
+               FatRecord, StreamRecord, VdiskRecord, L01Record]
 
 
 def pointer_for(header: ManifestHeader, record: Record) -> MemberPointer:
@@ -713,6 +756,7 @@ _record_decoders = {
     "7z": msgspec.json.Decoder(SevenZipRecord),
     "ext": msgspec.json.Decoder(ExtRecord),
     "fat": msgspec.json.Decoder(FatRecord),
+    "l01": msgspec.json.Decoder(L01Record),
 }
 
 
@@ -751,12 +795,13 @@ def decode_record(line: bytes, container_type: str = "zip", format_version: int 
 SERIES_MIN = 9  # a scan writes a series only for more objects than 8
 
 
-def _ewf_ext(n: int) -> str:
-    """The extension of EWF segment n (1-based): E01 … E99, then EAA … EZZ, FAA … ZZZ."""
+def _ewf_ext(n: int, letter: str = "E") -> str:
+    """The extension of EWF segment n (1-based): E01 … E99, then EAA … EZZ, FAA … ZZZ.
+    An L01 runs the same way from L."""
     if n < 100:
-        return f"E{n:02d}"
+        return f"{letter}{n:02d}"
     k = n - 100
-    first = ord("E") + k // 676
+    first = ord(letter) + k // 676
     if first > ord("Z"):
         raise ValueError(f"EWF naming ends at segment {n - 1}")
     return chr(first) + chr(ord("A") + k % 676 // 26) + chr(ord("A") + k % 26)
@@ -777,12 +822,13 @@ def _ewf2_ext(n: int, ext: str) -> str:
 
 def series_keys(bucket_first: str, count: int, naming: str) -> list[str]:
     """Every key of a series, from its first key."""
-    if naming == "ewf":
+    if naming in ("ewf", "l01"):
         stem, ext = bucket_first[:-3], bucket_first[-3:]
-        if ext.upper() != "E01":
-            raise ValueError(f"an ewf series starts at .E01, not {bucket_first!r}")
+        letter = "E" if naming == "ewf" else "L"
+        if ext.upper() != f"{letter}01":
+            raise ValueError(f"an {naming} series starts at .{letter}01, not {bucket_first!r}")
         upper = ext.isupper()
-        return [stem + (_ewf_ext(n) if upper else _ewf_ext(n).lower()) for n in range(1, count + 1)]
+        return [stem + (_ewf_ext(n, letter) if upper else _ewf_ext(n, letter).lower()) for n in range(1, count + 1)]
     if naming == "num":
         digits = len(bucket_first) - len(bucket_first.rstrip("0123456789"))
         if not digits:
@@ -791,8 +837,8 @@ def series_keys(bucket_first: str, count: int, naming: str) -> list[str]:
         return [f"{stem}{start + i:0{digits}d}" for i in range(count)]
     if naming == "ewf2":
         stem, ext = bucket_first[:-4], bucket_first[-4:]
-        if ext.lower() != "ex01":
-            raise ValueError(f"an ewf2 series starts at .Ex01, not {bucket_first!r}")
+        if ext.lower() not in ("ex01", "lx01"):
+            raise ValueError(f"an ewf2 series starts at .Ex01 or .Lx01, not {bucket_first!r}")
         return [stem + _ewf2_ext(n, ext) for n in range(1, count + 1)]
     raise ValueError(f"unknown series naming {naming!r}")
 
@@ -808,7 +854,7 @@ def make_series(source: tuple[SourceObject, ...]) -> SourceSeries | None:
     if len(source) < SERIES_MIN or len({s.bucket for s in source}) != 1 or any(s.version_id for s in source):
         return None
     keys = [s.key for s in source]
-    for naming in ("ewf", "num", "ewf2"):  # a new rule goes last, so no earlier series changes
+    for naming in ("ewf", "num", "ewf2", "l01"):  # a new rule goes last, so no earlier series changes
         try:
             if series_keys(keys[0], len(keys), naming) == keys:
                 return SourceSeries(bucket=source[0].bucket, first=keys[0], count=len(keys), naming=naming,
