@@ -3,7 +3,7 @@
 For users:
 
 - [guide.md](guide.md): how to use deepfetch, from install to a multi-worker pipeline.
-- [spec/](spec/): what each release added, release by release. The newest is [1.2](spec/1.2.md).
+- [spec/](spec/): what each release added, release by release. The newest is [1.3](spec/1.3.md).
 - [../examples/worker-pipeline](../examples/worker-pipeline): a complete pipeline to run and copy.
 
 Design history, for contributors:

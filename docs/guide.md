@@ -107,11 +107,23 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 - Volume Shadow Copies: pass `snapshots=True` to `scan` or `scan_member` of an NTFS volume (`deepfetch ls --snapshots`) to list its snapshots instead of its files, one `container` record each, named `@GMT-YYYY.MM.DD-HH.MM.SS` from its creation time. `scan_member` of a snapshot lists the files as they were then. `walk(..., snapshots=True)` lists the live files, then each snapshot's. A snapshot's pointer names its store GUID, so it still fetches after older snapshots are deleted; a fetch after the store itself is gone raises `MemberMismatch`.
 - Logical evidence files (EnCase L01 and Lx01) scan like an Archive: one `file` or `dir` record per entry, with paths below the collection's root, `name:stream` for an NTFS named stream, and `deleted` set for an entry EnCase marked deleted. `record.md5` and `record.sha1` are the hashes EnCase stored; a fetch of the whole file checks the MD5 and raises `CorruptData` on a mismatch. A fetch reads only the file's bytes, never the file list. Name the first segment (`.L01` or `.Lx01`).
 - Deleted files: pass `deleted=True` to `scan`, `scan_member` or `walk` (`deepfetch ls --deleted`) to also list the deleted files NTFS, FAT and exFAT still record, with `record.deleted` set. They fetch like any file, but their clusters may have been reused since the deletion, and a deleted FAT file is read as one contiguous run from its first cluster. See [ADR 0017](adr/0017-deleted-files-are-an-opt-in-flag-on-the-filesystem-layer.md).
-- The journal and encrypted volumes (BitLocker, fscrypt, EnCase encryption) are not read.
+- BitLocker volumes scan as the Filesystem inside them when `keys=` unlocks them; see Passwords and volume keys.
+- The journal and other encrypted volumes (fscrypt, EnCase encryption, BitLocker on Windows Vista) are not read.
 
-### Passwords
+### Passwords and volume keys
 
 Pass `password=` (a str is UTF-8) to `fetch`, `stream`, `scan_member` and `walk` for encrypted zip Members, and to `scan` for a 7z whose header is encrypted. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
+
+Pass `keys=` to `scan`, `scan_member`, `walk`, `fetch` and `stream` for BitLocker volumes (ADR 0020):
+
+```python
+from deepfetch import VolumeKey
+
+keys = [VolumeKey.recovery("123456-..."), VolumeKey.startup_key(open("key.BEK", "rb").read())]
+scan = await client.scan("bucket", "laptop.E01", keys=keys)
+```
+
+Every key is tried on every locked volume. A pointer never holds a key, so a worker passes the same `keys=` to `fetch`. No key raises `EncryptedMember`, and keys that do not fit raise `WrongPassword`; `walk` lists such a volume without entering it. A recovery password or password costs about 0.9 s once per mounted volume. TPM protectors cannot be opened from an image; pass the recovery password, startup key or FVEK instead.
 
 ### Storage
 

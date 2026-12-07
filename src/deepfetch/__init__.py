@@ -9,8 +9,9 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
+from .bde import VolumeKey
 from .client import Client, Scan, detect_format
 from .decode import Decoder, DecoderFactory
 from .errors import (
@@ -143,6 +144,7 @@ __all__ = [
     "UploadSink",
     "VdiskLayer",
     "VdiskRecord",
+    "VolumeKey",
     "WrongPassword",
     "ZipLayer",
     "ZipRecord",

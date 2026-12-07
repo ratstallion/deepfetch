@@ -4,6 +4,11 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-07
+
+### Added
+- BitLocker: a scan of a BitLocker volume, raw, in a partition or in an Image, lists the Filesystem inside when `keys=` unlocks it, and a fetch decrypts only the sectors of the file it reads. Keys are `VolumeKey.recovery`, `VolumeKey.password`, `VolumeKey.startup_key` and `VolumeKey.fvek`, passed to `scan`, `scan_member`, `walk`, `fetch` and `stream`; a pointer never holds one. Windows 7 and later volumes and To Go, all six cipher methods, used-space-only and partly converted volumes. Reads match libbde byte for byte. Needs `deepfetch[aes]`. See [ADR 0020](docs/adr/0020-a-bitlocker-volume-is-a-layer-and-its-keys-never-enter-a-pointer.md).
+
 ## 1.2.0 - 2026-12-07
 
 ### Added
