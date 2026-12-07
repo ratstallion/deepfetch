@@ -239,3 +239,69 @@ async def test_raw_fvek_matches_libbde():
     s = bdefix.build(0x8001, protectors=())
     fvek, tweak = s.fvek[:32].decode(), s.fvek[32:].decode()
     await _same_as_libbde(s, (VolumeKey.fvek(s.fvek),), lambda v: v.set_keys(fvek, tweak))
+
+
+# Through the Client: keys= on scan, walk and fetch.
+
+
+def _disk(vol: bytes) -> bytes:
+    """`vol` as partition 1 of an MBR disk, at sector 2048."""
+    mbr = bytearray(512)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, bytes(3), 0x07, bytes(3), 2048, len(vol) // 512)
+    mbr[510:512] = b"\x55\xaa"
+    return bytes(mbr) + bytes(2048 * 512 - 512) + vol
+
+
+@pytest.fixture
+def evidence(tmp_path):
+    (tmp_path / "ev").mkdir()
+    for name in TRUTH:
+        (tmp_path / "ev" / f"{name}.vol").write_bytes(volume(name))
+    (tmp_path / "ev" / "disk.raw").write_bytes(_disk(volume("bde_aes128")))
+    return tmp_path
+
+
+@pytest.mark.parametrize("name", list(TRUTH))
+async def test_client_scans_and_fetches_with_keys(evidence, name):
+    from deepfetch import Client
+    from deepfetch.storage.local import LocalReader
+
+    keys = [VolumeKey.password(TRUTH[name]["password"])]
+    async with Client(LocalReader(evidence)) as c:
+        scan = await c.scan("ev", f"{name}.vol", keys=keys)
+        got = []
+        async for r in scan:
+            if r.kind == "file":
+                p = scan.pointer(r)
+                assert isinstance(p.layers[0], BdeLayer)
+                assert TRUTH[name]["password"].encode() not in p.to_json()
+                got.append([r.path, r.size, hashlib.sha256(await c.fetch(p, keys=keys)).hexdigest()])
+        assert sorted(got) == sorted(TRUTH[name]["files"])
+
+
+async def test_client_keeps_keys_out_of_reuse(evidence):
+    from deepfetch import Client
+    from deepfetch.storage.local import LocalReader
+
+    async with Client(LocalReader(evidence)) as c:
+        with pytest.raises(EncryptedMember):
+            await c.scan("ev", "bde_aes128.vol")
+        with pytest.raises(WrongPassword):
+            await c.scan("ev", "bde_aes128.vol", keys=[VolumeKey.password("nope")])
+        with pytest.raises(TypeError):
+            await c.scan("ev", "bde_aes128.vol", keys=["KeRaMiCs"])
+        scan = await c.scan("ev", "bde_aes128.vol", keys=[VolumeKey.password("KeRaMiCs")])
+        p = [scan.pointer(r) async for r in scan if r.kind == "file" and r.size][0]
+        with pytest.raises(EncryptedMember):  # the volume mounted with a key is not reused without it
+            await c.fetch(p)
+
+
+async def test_walk_lists_a_locked_volume_without_entering_it(evidence):
+    from deepfetch import Client
+    from deepfetch.storage.local import LocalReader
+
+    async with Client(LocalReader(evidence)) as c:
+        assert [p async for p, _, _ in c.walk("ev", "disk.raw")] == ["partition1"]
+        keyed = [p async for p, _, _ in c.walk("ev", "disk.raw", keys=[VolumeKey.password("KeRaMiCs")])]
+        files = {f"partition1/{f[0]}" for f in TRUTH["bde_aes128"]["files"]}
+        assert files <= set(keyed)

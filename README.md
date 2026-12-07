@@ -67,12 +67,13 @@ deepfetch check-store s3://bucket/prefix
 - Deleted files that NTFS, FAT and exFAT still record, with `deleted=True`.
 - Volume Shadow Copies of an NTFS volume, with `snapshots=True`: each snapshot lists and fetches its files as they were when it was taken.
 - EnCase logical evidence files (L01 and Lx01): every collected file and directory with its path, times and stored hashes. A fetch reads only that file's bytes and checks its MD5.
+- BitLocker volumes (Windows 7 and later, and To Go), unlocked with `keys=[VolumeKey.recovery(...)]`, a password, a startup key file or the FVEK. A fetch decrypts only that file's sectors. Needs `deepfetch[aes]`.
 - Encrypted zip members, ZipCrypto and WinZip AES, decrypt with `password=` on `fetch`, `stream` and `scan_member`. AES needs `deepfetch[aes]`. A wrong password raises `WrongPassword`.
 - File metadata from every format: NTFS `$STANDARD_INFORMATION` and `$FILE_NAME` times to 100 ns, ext times to the nanosecond with creation time, FAT and exFAT times with their zones, zip NTFS and Unix extra fields, PAX times, 7z times and attributes.
 - An E01 or Ex01 scan's `header.image` holds the media MD5 and SHA-1 the imager stored, and the case number, examiner, acquisition date and other acquisition fields.
 - Every read is pinned to the archive's ETag. A replaced archive raises `ObjectChanged`.
 
-[docs/spec/0.2.md](docs/spec/0.2.md), [0.3.md](docs/spec/0.3.md), [0.4.md](docs/spec/0.4.md), [0.5.md](docs/spec/0.5.md), [0.6.md](docs/spec/0.6.md), [0.7.md](docs/spec/0.7.md), [0.8.md](docs/spec/0.8.md), [0.9.md](docs/spec/0.9.md), [1.0.md](docs/spec/1.0.md), [1.1.md](docs/spec/1.1.md) and [1.2.md](docs/spec/1.2.md) list what each release adds.
+[docs/spec/0.2.md](docs/spec/0.2.md), [0.3.md](docs/spec/0.3.md), [0.4.md](docs/spec/0.4.md), [0.5.md](docs/spec/0.5.md), [0.6.md](docs/spec/0.6.md), [0.7.md](docs/spec/0.7.md), [0.8.md](docs/spec/0.8.md), [0.9.md](docs/spec/0.9.md), [1.0.md](docs/spec/1.0.md), [1.1.md](docs/spec/1.1.md), [1.2.md](docs/spec/1.2.md) and [1.3.md](docs/spec/1.3.md) list what each release adds.
 
 ## Develop
 
