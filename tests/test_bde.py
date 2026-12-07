@@ -3,6 +3,7 @@ bde.json is libbde's reading of them. When libbde-python is installed, synthetic
 volumes (bdefix.py) are also read by both and compared byte for byte, which covers
 every method, protector, sector size and layout the real volumes lack."""
 
+import asyncio
 import hashlib
 import io
 import json
@@ -216,9 +217,10 @@ async def test_methods_match_libbde(method, sector):
 @pytest.mark.parametrize("kw", [dict(encrypted=3 << 20), dict(encrypted=(1 << 20) + 0x10000 + 4096),
                                 dict(togo=True, method=0x8000), dict(areas=0), dict(areas=52),
                                 dict(used_space=True), dict(used_space=True, encrypted=3 << 20),
-                                dict(used_space=True, method=0x8002, sector=4096, size=8 << 20)],
+                                dict(used_space=True, method=0x8002, sector=4096, size=8 << 20),
+                                dict(used_space=True, method=0x8000, block=0x1000, rec_size=0x1000)],
                          ids=["partial", "partial header", "to go", "no areas entry", "long areas entry",
-                              "used space", "used space partial", "used space 4096"])
+                              "used space", "used space partial", "used space 4096", "used space 4 KiB blocks"])
 async def test_layouts_match_libbde(kw):
     await _same_as_libbde(bdefix.build(**{"method": 0x8004, **kw}))
 
@@ -305,3 +307,171 @@ async def test_walk_lists_a_locked_volume_without_entering_it(evidence):
         keyed = [p async for p, _, _ in c.walk("ev", "disk.raw", keys=[VolumeKey.password("KeRaMiCs")])]
         files = {f"partition1/{f[0]}" for f in TRUTH["bde_aes128"]["files"]}
         assert files <= set(keyed)
+
+
+# Fixes from the 1.3 adversarial review
+
+
+def test_password_error_holds_no_password():
+    with pytest.raises(ValueError) as e:
+        VolumeKey.password("pw\ud800")
+    assert type(e.value) is ValueError and e.value.__context__ is None
+
+
+def _with_protectors(s: bdefix.Synth, n: int) -> bytes:
+    """`s` with n more password protectors ahead of its own, each with its own salt."""
+    junk = b"".join(bdefix.entry(2, 8, i.to_bytes(16, "little") + struct.pack("<QHH", 0, 0, 0x2000)
+                                 + bdefix.entry(0, 3, struct.pack("<I", 0x1000) + i.to_bytes(16, "little"))
+                                 + bdefix.entry(0, 5, bytes(72))) for i in range(n))
+    img = bytearray(s.image)
+    b0 = s.meta["blocks"][0]
+    msize = struct.unpack_from("<I", img, b0 + 64)[0]
+    meta = bytearray(img[b0 + 64 : b0 + 64 + 48] + junk + img[b0 + 112 : b0 + 64 + msize])
+    struct.pack_into("<I", meta, 0, len(meta))
+    struct.pack_into("<I", meta, 12, len(meta))
+    for b in s.meta["blocks"]:
+        img[b + 64 : b + 64 + len(meta)] = meta
+    return bytes(img)
+
+
+async def test_too_many_salts_raise_before_any_stretch(monkeypatch):
+    from deepfetch import bde
+
+    s, lay = await _clear(protectors=("password",))
+    monkeypatch.setattr(bde, "_stretch", lambda *a: pytest.fail("stretched"))
+    with pytest.raises(InvalidArchive, match="distinct salts"):
+        await read(BdeContainer(BytesSource(_with_protectors(s, 8)), (VolumeKey.password("x"),)), lay, 0, 1)
+
+
+async def test_a_cancelled_mount_leaves_its_stretch_to_the_next(monkeypatch):
+    from deepfetch import bde
+
+    s, lay = await _clear(protectors=("password",))
+    real, runs = bde._stretch, []
+    monkeypatch.setattr(bde, "_stretch", lambda *a: runs.append(1) or real(*a))
+    monkeypatch.setattr(bde, "_stretches", {}, raising=False)
+    c = BdeContainer(BytesSource(s.image), (VolumeKey.password(s.secrets["password"]),))
+    first = asyncio.ensure_future(c.mount(lay))
+    second = asyncio.ensure_future(c.mount(lay))
+    while not runs:
+        await asyncio.sleep(0.01)
+    first.cancel()
+    await second
+    assert runs == [1]
+
+
+async def test_encrypted_size_zero_is_fully_encrypted():
+    s, lay = await _clear()
+    zero = _edit(s.image, [(b + 16, bytes(8)) for b in s.meta["blocks"]])
+    assert await read(BdeContainer(BytesSource(zero)), lay) == await read(BdeContainer(BytesSource(s.image)), lay)
+
+
+async def test_unknown_parent_size_takes_the_encrypted_size():
+    s = bdefix.build(encrypted=3 << 20)
+    src = BytesSource(s.image)
+    src.size = None
+    assert (await read_info(src)).size == 3 << 20
+
+
+def _newer_record(s: bdefix.Synth, m: int) -> int:
+    recs = struct.unpack_from("<2I", s.image, m + 44)
+    return max(recs, key=lambda r: struct.unpack_from("<Q", s.image, m + r + 20)[0])
+
+
+async def test_damaged_newer_record_raises():
+    s = bdefix.build(used_space=True)
+    m = s.meta["maps"][0]
+    with pytest.raises(InvalidArchive, match="damaged"):
+        await read_info(BytesSource(_edit(s.image, [(m + _newer_record(s, m) + 32, b"\xff")])))
+
+
+async def test_encrypt_on_write_area_over_the_boot_sector_raises():
+    s = bdefix.build(used_space=True)
+    m = s.meta["maps"][0]
+    img = bytearray(s.image)
+    struct.pack_into("<Q", img, m + 36, 0)  # map 0's log area at offset 0
+    bm = bytearray(img[m : m + 512])
+    bdefix.crc_at(bm, 56)
+    img[m : m + 512] = bm
+    with pytest.raises(InvalidArchive, match="overlaps"):
+        await read_info(BytesSource(bytes(img)))
+
+
+async def test_reads_join_plain_and_encrypted_blocks():
+    s = bdefix.build(size=8 << 20, used_space=True, block=0x1000, rec_size=0x1000)
+    lay = layer(await read_info(BytesSource(s.image)))
+    src = BytesSource(s.image)
+    c = BdeContainer(src)
+    await read(c, lay, 0, 1)
+    src.reads.clear()
+    await read(c, lay)
+    assert len(src.reads) < 20  # one per stretch between zero areas; each 4 KiB block was one
+
+
+async def test_reads_are_at_most_8_mib():
+    s, lay = await _clear(size=64 << 20)
+    src = BytesSource(s.image)
+    whole = await read(BdeContainer(src), lay)
+    assert max(e - a for a, e in src.reads) <= 8 << 20
+    assert whole[:512] == s.meta["first"]
+
+
+def _aes_zip(name: str, data: bytes, password: bytes) -> bytes:
+    """A zip of one member, stored and encrypted with WinZip AES-256 (AE-2)."""
+    from array import array
+
+    from cryptography.hazmat.primitives import hashes, hmac
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    salt = bytes(range(16))
+    keys = hashlib.pbkdf2_hmac("sha1", password, salt, 1000, 66)
+    n = -(-len(data) // 16)
+    counters = array("Q", bytes(16 * n))
+    counters[0::2] = array("Q", range(1, n + 1))  # a little-endian counter from 1
+    if sys.byteorder == "big":
+        counters.byteswap()
+    stream = Cipher(algorithms.AES(keys[:32]), modes.ECB()).encryptor().update(counters.tobytes())[: len(data)]
+    enc = (int.from_bytes(data, "little") ^ int.from_bytes(stream, "little")).to_bytes(len(data), "little")
+    mac = hmac.HMAC(keys[32:64], hashes.SHA1())
+    mac.update(enc)
+    body = salt + keys[64:] + enc + mac.finalize()[:10]
+    fn, extra = name.encode(), struct.pack("<HHH2sBH", 0x9901, 7, 2, b"AE", 3, 0)
+    local = struct.pack("<IHHHHHIIIHH", 0x04034B50, 51, 1, 99, 0, 0, 0, len(body), len(data), len(fn), len(extra))
+    central = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 51, 51, 1, 99, 0, 0, 0, len(body), len(data), len(fn),
+                          len(extra), 0, 0, 0, 0, 0)
+    head = local + fn + extra
+    cd = central + fn + extra
+    return head + body + cd + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 1, 1, len(cd), len(head) + len(body), 0)
+
+
+async def test_client_needs_the_zip_password_for_a_volume_in_an_encrypted_zip(tmp_path):
+    from deepfetch import Client
+    from deepfetch.storage.local import LocalReader
+
+    (tmp_path / "ev").mkdir()
+    (tmp_path / "ev" / "enc.zip").write_bytes(_aes_zip("bde.vol", volume("bde_aes128"), b"zip-secret"))
+    keys = [VolumeKey.password("KeRaMiCs")]
+    async with Client(LocalReader(tmp_path)) as c:
+        scan = await c.scan("ev", "enc.zip")
+        member = scan.pointer([r async for r in scan][0])
+        inner = await c.scan_member(member, password="zip-secret", keys=keys)
+        p = [inner.pointer(r) async for r in inner if r.kind == "file" and r.size][0]
+        assert await c.fetch(p, password="zip-secret", keys=keys)
+        with pytest.raises(EncryptedMember):
+            await c.fetch(p, keys=keys)
+
+
+async def test_client_scans_a_volume_in_gzip(tmp_path):
+    import gzip
+
+    from deepfetch import Client
+    from deepfetch.storage.local import LocalReader
+
+    (tmp_path / "ev").mkdir()
+    (tmp_path / "ev" / "bde.vol.gz").write_bytes(gzip.compress(volume("bde_aes128"), compresslevel=1))
+    keys = [VolumeKey.password("KeRaMiCs")]
+    async with Client(LocalReader(tmp_path)) as c:
+        scan = await c.scan("ev", "bde.vol.gz")
+        inner = await c.scan_member(scan.pointer([r async for r in scan][0]), keys=keys)
+        got = sorted([[r.path, r.size] async for r in inner if r.kind == "file"])
+    assert got == sorted([f[0], f[1]] for f in TRUTH["bde_aes128"]["files"])

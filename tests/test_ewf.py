@@ -191,3 +191,15 @@ async def test_scan_reports_the_images_stored_hashes_and_acquisition_fields():
     assert image.md5 == hashlib.md5(raw).hexdigest()
     assert image.sha1 in (None, hashlib.sha1(raw).hexdigest())
     assert isinstance(image.info, dict)
+
+
+async def test_a_fetch_after_scan_reuses_the_mounted_image():
+    from deepfetch import Client
+
+    reader, _ = mount("mbr")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "mbr.E01")
+        pointers = [scan.pointer(r) async for r in scan if r.size]
+        reader.calls.clear()
+        await client.fetch(pointers[0], first=4096)
+    assert len(reader.gets()) <= 2  # the chunks under the bytes; a fresh mount reads the segment headers again

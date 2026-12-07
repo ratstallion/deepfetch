@@ -27,10 +27,11 @@ Windows Vista and 7 methods is pure Python.
 from __future__ import annotations
 
 import asyncio
-import functools
+import concurrent.futures
 import hashlib
 import struct
 import sys
+import threading
 import uuid
 import zlib
 from array import array
@@ -65,6 +66,7 @@ _MAX_METADATA = _METADATA_SPAN - 64
 _MAX_HEADER = 64 << 20  # a stored header copy larger than this is not BitLocker's
 _MAX_RECORD = 64 << 10  # an Encrypt-on-Write record this long maps 1 TiB in 2 MiB blocks
 _STRETCH_ROUNDS = 0x100000
+_MAX_SALTS = 8  # a key kind with more distinct salts than this is hostile: each costs about 0.9 s
 _RUN = 8 << 20  # largest parent read
 _ZEROS = bytes(1 << 20)
 _THREAD_AT = 64 << 10  # decrypt runs this long in a worker thread
@@ -150,7 +152,11 @@ class VolumeKey:
 
     @classmethod
     def password(cls, password: str) -> VolumeKey:
-        return cls("password", password.encode("utf-16-le"))
+        try:
+            return cls("password", password.encode("utf-16-le"))
+        except UnicodeEncodeError:
+            pass  # raised below, outside the handler, so the error holds no reference to the password
+        raise ValueError("password is not valid Unicode")
 
     @classmethod
     def fvek(cls, key: bytes) -> VolumeKey:
@@ -166,7 +172,6 @@ class VolumeKey:
         return hashlib.sha256(self.kind.encode() + b"\0" + self._secret).digest()
 
 
-@functools.lru_cache(maxsize=32)
 def _stretch(initial: bytes, salt: bytes) -> bytes:
     """BitLocker's key stretch: 1,048,576 SHA-256 rounds over (last digest,
     initial digest, salt, round counter)."""
@@ -179,6 +184,29 @@ def _stretch(initial: bytes, salt: bytes) -> bytes:
         buf[80:88] = i.to_bytes(8, "little")
         buf[:32] = sha(view).digest()
     return bytes(buf[:32])
+
+
+_stretches: dict[tuple[bytes, bytes], concurrent.futures.Future] = {}
+_stretches_lock = threading.Lock()
+_stretch_pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="deepfetch-bde")
+
+
+def _stretch_future(initial: bytes, salt: bytes) -> concurrent.futures.Future:
+    """_stretch running in a worker thread, cached for the process (the last 32
+    inputs), so callers with one input share one run."""
+    with _stretches_lock:
+        future = _stretches.pop((initial, salt), None)
+        if future is None or (future.done() and future.exception() is not None):
+            future = _stretch_pool.submit(_stretch, initial, salt)
+        _stretches[initial, salt] = future  # most recent last
+        while len(_stretches) > 32:
+            del _stretches[next(iter(_stretches))]
+    return future
+
+
+async def _stretched(initial: bytes, salt: bytes) -> bytes:
+    """The stretch of `initial` and `salt`. A cancelled caller leaves the run going for the next."""
+    return await asyncio.shield(asyncio.wrap_future(_stretch_future(initial, salt)))
 
 
 def _initial(key: VolumeKey) -> bytes:
@@ -263,8 +291,6 @@ async def read_info(parent: ByteSource) -> BdeInfo:
 
 
 async def _read_volume(parent: ByteSource) -> _Volume:
-    if parent.size is None:
-        raise InvalidArchive("BitLocker volume needs a parent of known size")
     boot = await read_exact(parent, 0, 512, "BitLocker boot sector")
     if not is_bde(boot):
         raise InvalidArchive("not a Windows 7 or later BitLocker volume")
@@ -273,10 +299,11 @@ async def _read_volume(parent: ByteSource) -> _Volume:
     if sector not in (512, 1024, 2048, 4096):
         raise InvalidArchive(f"BitLocker volume has {sector} bytes per sector")
     # libbde takes the size from the boot sector's sector count, else from the NTFS
-    # boot sector inside, which needs the key. The partition size stands in for that.
+    # boot sector inside, which needs the key. The partition size stands in for that,
+    # or the encrypted size when the partition size is unknown, as in gzip.
     count = int.from_bytes(boot[19:21], "little") or int.from_bytes(boot[32:36], "little")
-    size = count * sector if count else parent.size - parent.size % sector
-    if not _METADATA_SPAN < size <= parent.size:
+    size = count * sector if count else None if parent.size is None else parent.size - parent.size % sector
+    if size is not None and not _METADATA_SPAN < size <= (parent.size or size):
         raise InvalidArchive(f"BitLocker volume of {size} bytes does not fit its {parent.size}-byte partition")
     offsets = struct.unpack_from("<3Q", boot, 440 if togo else 176)
     errors = []
@@ -306,15 +333,21 @@ def _merge(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
-async def _read_block(parent: ByteSource, at: int, sector: int, offsets: tuple[int, ...], size: int) -> _Volume:
+async def _read_block(parent: ByteSource, at: int, sector: int, offsets: tuple[int, ...], size: int | None) -> _Volume:
     """One FVE metadata block: a 64-byte block header, a 48-byte metadata header,
-    then the metadata entries."""
-    if at % sector or not 0 < at <= size - _METADATA_SPAN:
+    then the metadata entries. A `size` of None takes the volume size from the
+    encrypted size."""
+    if at % sector or not 0 < at <= (size or at + _METADATA_SPAN) - _METADATA_SPAN:
         raise InvalidArchive(f"metadata block offset {at} is outside the volume")
     head = await read_exact(parent, at, at + 112, "BitLocker metadata block")
     if head[:8] != SIGNATURE or int.from_bytes(head[10:12], "little") != 2:
         raise InvalidArchive(f"metadata block at {at} has a bad signature or version")
     encrypted, header_sectors = struct.unpack_from("<Q4xI", head, 16)
+    if size is None:
+        size = encrypted - encrypted % sector
+        if not _METADATA_SPAN < size or at > size - _METADATA_SPAN:
+            raise InvalidArchive(f"BitLocker volume of unknown size has an encrypted size of {encrypted} bytes")
+    encrypted = encrypted or size  # libbde reads 0 as fully encrypted
     blocks = struct.unpack_from("<3Q", head, 32)
     header_at = int.from_bytes(head[56:64], "little")
     msize, mversion, mheader = struct.unpack_from("<3I", head, 64)
@@ -341,7 +374,9 @@ async def _read_block(parent: ByteSource, at: int, sector: int, offsets: tuple[i
 
 async def _read_eow(parent: ByteSource, boot: bytes, vol: _Volume) -> _Eow:
     """The Encrypt-on-Write descriptor (either copy that passes its CRC-32), its
-    block maps and, per map, the record with the highest sequence number."""
+    block maps and, per map, the record with the highest sequence number. A
+    record with its signature and a bad CRC-32 raises: libbde ignores the CRC, so
+    skipping the record would read another bitmap than libbde does."""
     size = vol.info.size
     desc, errors = None, []
     for at in struct.unpack_from("<2Q", boot, 200):
@@ -383,9 +418,10 @@ async def _read_eow(parent: ByteSource, boot: bytes, vol: _Volume) -> _Eow:
         for r in (rec1, rec2):
             rec = await read_exact(parent, m_at + r, m_at + r + rec_size, "BitLocker block map record")
             bits, seq = struct.unpack_from("<IQ", rec, 16)
-            if rec[:10] != b"FVE-EOWBR\0" or _crc(rec, 32) != int.from_bytes(rec[32:36], "little") or (
-                    36 + -(-bits // 8) > rec_size):
+            if rec[:10] != b"FVE-EOWBR\0":
                 continue
+            if _crc(rec, 32) != int.from_bytes(rec[32:36], "little") or 36 + -(-bits // 8) > rec_size:
+                raise InvalidArchive(f"BitLocker block map record at {m_at + r} is damaged")
             if best is not None and seq == best[0]:
                 raise InvalidArchive(f"BitLocker block map at {m_at} has two records with one sequence number")
             if best is None or seq > best[0]:
@@ -400,6 +436,12 @@ async def _read_eow(parent: ByteSource, boot: bytes, vol: _Volume) -> _Eow:
     for (o1, s1, _), (o2, _, _) in zip(maps, maps[1:]):
         if o2 < o1 + s1:
             raise InvalidArchive("BitLocker block maps overlap")
+    keep = [(0, vol.sector), (vol.header_at, vol.header_at + vol.header)] + [
+        (b, b + _METADATA_SPAN) for b in struct.unpack_from("<3Q", boot, 176)]
+    for s, e in zeros:
+        if any(s < ke and ks < e for ks, ke in keep):
+            raise InvalidArchive(f"BitLocker Encrypt-on-Write area at {s} overlaps the boot sector, the volume "
+                                 "header or a metadata block")
     return _Eow(block, maps, zeros)
 
 
@@ -577,15 +619,19 @@ class BdeContainer:
                 if cipher is not None:
                     return cipher
                 continue
-            for prot, props in vmks:
-                if prot != _KINDS[key.kind]:
-                    continue
+            mine = [props for prot, props in vmks if prot == _KINDS[key.kind]]
+            if key.kind != "startup_key":
+                salts = {p.data[4:20] for props in mine for p in props if p.value == _VALUE_STRETCH and len(p.data) >= 20}
+                if len(salts) > _MAX_SALTS:
+                    raise InvalidArchive(f"BitLocker volume {vol.info.volume} has {len(salts)} {key.kind} protectors "
+                                         f"with distinct salts; deepfetch tries at most {_MAX_SALTS}")
+            for props in mine:
                 secret = key._secret
                 if key.kind != "startup_key":
                     salt = next((p.data[4:20] for p in props if p.value == _VALUE_STRETCH and len(p.data) >= 20), None)
                     if salt is None:
                         continue
-                    secret = await asyncio.to_thread(_stretch, _initial(key), salt)
+                    secret = await _stretched(_initial(key), salt)
                 vmk = self._open(props, secret)
                 if vmk is not None:
                     return self._fvek(vol, vmk)
@@ -681,32 +727,48 @@ class BdeMedia:
     async def read(self, start: int, end: int, *, seek: Seek | None = None,
                    discard_limit: int | None = None) -> AsyncIterator[bytes]:
         """Yield [start, min(end, size)). Only the sectors the range touches are
-        decrypted. Pieces that lie one after another on the volume are read
-        together, up to 8 MiB."""
+        decrypted. Stored pieces that lie one after another on the volume, plain
+        or encrypted, are read together, up to 8 MiB."""
         if start < 0:
             raise ValueError(f"read start {start} is negative")
         vol, cipher = await self._c.mount(self._layer)
         end = min(end, self.size)
         s = vol.sector
         pos = start - start % s
+        limit = -(-end // s) * s
         while pos < end:
             kind, at, n = _resolve(vol, pos)
-            n = min(n, -(-end // s) * s - pos)
-            while kind != _ZERO and n < _RUN and pos + n < end:
-                k2, at2, m = _resolve(vol, pos + n)
-                if k2 != kind or at2 != at + n:
-                    break
-                n = min(n + m, _RUN, -(-end // s) * s - pos)
-            lo, hi = max(start, pos) - pos, min(end, pos + n) - pos
+            n = min(n, limit - pos)
             if kind == _ZERO:
+                lo, hi = max(start, pos) - pos, min(end, pos + n) - pos
                 for k in range(lo, hi, len(_ZEROS)):
                     yield _ZEROS[: min(len(_ZEROS), hi - k)]
-            else:
-                data = await read_exact(self._c._parent, at, at + n, "BitLocker volume")
-                if kind == _CIPHER:
-                    if n >= _THREAD_AT:
-                        data = await asyncio.to_thread(cipher.decrypt, data, at)
-                    else:
-                        data = cipher.decrypt(data, at)
-                yield data[lo:hi] if (lo, hi) != (0, n) else data
+                pos += n
+                continue
+            n = min(n, _RUN)
+            pieces = [(kind, 0, n)]  # (kind, offset in the run, length)
+            while n < _RUN and pos + n < limit:
+                k2, at2, m = _resolve(vol, pos + n)
+                if k2 == _ZERO or at2 != at + n:
+                    break
+                m = min(m, _RUN - n, limit - pos - n)
+                k1, o1, m1 = pieces[-1]
+                pieces[-1:] = [(k1, o1, m1 + m)] if k2 == k1 else [pieces[-1], (k2, n, m)]
+                n += m
+            data = await read_exact(self._c._parent, at, at + n, "BitLocker volume")
+            if any(k == _CIPHER for k, _, _ in pieces):
+                if n >= _THREAD_AT:
+                    data = await asyncio.to_thread(_decrypt_pieces, cipher, data, at, pieces)
+                else:
+                    data = _decrypt_pieces(cipher, data, at, pieces)
+            lo, hi = max(start, pos) - pos, min(end, pos + n) - pos
+            yield data[lo:hi] if (lo, hi) != (0, n) else data
             pos += n
+
+
+def _decrypt_pieces(cipher: _Cipher, data: bytes, at: int, pieces: list[tuple[int, int, int]]) -> bytes:
+    """`data`, stored at `at`, with its encrypted pieces decrypted."""
+    if len(pieces) == 1:
+        return cipher.decrypt(data, at)
+    return b"".join(cipher.decrypt(data[o : o + m], at + o) if k == _CIPHER else data[o : o + m]
+                    for k, o, m in pieces)
