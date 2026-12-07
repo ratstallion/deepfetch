@@ -1,0 +1,196 @@
+"""decmpfs: the file compression of APFS and HFS+.
+
+A compressed file has the BSD flag UF_COMPRESSED and an extended attribute
+`com.apple.decmpfs`: a 16-byte little-endian header (magic `cmpf`, type,
+decoded size), then for the attribute types the compressed bytes. The resource
+fork types keep the bytes in the file's resource fork instead, in chunks that
+each decode to 64 KiB, behind a table of chunk offsets. Apple documents only
+type 1. The rest follow libfshfs's format document and apfs-fuse's
+Decmpfs.cpp, which agree.
+
+| Type | Codec | Bytes in |
+| --- | --- | --- |
+| 1, 9 | none | the attribute |
+| 3, 4 | zlib | the attribute, the resource fork |
+| 5 | none, all zeros | nowhere |
+| 7, 8 | LZVN | the attribute, the resource fork |
+| 10 | none | the resource fork |
+| 11, 12 | LZFSE | the attribute, the resource fork |
+| 13, 14 | LZBITMAP | the attribute, the resource fork |
+
+A chunk or attribute payload whose first byte is the type's marker holds the
+bytes stored after that byte. `decmpfs_read` reads only the table entries and
+chunks a range covers, as `wof.wof_read` does.
+"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from typing import AsyncIterator, Callable, NamedTuple
+
+from . import applelz
+from .errors import CorruptData, InvalidArchive, ShortRead, UnsupportedCompressionMethod
+
+XATTR = "com.apple.decmpfs"
+RESOURCE_FORK = "com.apple.ResourceFork"
+UF_COMPRESSED = 0x20  # the BSD flag of a compressed file
+_MAGIC = 0x636D7066  # "cmpf", little-endian
+_CHUNK = 1 << 16
+_BATCH = 1 << 20  # decoded bytes per read of the chunk table and the chunks
+_DATALESS = (0x80000001, 0x80000002)  # the bytes live off the disk, in iCloud or a file provider
+
+_IN_FORK = {4: "zlib", 8: "LZVN", 10: "none", 12: "LZFSE", 14: "LZBITMAP"}
+_IN_ATTR = {1: "none", 3: "zlib", 5: "zeros", 7: "LZVN", 9: "none", 11: "LZFSE", 13: "LZBITMAP"}
+
+
+class Decmpfs(NamedTuple):
+    """A parsed `com.apple.decmpfs` attribute: its `type`, the decoded `size`, and
+    `inline`, the bytes after the 16-byte header."""
+
+    type: int
+    size: int
+    inline: bytes
+
+    @property
+    def in_fork(self) -> bool:
+        """True when the compressed bytes are in the resource fork."""
+        return self.type in _IN_FORK
+
+
+def parse(value: bytes) -> Decmpfs:
+    """The decmpfs attribute `value`. InvalidArchive for a short value or a bad magic,
+    UnsupportedCompressionMethod for a dataless file or an unknown type, so a scan
+    can still list the file and its fetch raises."""
+    if len(value) < 16:
+        raise InvalidArchive(f"decmpfs attribute of {len(value)} bytes is shorter than its 16-byte header")
+    magic, kind, size = struct.unpack_from("<IIQ", value)
+    if magic != _MAGIC:
+        raise InvalidArchive(f"decmpfs attribute has magic {magic:#x}, not 'cmpf'")
+    return Decmpfs(kind, size, bytes(value[16:]))
+
+
+def check(info: Decmpfs) -> None:
+    """UnsupportedCompressionMethod when deepfetch cannot decode `info`'s type: a
+    dataless file, whose bytes are not on the disk, or an unknown type."""
+    if info.type in _DATALESS:
+        raise UnsupportedCompressionMethod(info.type, "decmpfs dataless file: its bytes are not on the disk")
+    if info.type not in _IN_FORK and info.type not in _IN_ATTR:
+        raise UnsupportedCompressionMethod(info.type, "decmpfs")
+
+
+def _decode(kind: str, src: bytes, size: int) -> bytes:
+    """`src` decoded with `kind` to exactly `size` bytes, or CorruptData. A stored
+    chunk is already handled by the caller."""
+    if kind == "zlib":
+        d = zlib.decompressobj()
+        try:
+            out = d.decompress(src, size + 1)
+        except zlib.error as e:
+            raise CorruptData(f"decmpfs zlib: {e}") from None
+    elif kind == "LZVN":
+        out = applelz.lzvn_decompress(src, size)
+    elif kind == "LZFSE":
+        out = applelz.lzfse_decompress(src, size)
+    else:
+        out = applelz.lzbitmap_decompress(src, size)
+    if len(out) != size:
+        raise CorruptData(f"decmpfs {kind} decoded {len(out)} bytes where {size} were expected")
+    return out
+
+
+def _stored(kind: str, src: bytes) -> bool:
+    """True when `src`, a chunk or an attribute payload, holds its bytes stored
+    after a marker byte rather than encoded with `kind`."""
+    if not src:
+        return False
+    if kind == "zlib":
+        return src[0] & 0x0F == 0x0F  # a zlib stream's first byte has 8 in its low 4 bits
+    if kind == "LZVN":
+        return src[0] == 0x06  # LZVN's end-of-stream opcode
+    if kind in ("LZFSE", "LZBITMAP"):
+        return src[0] == 0xFF
+    return True  # type 9 and 10 chunks are a 0xCC byte, then the bytes
+
+
+def _chunk(kind: str, src: bytes, size: int, what: str) -> bytes:
+    if _stored(kind, src):
+        if len(src) - 1 != size:
+            raise CorruptData(f"decmpfs {what}: {len(src) - 1} stored bytes where {size} were expected")
+        return src[1:]
+    return _decode(kind, src, size)
+
+
+def read_inline(info: Decmpfs) -> bytes:
+    """The decoded bytes of an attribute type: the whole file, at most a few KiB."""
+    check(info)
+    kind = _IN_ATTR[info.type]
+    if kind == "zeros":
+        return bytes(info.size)
+    if info.type == 1:
+        if len(info.inline) < info.size:
+            raise CorruptData(f"decmpfs type 1 holds {len(info.inline)} bytes, the header says {info.size}")
+        return info.inline[: info.size]
+    if info.size == 0:
+        return b""
+    return _chunk(kind, info.inline, info.size, f"type {info.type} attribute")
+
+
+async def _gather(read: Callable[[int, int], AsyncIterator[bytes]], start: int, end: int) -> bytes:
+    buf = bytearray()
+    async for chunk in read(start, end):
+        buf += chunk
+    if len(buf) != end - start:
+        raise ShortRead(f"decmpfs: wanted {end - start} bytes of the resource fork at {start}, got {len(buf)}")
+    return bytes(buf)
+
+
+async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[bytes]] | None, fork_size: int,
+                       start: int, end: int) -> AsyncIterator[bytes]:
+    """Yield [start, end) of a decmpfs file, 0 <= start < end <= info.size. For a
+    resource fork type, `fork(s, e)` yields bytes [s, e) of the resource fork,
+    which holds `fork_size` bytes. Each batch of chunks, up to 1 MiB decoded, costs
+    one read of its table entries and one read of its chunks."""
+    check(info)
+    if not info.in_fork:
+        yield read_inline(info)[start:end]
+        return
+    if fork is None:
+        raise InvalidArchive(f"decmpfs type {info.type} file has no resource fork")
+    kind = _IN_FORK[info.type]
+    count = -(-info.size // _CHUNK)
+    if info.type == 4:
+        # A resource fork header (big-endian data offset), then at that offset a
+        # 4-byte length, a chunk count, and (offset, size) pairs counted from after
+        # the length.
+        head = await _gather(fork, 0, 16)
+        base = struct.unpack_from(">I", head)[0] + 4
+        if base + 4 > fork_size:
+            raise CorruptData(f"decmpfs zlib resource fork data at {base} is past its {fork_size} bytes")
+        stored = struct.unpack("<I", await _gather(fork, base, base + 4))[0]
+        if stored != count:
+            raise CorruptData(f"decmpfs zlib resource fork lists {stored} chunks for {info.size} bytes")
+    per = max(1, _BATCH // _CHUNK)
+    i, last = start // _CHUNK, (end - 1) // _CHUNK
+    while i <= last:
+        j = min(last + 1, i + per)  # this batch decodes chunks [i, j)
+        if info.type == 4:
+            raw = await _gather(fork, base + 4 + 8 * i, base + 4 + 8 * j)
+            pairs = struct.unpack(f"<{2 * (j - i)}I", raw)
+            spans = [(base + pairs[2 * k], base + pairs[2 * k] + pairs[2 * k + 1]) for k in range(j - i)]
+        else:
+            raw = await _gather(fork, 4 * i, 4 * (j + 1))
+            offs = struct.unpack(f"<{j - i + 1}I", raw)
+            spans = [(offs[k], offs[k + 1]) for k in range(j - i)]
+        for k, (s, e) in enumerate(spans):
+            if not 0 <= s <= e <= fork_size or e - s > _CHUNK + 1:
+                raise CorruptData(f"decmpfs chunk {i + k} spans [{s}, {e}) of a {fork_size}-byte resource fork")
+        lo, hi = min(s for s, _ in spans), max(e for _, e in spans)
+        data = await _gather(fork, lo, hi)
+        for k, (s, e) in enumerate(spans):
+            n = i + k
+            usize = min(_CHUNK, info.size - n * _CHUNK)
+            plain = _chunk(kind, data[s - lo : e - lo], usize, f"type {info.type} chunk {n}")
+            base_out = n * _CHUNK
+            yield plain[max(start, base_out) - base_out : min(end, base_out + usize) - base_out]
+        i = j

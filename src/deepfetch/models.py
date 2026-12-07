@@ -315,9 +315,58 @@ class FatLayer(_Layer, tag="fat", tag_field="format", **_STRUCT):
         return out
 
 
+class ApfsVolumeLayer(_Layer, tag="apfsvol", tag_field="format", **_STRUCT):
+    """One volume of an APFS container (ADR 0021), named by its volume UUID, or one
+    snapshot of it, named by the snapshot's transaction ID `snapshot`. 0 is the live
+    volume and is left out of the JSON and the address. Its bytes are the
+    container's bytes, passed through: the ApfsLayer after it reads the volume
+    through the container."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("volume",)
+
+    volume: str
+    snapshot: int = 0
+
+    def address(self) -> dict:
+        out = super().address()
+        if self.snapshot:
+            out["snapshot"] = self.snapshot
+        return out
+
+
+class ApfsLayer(_Layer, tag="apfs", tag_field="format", **_STRUCT):
+    """One file of an APFS volume: its `inode` number and `created`, the inode's
+    creation time in nanoseconds since 1970, which with the data `size` detect a
+    wrong target. `size` is the decoded size of a decmpfs-compressed file. `name`
+    is the file's name, for messages: an inode does not store its name."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("inode", "created")
+
+    inode: int
+    created: int
+    name: str
+    size: int
+
+
+class HfsLayer(_Layer, tag="hfs", tag_field="format", **_STRUCT):
+    """One file of an HFS+ or HFSX volume (ADR 0022). `node` is the catalog leaf
+    node that holds the file record, read in one parent read. The record's catalog
+    node ID `cnid`, creation date `created` (seconds since 1904, as stored) and
+    `name` are the wrong-target check. `size` is the data fork's size, or the
+    decoded size of a decmpfs-compressed file."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("cnid",)
+
+    node: int
+    cnid: int
+    created: int
+    name: str
+    size: int
+
+
 # The tagged union of every Layer type.
 Layer = Union[ZipLayer, TarLayer, GzipLayer, EwfLayer, PartitionLayer, VssLayer, NtfsLayer, SevenZipLayer, ExtLayer, FatLayer,
-              StreamLayer, VdiskLayer, L01Layer, BdeLayer]
+              StreamLayer, VdiskLayer, L01Layer, BdeLayer, ApfsVolumeLayer, ApfsLayer, HfsLayer]
 
 
 class MemberPointer(msgspec.Struct, **_STRUCT):
@@ -743,10 +792,80 @@ class FatRecord(FileMeta, **_STRUCT):
     LAYER: ClassVar[type] = FatLayer
 
 
+class ApfsVolumeRecord(_Record, **_STRUCT):
+    """One volume of an APFS container, or, listed with `snapshots=True`, one
+    snapshot of a volume. `kind` is "container": scan_member lists its files.
+    `name` is the volume's or the snapshot's name. `role` is the volume role
+    (System, Data, Preboot, Recovery, VM, Update and others) or empty. `encrypted`
+    marks a volume deepfetch cannot read without its key. `created` is a
+    snapshot's creation time."""
+
+    kind: str
+    volume: str
+    snapshot: int = 0
+    name: str = ""
+    role: str = ""
+    encrypted: bool = False
+    created: str | None = None
+
+    @property
+    def path(self) -> str:
+        """The volume name, or `@` and the snapshot name, so a snapshot's files
+        never share paths with the live volume's in a walk."""
+        if self.snapshot:
+            return f"@{self.name or self.snapshot}"
+        return self.name or self.volume
+
+    @property
+    def size(self) -> None:
+        """None: the volumes of a container share its space."""
+        return None
+
+    LAYER: ClassVar[type] = ApfsVolumeLayer
+
+
+class ApfsRecord(FileMeta, **_STRUCT):
+    """One file, directory or symbolic link of an APFS volume, once per name, so a
+    hard link is listed under each of its names. `kind` is file, dir, link or
+    other (a FIFO, socket or device). `path` is the directory names from the root,
+    `/`-joined. `link` is a symbolic link's target. `attrib` is not used: the BSD
+    flags are in `flags`."""
+
+    kind: str
+    inode: int
+    created: int
+    name: str
+    size: int
+    path: str
+    link: str | None = None
+    flags: int = 0
+
+    LAYER: ClassVar[type] = ApfsLayer
+
+
+class HfsRecord(FileMeta, **_STRUCT):
+    """One file, folder or symbolic link of an HFS+ or HFSX volume. `kind` is file,
+    dir, link or other. `path` is `/`-joined from the root. A file hard link is
+    listed under its own path with the Layer of the file it links to. `link` is a
+    symbolic link's target, `flags` the BSD flags."""
+
+    kind: str
+    node: int
+    cnid: int
+    created: int
+    name: str
+    size: int
+    path: str
+    link: str | None = None
+    flags: int = 0
+
+    LAYER: ClassVar[type] = HfsLayer
+
+
 # Every record has `kind`, `path` (its location inside its parent, `/`-joined) and
 # `size` (None when unknown), and every record that names a file has the FileMeta fields.
 Record = Union[ZipRecord, TarRecord, GzipRecord, EwfRecord, PartitionRecord, VssRecord, NtfsRecord, SevenZipRecord, ExtRecord,
-               FatRecord, StreamRecord, VdiskRecord, L01Record]
+               FatRecord, StreamRecord, VdiskRecord, L01Record, ApfsVolumeRecord, ApfsRecord, HfsRecord]
 
 
 def pointer_for(header: ManifestHeader, record: Record) -> MemberPointer:
@@ -769,6 +888,9 @@ _record_decoders = {
     "ext": msgspec.json.Decoder(ExtRecord),
     "fat": msgspec.json.Decoder(FatRecord),
     "l01": msgspec.json.Decoder(L01Record),
+    "apfsvol": msgspec.json.Decoder(ApfsVolumeRecord),
+    "apfs": msgspec.json.Decoder(ApfsRecord),
+    "hfs": msgspec.json.Decoder(HfsRecord),
 }
 
 
