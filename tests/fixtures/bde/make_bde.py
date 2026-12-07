@@ -122,7 +122,7 @@ async def main() -> None:
             "files": [[path, size, hashlib.sha256(data).hexdigest()] for path, size, data in listing],
         }
         print(name, len(volume), Path(f"{name}.vol.xz").stat().st_size, len(listing), "files")
-    Path("bde.json").write_text(json.dumps(truth, indent=1) + "\n")
+    Path("bde.json").write_text(json.dumps(truth, indent=1) + "\n", newline="\n")
 
 
 asyncio.run(main())
