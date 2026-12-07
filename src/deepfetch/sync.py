@@ -100,13 +100,13 @@ class SyncClient:
         return SyncScan(self, self._run(self._client.read_manifest(source)))
 
     def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
-              discard_limit: int | None = DEFAULT, password: str | bytes | None = None) -> bytes:
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=()) -> bytes:
         return self._run(self._client.fetch(pointer, first=first, raw=raw, discard_limit=discard_limit,
-                                            password=password))
+                                            password=password, keys=keys))
 
     def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
-               password: str | bytes | None = None) -> Iterator[bytes]:
-        stream = self._client.stream(pointer, raw=raw, discard_limit=discard_limit, password=password)
+               password: str | bytes | None = None, keys=()) -> Iterator[bytes]:
+        stream = self._client.stream(pointer, raw=raw, discard_limit=discard_limit, password=password, keys=keys)
         return self._iterate(stream, 1 << 30, PIECE_BATCH)
 
     def _run(self, coro: Coroutine[object, object, T]) -> T:

@@ -16,7 +16,7 @@ import hashlib
 import itertools
 import tarfile
 from collections import OrderedDict, deque
-from typing import AsyncIterator, BinaryIO, Mapping, Sequence
+from typing import TYPE_CHECKING, AsyncIterator, BinaryIO, Mapping, Sequence
 
 import msgspec
 
@@ -30,6 +30,7 @@ from .stream import StreamContainer, stream_method, stream_record
 from .vdisk import vdisk_kind
 from .models import (
     MANIFEST_FORMAT_VERSION,
+    BdeLayer,
     EwfLayer,
     L01Layer,
     EwfRecord,
@@ -57,6 +58,9 @@ from .models import (
     pointer_for,
 )
 from .source import UNBOUNDED, DecodedSource, read_all
+
+if TYPE_CHECKING:
+    from .bde import VolumeKey
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
 from .tar import TarContainer, scan_tar
 from .zip import NotZip, Parts, ZipContainer, scan_zip
@@ -180,6 +184,7 @@ class Client:
         concurrency: int = 4,
         checkpoints: str | None = None,
         password: str | bytes | None = None,
+        keys: Sequence[VolumeKey] = (),
         deleted: bool = False,
         snapshots: bool = False,
     ) -> Scan:
@@ -196,7 +201,10 @@ class Client:
         lists the deleted files an NTFS or FAT Filesystem still records (ADR 0017).
         `snapshots` lists the Volume Shadow Copy snapshots of an NTFS volume instead
         of its files, as a `vss` Scan; scan_member on one lists its files. It raises
-        ValueError when the object holds no NTFS volume at its top.
+        ValueError when the object holds no NTFS volume at its top. `keys` unlocks
+        BitLocker volumes (ADR 0020): every key is tried on every locked volume, and
+        neither the Scan nor its pointers keep them. A locked volume with no key that
+        fits raises EncryptedMember, or WrongPassword when keys were given.
         """
         self._check_checkpoints(checkpoints)
         discover = isinstance(key, str)
@@ -212,11 +220,12 @@ class Client:
             source = tuple(await asyncio.gather(*(self._head(bucket, k) for k in key)))
         scan = await self._scan(source, (), Parts(self.reader, source), discover=discover,
                                 chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
-                                password=_password(password), deleted=deleted, snapshots=snapshots)
+                                password=_password(password), keys=_keys(keys), deleted=deleted,
+                                snapshots=snapshots)
         return await _only_snapshots(scan, snapshots)
 
     async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool = True, concurrency: int = 16,
-                   password: str | bytes | None = None,
+                   password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
                    deleted: bool = False, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
         """Every record of an object and of what it holds, as (path, record, pointer).
         The path joins each level's record path with `/`, such as
@@ -230,25 +239,27 @@ class Client:
         corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
         Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
         volume's Volume Shadow Copy snapshots follow its files, each followed by its
-        own files, at the path `@GMT-YYYY.MM.DD-HH.MM.SS` beside the volume's files."""
-        scan = await self.scan(bucket, key, password=password, deleted=deleted)
-        async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, deleted,
+        own files, at the path `@GMT-YYYY.MM.DD-HH.MM.SS` beside the volume's files.
+        A BitLocker volume that `keys` does not unlock is listed and not entered."""
+        keys = _keys(keys)
+        scan = await self.scan(bucket, key, password=password, keys=keys, deleted=deleted)
+        async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
                                                   snapshots)) as items:
             async for item in items:
                 yield item
 
     async def _walk(self, scan: Scan, base: str, nested: bool, concurrency: int,
-                    password, deleted: bool, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+                    password, keys: tuple, deleted: bool, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
         async def inside(record: Record, pointer: MemberPointer) -> Scan | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
             try:
                 if record.kind == "file" and nested and record.size != 0:
-                    if detect_format(await self.fetch(pointer, first=2048, password=password)) is None:
+                    if detect_format(await self.fetch(pointer, first=2048, password=password, keys=keys)) is None:
                         return None
                 elif record.kind != "container":
                     return None
-                return await _primed(await self.scan_member(pointer, password=password, deleted=deleted))
+                return await _primed(await self.scan_member(pointer, password=password, keys=keys, deleted=deleted))
             except ObjectChanged:
                 raise
             except DeepfetchError:
@@ -263,25 +274,25 @@ class Client:
                     pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer))))
                     while len(pending) >= concurrency:
                         async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                                      password, deleted, snapshots)) as items:
+                                                                      password, keys, deleted, snapshots)) as items:
                             async for item in items:
                                 yield item
             while pending:
                 async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                              password, deleted, snapshots)) as items:
+                                                              password, keys, deleted, snapshots)) as items:
                     async for item in items:
                         yield item
             if snapshots and scan.header.container_type == "ntfs" and not any(
                     isinstance(layer, VssLayer) for layer in scan.header.prefix):
                 try:  # a volume whose snapshots cannot be read keeps its files listed, as in inside()
-                    snaps = await _primed(await self._snapshot_scan(scan.header, password))
+                    snaps = await _primed(await self._snapshot_scan(scan.header, password, keys))
                 except ObjectChanged:
                     raise
                 except DeepfetchError:
                     snaps = None
                 if snaps is not None:
-                    async with contextlib.aclosing(self._walk(snaps, base, nested, concurrency, password, deleted,
-                                                              snapshots)) as items:
+                    async with contextlib.aclosing(self._walk(snaps, base, nested, concurrency, password, keys,
+                                                              deleted, snapshots)) as items:
                         async for item in items:
                             yield item
         finally:
@@ -289,38 +300,40 @@ class Client:
                 task.cancel()
             await asyncio.gather(*(task for *_, task in pending), return_exceptions=True)
 
-    async def _walk_one(self, item, nested: bool, concurrency: int, password, deleted: bool, snapshots: bool):
+    async def _walk_one(self, item, nested: bool, concurrency: int, password, keys: tuple, deleted: bool,
+                        snapshots: bool):
         path, record, pointer, task = item
         inner = await task
         yield path, record, pointer
         if inner is not None:
-            async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, deleted,
+            async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, keys, deleted,
                                                       snapshots)) as subs:
                 async for sub in subs:
                     yield sub
 
     async def scan_member(self, pointer: MemberPointer | str, *, chunk_size: int = 8 << 20, concurrency: int = 4,
                           checkpoints: str | None = None, password: str | bytes | None = None,
-                          deleted: bool = False, snapshots: bool = False) -> Scan:
+                          keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False) -> Scan:
         """Scan the Archive that a Member holds ("Decide how a caller scans inside a
         Member"). The Scan's records point through the Member's Layers. `password`
         decrypts every encrypted Layer on the way; fetches of the records need it too.
-        `deleted` and `snapshots` are as for `scan`."""
+        `keys`, `deleted` and `snapshots` are as for `scan`."""
         pointer = as_pointer(pointer)
         self._check_checkpoints(checkpoints)
-        password = _password(password)
-        parent = self._opened(_root(pointer), pointer.layers, password=password)
+        password, keys = _password(password), _keys(keys)
+        parent = self._opened(_root(pointer), pointer.layers, password=password, keys=keys)
         scan = await self._scan(pointer.source, pointer.layers, parent, discover=False, series=pointer.series,
                                 chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
-                                password=password, deleted=deleted, snapshots=snapshots)
+                                password=password, keys=keys, deleted=deleted, snapshots=snapshots)
         return await _only_snapshots(scan, snapshots)
 
-    async def _snapshot_scan(self, header: ManifestHeader, password) -> Scan:
+    async def _snapshot_scan(self, header: ManifestHeader, password, keys: tuple) -> Scan:
         """The `vss` Scan of the NTFS volume that a Scan header names."""
         from .vss import scan_vss
 
         root = header.series if header.series is not None else header.source
-        parent = self._opened(root, header.prefix, password=_password(password)) if header.prefix else self._parts(root)
+        parent = (self._opened(root, header.prefix, password=_password(password), keys=keys) if header.prefix
+                  else self._parts(root))
         return Scan(msgspec.structs.replace(header, container_type="vss"), scan_vss(parent))
 
     def _check_checkpoints(self, checkpoints: str | None) -> None:
@@ -358,7 +371,7 @@ class Client:
 
     async def _scan(self, source: tuple[SourceObject, ...], prefix: tuple[Layer, ...], parent: ByteSource, *,
                     discover: bool, chunk_size: int, concurrency: int, checkpoints: str | None,
-                    series: SourceSeries | None = None, password: bytes | None = None,
+                    series: SourceSeries | None = None, password: bytes | None = None, keys: tuple = (),
                     deleted: bool = False, snapshots: bool = False) -> Scan:
         """Detect the format of `parent` and scan it: zip by its end record, then by
         the first bytes 7z, gzip, tar, EWF, NTFS, FAT, a partition table and ext.
@@ -438,18 +451,19 @@ class Client:
         if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL) and not prefix:
             if discover and len(source) == 1:
                 source = await self._ewf_segments(source[0], head[:8])
-            return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots)
+            return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots, keys)
+        root = series if series is not None else (make_series(source) or source)  # what a pointer's fetch reads
         kind = vdisk_kind(head)
         if kind is not None:
-            return await self._scan_vdisk(source, prefix, parent, kind, chunk_size, header, deleted, password,
-                                          snapshots)
+            return await self._scan_vdisk(source, root, prefix, parent, kind, chunk_size, header, deleted, password,
+                                          snapshots, keys)
         if head[:8] in _EWF_LOGICAL:
             raise InvalidArchive("a logical evidence file (L01 or Lx01) inside another container, which deepfetch "
                                  "does not read")
         # A compressed parent's 2 KiB head already told whether it holds ext.
         ext = ext_ahead if prefix and not parent.seekable else None
-        media = await self._scan_media(parent, head, prefix, chunk_size, header, ext, concurrency, deleted,
-                                       snapshots)
+        media = await self._scan_media(root, parent, head, prefix, chunk_size, header, ext, concurrency, deleted,
+                                       snapshots, keys)
         if media is not None:
             return media
         if zip_error is not None and not isinstance(zip_error, NotZip):
@@ -457,11 +471,18 @@ class Client:
         raise NotAnArchive("no format deepfetch reads: not a zip, 7z, gzip, tar, EWF, NTFS, FAT, ext or "
                            "partition table")
 
-    async def _scan_media(self, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
+    async def _scan_media(self, root, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
                           header, ext: bool | None = None, concurrency: int = 4,
-                          deleted: bool = False, snapshots: bool = False) -> Scan | None:
-        """A Scan of disk bytes: an NTFS Filesystem or a partition table. None for neither.
-        `snapshots` turns an NTFS Scan into the `vss` Scan of its snapshots."""
+                          deleted: bool = False, snapshots: bool = False, keys: tuple = ()) -> Scan | None:
+        """A Scan of disk bytes: a Filesystem, a partition table, or the volume inside
+        BitLocker. None for none of them. `root` is what the pointers' first Layer
+        reads, so the mounted Containers are the ones a fetch finds. `snapshots`
+        turns an NTFS Scan into the `vss` Scan of its snapshots."""
+        from .bde import is_bde
+
+        if is_bde(head):
+            return await self._scan_bde(root, parent, prefix, chunk_size, header, concurrency, deleted, snapshots,
+                                        keys)
         if head[3:11] == b"NTFS    ":
             from .ntfs import scan_ntfs
 
@@ -488,7 +509,7 @@ class Client:
         return None
 
     async def _scan_ewf(self, source: tuple[SourceObject, ...], series, chunk_size: int, header,
-                        deleted: bool = False, snapshots: bool = False) -> Scan:
+                        deleted: bool = False, snapshots: bool = False, keys: tuple = ()) -> Scan:
         """An EWF Image: mount its segments, then scan the media it holds, the way a
         gzip scan descends into its tar ("Decide the Image Layers and what they check")."""
         from .ewf import EwfContainer
@@ -513,14 +534,14 @@ class Client:
                 raise ValueError("snapshots=True: a logical evidence file holds no volume")
             return Scan(ewf_header("l01"), scan_l01(container.parts, facts.ltree, facts.size))
 
-        scan = await self._scan_media(media, await read_all(media, 0, 512), prefix, chunk_size, ewf_header,
-                                      deleted=deleted, snapshots=snapshots)
+        scan = await self._scan_media(root, media, await read_all(media, 0, 512), prefix, chunk_size, ewf_header,
+                                      deleted=deleted, snapshots=snapshots, keys=keys)
         if scan is not None:
             return scan
         return Scan(ewf_header("ewf", layers=()), _one(EwfRecord(kind="file", size=facts.size, chunk=facts.chunk)))
 
-    async def _scan_vdisk(self, source, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
-                          deleted: bool, password, snapshots: bool = False) -> Scan:
+    async def _scan_vdisk(self, source, root, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
+                          deleted: bool, password, snapshots: bool = False, keys: tuple = ()) -> Scan:
         """A virtual disk: mount it, then scan the media it holds, as for an E01."""
         from .vdisk import VdiskContainer
 
@@ -530,11 +551,27 @@ class Client:
         container._map = probe._map  # the mount just read
         media = container.open(layer)
         layers = (*prefix, layer)
-        scan = await self._scan_media(media, await read_all(media, 0, 512), layers, chunk_size, header,
-                                      deleted=deleted, snapshots=snapshots)
+        scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
+                                      deleted=deleted, snapshots=snapshots, keys=keys)
         if scan is not None:
             return scan
         return Scan(header("vdisk"), _one(VdiskRecord(kind=kind, size=layer.size)))
+
+    async def _scan_bde(self, root, parent: ByteSource, prefix: tuple[Layer, ...], chunk_size: int, header,
+                        concurrency: int, deleted: bool, snapshots: bool, keys: tuple) -> Scan:
+        """A BitLocker volume: unlock it with `keys`, then scan the volume inside
+        through a BdeLayer named by its volume GUID (ADR 0020)."""
+        from .bde import read_info
+
+        info = await read_info(parent)
+        layer = BdeLayer(volume=info.volume, size=info.size)
+        media = self._container_on(root, prefix, layer, parent, keys=keys).open(layer)
+        layers = (*prefix, layer)
+        scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
+                                      concurrency=concurrency, deleted=deleted, snapshots=snapshots, keys=keys)
+        if scan is None:
+            raise NotAnArchive(f"BitLocker volume {info.volume} holds no filesystem deepfetch reads")
+        return scan
 
     async def _numbered_parts(self, first: SourceObject) -> tuple[SourceObject, ...]:
         """`first` and the objects numbered after it (`image.001`, `image.002` …),
@@ -672,25 +709,28 @@ class Client:
     # Fetch
 
     async def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
-                    discard_limit: int | None = DEFAULT, password: str | bytes | None = None) -> bytes:
+                    discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+                    keys: Sequence[VolumeKey] = ()) -> bytes:
         """The Member's bytes, decoded and checked. `first=N` returns only the first N
         bytes and skips the CRC unless N covers the Member. `raw=True` returns stored
         bytes. `discard_limit` caps the bytes decoded and thrown away to reach a Member
         inside compressed bytes; None allows any amount, and the default is the Client's.
         `password` (a str is UTF-8)
         decrypts every encrypted zip Layer on the pointer's path. Raw fetch of an
-        encrypted Member returns its encrypted stored bytes without it."""
-        return b"".join([chunk async for chunk in self._read(pointer, first, raw, discard_limit, password)])
+        encrypted Member returns its encrypted stored bytes without it. `keys`
+        unlocks every BitLocker Layer on the path, as for `scan`."""
+        return b"".join([chunk async for chunk in self._read(pointer, first, raw, discard_limit, password, keys)])
 
     def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
-               password: str | bytes | None = None) -> AsyncIterator[bytes]:
+               password: str | bytes | None = None, keys: Sequence[VolumeKey] = ()) -> AsyncIterator[bytes]:
         """The Member's bytes in chunks of at most 1 MiB. The CRC and size checks run
         when the iterator ends, so treat the output as bad until it ends cleanly.
         Breaking out early closes the response body and drops that connection."""
-        return self._read(pointer, None, raw, discard_limit, password)
+        return self._read(pointer, None, raw, discard_limit, password, keys)
 
     async def _read(self, pointer: MemberPointer | str, first: int | None, raw: bool,
-                    discard_limit: int | None, password: str | bytes | None) -> AsyncIterator[bytes]:
+                    discard_limit: int | None, password: str | bytes | None,
+                    keys: Sequence[VolumeKey]) -> AsyncIterator[bytes]:
         if first is not None and first < 0:
             raise ValueError("first must be at least 0")
         if discard_limit is DEFAULT:
@@ -698,7 +738,8 @@ class Client:
         pointer = as_pointer(pointer)
         # open() resolves the decoder, so EncryptedMember and UnsupportedCompressionMethod
         # raise before any GET (ADR 0006).
-        src = self._opened(_root(pointer), pointer.layers, stored=raw, password=_password(password))
+        src = self._opened(_root(pointer), pointer.layers, stored=raw, password=_password(password),
+                           keys=_keys(keys))
         end = UNBOUNDED if first is None else first
         if src.size is not None:
             end = min(end, src.size)
@@ -711,11 +752,12 @@ class Client:
     # Layers and mounted Containers
 
     def _opened(self, source: tuple[SourceObject, ...] | SourceSeries, layers: tuple[Layer, ...], *,
-                stored: bool = False, password: bytes | None = None) -> ByteSource:
+                stored: bool = False, password: bytes | None = None, keys: tuple = ()) -> ByteSource:
         """The bytes the last of `layers` addresses: decoded, or stored for raw fetch.
-        `password` decrypts every encrypted zip Layer."""
+        `password` decrypts every encrypted zip Layer and `keys` unlocks every
+        BitLocker Layer."""
         layer = layers[-1]
-        container = self._container(source, layers[:-1], layer, password)
+        container = self._container(source, layers[:-1], layer, password, keys)
         if stored:
             return container.open_stored(layer)
         if isinstance(layer, (ZipLayer, SevenZipLayer)):
@@ -723,19 +765,20 @@ class Client:
         return container.open(layer)
 
     def _container(self, source: tuple[SourceObject, ...] | SourceSeries, above: tuple[Layer, ...], layer: Layer,
-                   password: bytes | None = None):
+                   password: bytes | None = None, keys: tuple = ()):
         """The mounted Container that `layer` reads from, built on the Layers above it."""
-        key = _mount_key(source, above, layer, password)
+        key = _mount_key(source, above, layer, password, keys)
         container = self._mounted.get(key)
         if container is not None:
             self._mounted.move_to_end(key)
             return container
-        parent = self._parts(source) if not above else self._opened(source, above, password=password)
-        return self._container_on(source, above, layer, parent, password)
+        parent = self._parts(source) if not above else self._opened(source, above, password=password, keys=keys)
+        return self._container_on(source, above, layer, parent, password, keys)
 
-    def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None = None):
+    def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None = None,
+                      keys: tuple = ()):
         """Mount the Container for `layer` on `parent` and cache it."""
-        key = _mount_key(source, above, layer, password)
+        key = _mount_key(source, above, layer, password, keys)
         if isinstance(layer, ZipLayer):
             container = ZipContainer(parent, decoders=self._decoders, restore=self._restore_deflate)
         elif isinstance(layer, TarLayer):
@@ -774,6 +817,10 @@ class Client:
             from .l01 import L01Container
 
             container = L01Container(parent)
+        elif isinstance(layer, BdeLayer):
+            from .bde import BdeContainer
+
+            container = BdeContainer(parent, keys)
         elif isinstance(layer, VdiskLayer):
             from .vdisk import VdiskContainer
 
@@ -866,19 +913,34 @@ class _Indexing:
         checked.finish()
 
 
-def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None) -> tuple:
-    """The mount cache key: (source, Layers above, format, secret). The secret is the
-    SHA-256 of the password when a Layer above is encrypted, so a Container mounted on
-    decrypted bytes is never reused by a call with another password or none."""
-    secret = None
+def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None, keys: tuple = ()) -> tuple:
+    """The mount cache key: (source, Layers above, format, secrets). The secrets are
+    the SHA-256 of the password when a Layer above is encrypted, and of the volume
+    keys when the Layer or one above is BitLocker, so a Container mounted on
+    decrypted bytes is never reused by a call with other secrets or none."""
+    secret = volume = None
     if password is not None and any(_encrypted(upper) for upper in above):
         secret = hashlib.sha256(password).digest()
-    return (source, above, layer.__struct_config__.tag, secret)
+    if keys and (isinstance(layer, BdeLayer) or any(isinstance(upper, BdeLayer) for upper in above)):
+        volume = hashlib.sha256(b"".join(k.fingerprint() for k in keys)).digest()
+    return (source, above, layer.__struct_config__.tag, secret, volume)
 
 
 def _encrypted(layer: Layer) -> bool:
     return isinstance(layer, ZipLayer) and (layer.encrypted or layer.method == 99) or (
         isinstance(layer, SevenZipLayer) and layer.encrypted)
+
+
+def _keys(keys: Sequence[VolumeKey]) -> tuple:
+    """`keys` as a tuple of VolumeKey. A str or bytes is refused: its kind is unknown."""
+    keys = tuple(keys or ())
+    if not keys:
+        return keys
+    from .bde import VolumeKey
+
+    if not all(isinstance(k, VolumeKey) for k in keys):
+        raise TypeError("keys= takes VolumeKey values, such as VolumeKey.recovery(...)")
+    return keys
 
 
 def _password(password: str | bytes | None) -> bytes | None:
@@ -912,10 +974,11 @@ def _not_found(e: BaseException) -> bool:
 
 def detect_format(head: bytes) -> str | None:
     """The format the first bytes of a file name, for the formats a scan reads: zip,
-    7z, gzip, tar, ewf, l01 (an L01 or Lx01), ntfs, fat, part (a partition table) or
-    ext. None for none.
+    7z, gzip, tar, ewf, l01 (an L01 or Lx01), bde (a BitLocker volume), ntfs, fat,
+    part (a partition table) or ext. None for none.
     Pass at least the first 2 KiB: ext is known by its superblock at byte 1024. A
     name is a guess from a few bytes: a scan can still raise NotAnArchive."""
+    from .bde import is_bde
     from .fat import is_fat
     from .part import is_partition_table
 
@@ -933,6 +996,8 @@ def detect_format(head: bytes) -> str | None:
         return "l01"
     if vdisk_kind(head) is not None:
         return vdisk_kind(head)
+    if is_bde(head[:512]):  # before FAT: a To Go volume starts like a FAT boot sector
+        return "bde"
     if head[3:11] == b"NTFS    ":
         return "ntfs"
     if is_fat(head[:512]):
@@ -948,10 +1013,11 @@ def detect_format(head: bytes) -> str | None:
 
 def _other_format(head: bytes) -> bool:
     """Whether the first bytes name a format other than zip."""
+    from .bde import is_bde
     from .fat import is_fat
     from .part import is_partition_table
 
-    return (is_fat(head[:512]) or head[:2] == GZIP_MAGIC or stream_method(head) is not None
+    return (is_bde(head[:512]) or is_fat(head[:512]) or head[:2] == GZIP_MAGIC or stream_method(head) is not None
             or vdisk_kind(head) is not None
             or head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL)
             or head[:6] == _7Z_SIGNATURE or _is_tar(head)
