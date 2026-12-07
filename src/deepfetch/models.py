@@ -187,6 +187,18 @@ class VssLayer(_Layer, tag="vss", tag_field="format", **_STRUCT):
     size: int
 
 
+class BdeLayer(_Layer, tag="bde", tag_field="format", **_STRUCT):
+    """The decrypted bytes of a BitLocker volume. `volume` is the volume GUID from
+    its FVE metadata and `size` the decrypted volume size; both are checked when
+    the volume is unlocked, so a key that fits two volumes never decrypts the wrong
+    one. The pointer holds no key: a fetch passes `keys=`."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("volume",)
+
+    volume: str
+    size: int
+
+
 class L01Layer(_Layer, tag="l01", tag_field="format", **_STRUCT):
     """One file entry of a logical evidence file (L01 or Lx01), on the EwfLayer of
     its media. `id` is the entry's GUID from the file list, `name` its name as
@@ -305,7 +317,7 @@ class FatLayer(_Layer, tag="fat", tag_field="format", **_STRUCT):
 
 # The tagged union of every Layer type.
 Layer = Union[ZipLayer, TarLayer, GzipLayer, EwfLayer, PartitionLayer, VssLayer, NtfsLayer, SevenZipLayer, ExtLayer, FatLayer,
-              StreamLayer, VdiskLayer, L01Layer]
+              StreamLayer, VdiskLayer, L01Layer, BdeLayer]
 
 
 class MemberPointer(msgspec.Struct, **_STRUCT):
