@@ -1,0 +1,241 @@
+"""BitLocker against three volumes Windows made (tests/fixtures/bde/make_bde.py).
+bde.json is libbde's reading of them. When libbde-python is installed, synthetic
+volumes (bdefix.py) are also read by both and compared byte for byte, which covers
+every method, protector, sector size and layout the real volumes lack."""
+
+import hashlib
+import io
+import json
+import lzma
+import random
+import struct
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+
+import bdefix
+from bytesource import BytesSource
+from deepfetch.bde import BdeContainer, VolumeKey, is_bde, read_info
+from deepfetch.errors import EncryptedMember, InvalidArchive, MemberMismatch, WrongPassword
+from deepfetch.fat import FatContainer, scan_fat
+from deepfetch.models import BdeLayer
+from deepfetch.ntfs import NtfsContainer, scan_ntfs
+from deepfetch.source import read_all
+
+FIXTURE = Path(__file__).parent / "fixtures" / "bde"
+TRUTH = json.loads((FIXTURE / "bde.json").read_text())
+_volumes: dict[str, bytes] = {}
+
+
+def volume(name: str) -> bytes:
+    if name not in _volumes:
+        _volumes[name] = lzma.decompress((FIXTURE / f"{name}.vol.xz").read_bytes())
+    return _volumes[name]
+
+
+def layer(info) -> BdeLayer:
+    return BdeLayer(volume=info.volume, size=info.size)
+
+
+async def read(container: BdeContainer, lay: BdeLayer, start: int = 0, end: int | None = None) -> bytes:
+    end = lay.size if end is None else end
+    return b"".join([c async for c in container.open(lay).read(start, end)])
+
+
+@pytest.mark.parametrize("name", list(TRUTH))
+async def test_volumes_match_libbde(name):
+    want = TRUTH[name]
+    data = volume(name)
+    assert hashlib.sha256(data).hexdigest() == want["volume_sha256"]
+    assert is_bde(data[:512])
+    info = await read_info(BytesSource(data))
+    assert (info.volume, info.size, info.method) == (want["guid"], want["size"], want["method"])
+    container = BdeContainer(BytesSource(data, chunk=1 << 20), (VolumeKey.password(want["password"]),))
+    plain = await read(container, layer(info))
+    pieces = [hashlib.sha256(plain[p : p + 65536]).hexdigest()[:16] for p in range(0, len(plain), 65536)]
+    assert [p for p, (a, b) in enumerate(zip(pieces, want["pieces"])) if a != b] == []
+    assert hashlib.sha256(plain).hexdigest() == want["sha256"]
+
+    # The filesystem inside, read through the decrypted media.
+    media = container.open(layer(info))
+    ntfs = plain[3:11] == b"NTFS    "
+    scan, fs = (scan_ntfs, NtfsContainer(media)) if ntfs else (scan_fat, FatContainer(media))
+    files = [[r.path, r.size, hashlib.sha256(await read_all(fs.open(r.layer()), 0, r.size)).hexdigest()]
+             async for r in scan(media) if r.kind == "file"]
+    assert files == want["files"]
+
+
+async def test_partial_reads():
+    want = TRUTH["bdetogo"]
+    data = volume("bdetogo")
+    info = await read_info(BytesSource(data))
+    container = BdeContainer(BytesSource(data), (VolumeKey.password(want["password"]),))
+    full = await read(container, layer(info), 0, 6 << 20)  # the relocated header and past it
+    rng = random.Random(5)
+    for _ in range(100):
+        a = rng.randrange(len(full))
+        b = min(len(full), a + rng.randrange(1, 20000))
+        assert await read(container, layer(info), a, b) == full[a:b]
+
+
+async def test_locked_wrong_key_and_mismatch():
+    data = volume("bde_aes128")
+    info = await read_info(BytesSource(data))
+    with pytest.raises(EncryptedMember, match="keys="):
+        await read(BdeContainer(BytesSource(data)), layer(info), 0, 1)
+    with pytest.raises(WrongPassword):
+        await read(BdeContainer(BytesSource(data), (VolumeKey.password("nope"),)), layer(info), 0, 1)
+    # A recovery password where the volume has no recovery protector, and an FVEK
+    # that decrypts no filesystem.
+    keys = (VolumeKey.recovery(bdefix.recovery_digits(random.Random(1))), VolumeKey.fvek(bytes(16)))
+    with pytest.raises(WrongPassword):
+        await read(BdeContainer(BytesSource(data), keys), layer(info), 0, 1)
+    for bad in (BdeLayer(volume=str(uuid.UUID(int=1)), size=info.size), BdeLayer(volume=info.volume, size=512)):
+        with pytest.raises(MemberMismatch):
+            await read(BdeContainer(BytesSource(data)), bad, 0, 1)
+
+
+def test_volume_keys():
+    digits = bdefix.recovery_digits(random.Random(2))
+    key = VolumeKey.recovery(digits)
+    assert key == VolumeKey.recovery(digits.replace("-", "")) and key.kind == "recovery"
+    assert repr(key) == "VolumeKey(recovery)" and digits[:6] not in repr(key)
+    assert key.fingerprint() != VolumeKey.recovery(bdefix.recovery_digits(random.Random(3))).fingerprint()
+    assert VolumeKey.password("a").fingerprint() != VolumeKey.fvek(b"a\0" * 8).fingerprint()
+    groups = digits.split("-")
+    for bad in (digits[:-1], digits + "1", "x" + digits[1:],
+                "-".join(groups[:3] + [groups[3][:5] + str((int(groups[3][5]) + 1) % 10)] + groups[4:]),
+                "-".join(groups[:7] + ["720907"])):  # 65537 * 11
+        with pytest.raises(ValueError) as e:
+            VolumeKey.recovery(bad)
+        assert not any(c.isdigit() for c in str(e.value))
+    with pytest.raises(ValueError):
+        VolumeKey.startup_key(b"\0" * 100)
+    with pytest.raises(ValueError):
+        VolumeKey.fvek(bytes(20))
+
+
+async def _clear(**kw) -> tuple[bdefix.Synth, BdeLayer]:
+    s = bdefix.build(**kw)
+    return s, layer(await read_info(BytesSource(s.image)))
+
+
+async def test_raw_fvek():
+    for method in (0x8000, 0x8003, 0x8005):
+        s, lay = await _clear(method=method, protectors=())
+        want_first = s.meta["first"]
+        tweak = s.fvek[32:48] if method == 0x8000 else b""
+        for key in {s.fvek, s.fvek[:16] + tweak if method == 0x8000 else s.fvek}:
+            got = await read(BdeContainer(BytesSource(s.image), (VolumeKey.fvek(key),)), lay, 0, 512)
+            assert got == want_first
+        wrong = bytes(len(s.fvek))
+        with pytest.raises(WrongPassword):
+            await read(BdeContainer(BytesSource(s.image), (VolumeKey.fvek(wrong),)), lay, 0, 1)
+
+
+async def test_without_cryptography(monkeypatch):
+    s, lay = await _clear()
+    monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.ciphers", None)
+    with pytest.raises(EncryptedMember, match=r"deepfetch\[aes\]"):
+        await read(BdeContainer(BytesSource(s.image)), lay, 0, 1)
+
+
+def _edit(image: bytes, edits) -> bytes:
+    img = bytearray(image)
+    for at, raw in edits:
+        img[at : at + len(raw)] = raw
+    return bytes(img)
+
+
+async def test_hostile_metadata():
+    s = bdefix.build()
+    blocks, msize = s.meta["blocks"], struct.unpack_from("<I", s.image, s.meta["blocks"][0] + 64)[0]
+
+    def every_block(at, raw):
+        return [(b + at, raw) for b in blocks]
+
+    cases = {
+        "sector size": [(11, struct.pack("<H", 520))],
+        "metadata offsets": [(176, struct.pack("<3Q", *[len(s.image)] * 3))],
+        "entry size": every_block(64 + 48, struct.pack("<H", 4)),
+        "entry overrun": every_block(64 + 48, struct.pack("<H", msize)),
+        "header": every_block(64 + msize - 8, struct.pack("<Q", 1 << 40)),  # the areas entry's size
+        "encrypted size": every_block(16, struct.pack("<Q", len(s.image) + 512)),
+        "method": every_block(64 + 36, struct.pack("<I", 0x8006)),
+        "boot sector count": [(32, struct.pack("<I", 1 << 31))],
+    }
+    for name, edits in cases.items():
+        with pytest.raises(InvalidArchive):
+            await read_info(BytesSource(_edit(s.image, edits)))
+    # One bad block is passed over.
+    await read_info(BytesSource(_edit(s.image, [(blocks[0], b"X")])))
+
+
+async def test_hostile_encrypt_on_write():
+    s = bdefix.build(used_space=True)
+    m, desc = s.meta["maps"], s.meta["desc"]
+    cases = {
+        "descriptor crc": [(d + 40, b"\1") for d in desc],
+        "map crc": [(m[1] + 20, b"\1")],
+        "records crc": [(m[0] + r + 36, b"\xff") for r in (512, 1024)],
+    }
+    for name, edits in cases.items():
+        with pytest.raises(InvalidArchive):
+            await read_info(BytesSource(_edit(s.image, edits)))
+    await read_info(BytesSource(_edit(s.image, [(desc[0] + 40, b"\1")])))  # the second copy stands in
+
+
+# libbde, byte for byte
+
+def _libbde(image: bytes, setup=None) -> bytes:
+    pybde = pytest.importorskip("pybde")
+    v = pybde.volume()
+    if setup:  # before open: libbde reads a startup key file only then
+        setup(v)
+    v.open_file_object(io.BytesIO(image))
+    assert v.unlock()
+    return v.read_buffer_at_offset(v.get_size(), 0)
+
+
+async def _same_as_libbde(s: bdefix.Synth, keys=(), setup=None) -> None:
+    want = _libbde(s.image, setup)
+    info = await read_info(BytesSource(s.image))
+    assert info.size == len(want)
+    got = await read(BdeContainer(BytesSource(s.image, chunk=1 << 20), keys), layer(info))
+    assert [p for p in range(0, len(got), 512) if got[p : p + 512] != want[p : p + 512]] == []
+
+
+@pytest.mark.parametrize("sector", [512, 4096])
+@pytest.mark.parametrize("method", [0x8000, 0x8001, 0x8002, 0x8003, 0x8004, 0x8005])
+async def test_methods_match_libbde(method, sector):
+    await _same_as_libbde(bdefix.build(method, sector))
+
+
+@pytest.mark.parametrize("kw", [dict(encrypted=3 << 20), dict(encrypted=(1 << 20) + 0x10000 + 4096),
+                                dict(togo=True, method=0x8000), dict(areas=0), dict(areas=52),
+                                dict(used_space=True), dict(used_space=True, encrypted=3 << 20),
+                                dict(used_space=True, method=0x8002, sector=4096, size=8 << 20)],
+                         ids=["partial", "partial header", "to go", "no areas entry", "long areas entry",
+                              "used space", "used space partial", "used space 4096"])
+async def test_layouts_match_libbde(kw):
+    await _same_as_libbde(bdefix.build(**{"method": 0x8004, **kw}))
+
+
+async def test_protectors_match_libbde(tmp_path):
+    s = bdefix.build(0x8003, protectors=("password", "recovery", "startup_key"))
+    bek = tmp_path / "key.BEK"
+    bek.write_bytes(s.secrets["startup_key"])
+    await _same_as_libbde(s, (VolumeKey.password(s.secrets["password"]),),
+                          lambda v: v.set_password(s.secrets["password"]))
+    await _same_as_libbde(s, (VolumeKey.password("wrong"), VolumeKey.recovery(s.secrets["recovery"])),
+                          lambda v: v.set_recovery_password(s.secrets["recovery"]))
+    await _same_as_libbde(s, (VolumeKey.startup_key(s.secrets["startup_key"]),),
+                          lambda v: v.read_startup_key(str(bek)))
+
+
+async def test_raw_fvek_matches_libbde():
+    s = bdefix.build(0x8001, protectors=())
+    fvek, tweak = s.fvek[:32].decode(), s.fvek[32:].decode()
+    await _same_as_libbde(s, (VolumeKey.fvek(s.fvek),), lambda v: v.set_keys(fvek, tweak))
