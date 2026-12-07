@@ -273,10 +273,17 @@ class Client:
                         yield item
             if snapshots and scan.header.container_type == "ntfs" and not any(
                     isinstance(layer, VssLayer) for layer in scan.header.prefix):
-                async with contextlib.aclosing(self._walk(await self._snapshot_scan(scan.header), base, nested,
-                                                          concurrency, password, deleted, snapshots)) as items:
-                    async for item in items:
-                        yield item
+                try:  # a volume whose snapshots cannot be read keeps its files listed, as in inside()
+                    snaps = await _primed(await self._snapshot_scan(scan.header, password))
+                except ObjectChanged:
+                    raise
+                except DeepfetchError:
+                    snaps = None
+                if snaps is not None:
+                    async with contextlib.aclosing(self._walk(snaps, base, nested, concurrency, password, deleted,
+                                                              snapshots)) as items:
+                        async for item in items:
+                            yield item
         finally:
             for *_, task in pending:
                 task.cancel()
@@ -308,12 +315,12 @@ class Client:
                                 password=password, deleted=deleted, snapshots=snapshots)
         return await _only_snapshots(scan, snapshots)
 
-    async def _snapshot_scan(self, header: ManifestHeader) -> Scan:
+    async def _snapshot_scan(self, header: ManifestHeader, password) -> Scan:
         """The `vss` Scan of the NTFS volume that a Scan header names."""
         from .vss import scan_vss
 
         root = header.series if header.series is not None else header.source
-        parent = self._opened(root, header.prefix) if header.prefix else self._parts(root)
+        parent = self._opened(root, header.prefix, password=_password(password)) if header.prefix else self._parts(root)
         return Scan(msgspec.structs.replace(header, container_type="vss"), scan_vss(parent))
 
     def _check_checkpoints(self, checkpoints: str | None) -> None:
@@ -461,6 +468,8 @@ class Client:
             if snapshots:
                 from .vss import scan_vss
 
+                if any(isinstance(layer, VssLayer) for layer in prefix):
+                    raise ValueError("snapshots=True: this volume is already a snapshot")
                 return Scan(header("vss", layers=prefix), scan_vss(parent))
 
             return Scan(header("ntfs", layers=prefix), scan_ntfs(parent, chunk_size=chunk_size, deleted=deleted))

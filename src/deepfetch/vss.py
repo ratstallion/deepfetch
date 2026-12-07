@@ -17,12 +17,13 @@ the NTFS Filesystem below it is read as on any volume.
 from __future__ import annotations
 
 import asyncio
+import struct
 import uuid
 from typing import AsyncIterator, NamedTuple
 
-from .errors import InvalidArchive, MemberMismatch
+from .errors import InvalidArchive, MemberMismatch, ShortRead
 from .models import Seek, VssLayer, VssRecord
-from .source import read_exact
+from .source import read_all, read_exact
 from .storage.base import ByteSource
 from .times import filetime
 
@@ -32,10 +33,11 @@ HEADER_AT = 0x1E00  # the volume header, inside the NTFS boot area
 _SECTOR = 512
 _FORWARDER, _OVERLAY, _NOT_USED = 1, 2, 4
 _CATALOG, _BLOCK_LIST, _STORE_HEADER, _BITMAP = 2, 3, 4, 6
-_EMPTY = bytes(32)
 _ZEROS = bytes(1 << 20)
 _RUN = 8 << 20  # largest volume read
 _CHAIN_READ = 256 << 10  # read this much at each chain block, in case the next follows it
+_MAX_STORES = 512  # the most Windows keeps on one volume
+_DESCS = struct.Struct("<QQQII")  # orig, rel, off, flags, bitmap
 
 
 def _read(parent: ByteSource, start: int, end: int):
@@ -84,16 +86,24 @@ class _Chain:
         self._parent, self._record, self._what = parent, record, what
         self._start, self._buf = 0, b""
 
-    async def blocks(self, offset: int) -> AsyncIterator[bytes]:
+    async def blocks(self, offset: int, claims: dict[int, str] | None = None, owner: str = "",
+                     limit: int | None = None) -> AsyncIterator[bytes]:
+        """The chain's blocks from `offset`, at most `limit` of them. With `claims`,
+        each block is recorded under `owner`, and a block another owner recorded
+        raises: no two stores share a block list block, and a catalog that pointed
+        them all at one chain would cost stores times its length."""
         seen = set()
         size = self._parent.size
-        while offset:
-            if offset in seen or offset % _SECTOR or (size is not None and offset + BLOCK > size):
+        while offset and (limit is None or len(seen) < limit):
+            if offset in seen or offset % _SECTOR or (size is not None and offset + BLOCK > size) or (
+                    claims is not None and claims.setdefault(offset, owner) != owner):
                 raise InvalidArchive(f"VSS {self._what} chain has a bad or repeated block offset {offset}")
             seen.add(offset)
             if not (self._start <= offset and offset + BLOCK <= self._start + len(self._buf)):
                 end = offset + _CHAIN_READ if size is None else min(offset + _CHAIN_READ, size)
-                self._start, self._buf = offset, await _read(self._parent, offset, end)
+                self._start, self._buf = offset, await read_all(self._parent, offset, end)
+                if len(self._buf) < BLOCK:  # with no size, the volume may end within _CHAIN_READ
+                    raise ShortRead(f"VSS volume: wanted {BLOCK} bytes at offset {offset}, got {len(self._buf)}")
             block = self._buf[offset - self._start : offset - self._start + BLOCK]
             if block[:16] != VSS_ID or int.from_bytes(block[20:24], "little") != self._record:
                 raise InvalidArchive(f"VSS {self._what} block at offset {offset} has a bad header")
@@ -119,6 +129,8 @@ async def read_catalog(parent: ByteSource) -> list[_Store]:
             elif kind == 3:
                 lists[entry[16:32]] = tuple(int.from_bytes(entry[o : o + 8], "little") for o in (8, 32, 48, 72))
     stores = [_Store(_guid(g), created, size, *lists[g]) for g, (size, created) in copies.items() if g in lists]
+    if len(stores) > _MAX_STORES:
+        raise InvalidArchive(f"VSS catalog lists {len(stores)} stores, more than Windows keeps")
     stores.sort(key=lambda s: s.created)
     return stores
 
@@ -177,22 +189,26 @@ class _StoreMap:
             self.reverse[d.rel] = d
 
 
-async def _store_map(parent: ByteSource, store: _Store) -> _StoreMap:
+async def _store_map(parent: ByteSource, store: _Store, claims: dict[int, str]) -> _StoreMap:
+    """The block map of `store`. A descriptor in use must name a 16 KiB block of the
+    volume the store records, and a copy on a sector, as libvshadow requires."""
     m = _StoreMap()
-    async for block in _Chain(parent, _BLOCK_LIST, "block list").blocks(store.block_list):
-        for p in range(128, BLOCK - 31, 32):
-            raw = block[p : p + 32]
-            if raw == _EMPTY:
+    async for block in _Chain(parent, _BLOCK_LIST, "block list").blocks(store.block_list, claims, store.guid):
+        for orig, rel, off, flags, bitmap in _DESCS.iter_unpack(block[128:]):
+            if not (orig or rel or off or flags or bitmap) or flags & _NOT_USED:
                 continue
-            m.add(_Desc(int.from_bytes(raw[:8], "little"), int.from_bytes(raw[8:16], "little"),
-                        int.from_bytes(raw[16:24], "little"), int.from_bytes(raw[24:28], "little"),
-                        int.from_bytes(raw[28:32], "little")))
+            if orig % BLOCK or orig >= store.size or off % _SECTOR or (flags & _FORWARDER and rel % BLOCK):
+                raise InvalidArchive(f"VSS store {store.guid} has a bad block descriptor for offset {orig}")
+            m.add(_Desc(orig, rel, off, flags, bitmap))
     return m
 
 
-async def _bitmap(parent: ByteSource, offset: int) -> bytes:
-    """A store bitmap: one bit per 16 KiB block of the volume, least significant first."""
-    return b"".join([block[128:] async for block in _Chain(parent, _BITMAP, "bitmap").blocks(offset)])
+async def _bitmap(parent: ByteSource, offset: int, size: int) -> bytes:
+    """A store bitmap: one bit per 16 KiB block of a `size`-byte volume, least
+    significant first. Blocks past the ones that hold those bits are not read."""
+    bits = -(-size // BLOCK)
+    need = max(1, -(-bits // 8 // (BLOCK - 128)) + 1)  # one block spare for rounding
+    return b"".join([block[128:] async for block in _Chain(parent, _BITMAP, "bitmap").blocks(offset, limit=need)])
 
 
 def _bit(bitmap: bytes, i: int) -> bool:
@@ -211,8 +227,8 @@ class _Snapshot:
     """The maps needed to read snapshot `k` of `stores`: those of store k and every
     newer one, and when k is the newest, its bitmaps."""
 
-    def __init__(self, k: int, maps: list[_StoreMap], bitmap: bytes, previous: bytes | None):
-        self.k, self.maps, self.bitmap, self.previous = k, maps, bitmap, previous
+    def __init__(self, k: int, size: int, maps: list[_StoreMap], bitmap: bytes, previous: bytes | None):
+        self.k, self.size, self.maps, self.bitmap, self.previous = k, size, maps, bitmap, previous
 
     def resolve(self, pos: int) -> tuple[int | None, int]:
         """Where the byte at `pos` of the snapshot lives: (volume offset, length of
@@ -271,18 +287,26 @@ class _Snapshot:
 async def scan_vss(parent: ByteSource) -> AsyncIterator[VssRecord]:
     """One VssRecord per snapshot of the volume in `parent`, oldest first."""
     for store in await read_catalog(parent):
-        header = await _Chain(parent, _STORE_HEADER, "store header").blocks(store.header).__anext__()
+        header = None
+        if store.header:
+            async for header in _Chain(parent, _STORE_HEADER, "store header").blocks(store.header, limit=1):
+                pass
+        if header is None:
+            raise InvalidArchive(f"VSS store {store.guid} has no store header")
         yield VssRecord(kind="container", store=store.guid, size=store.size,
                         copy=_guid(header[128 + 16 : 128 + 32]), created=filetime(store.created))
 
 
 class VssContainer:
     """A mounted VSS volume (ADR 0007). The first read of a snapshot reads the
-    catalog and the block lists it needs once; they are cached for every later read."""
+    catalog and the block lists it needs. Each store's block list is read once per
+    mount and shared by every snapshot that needs it."""
 
     def __init__(self, parent: ByteSource):
         self._parent = parent
         self._stores: list[_Store] | None = None
+        self._maps: dict[str, _StoreMap] = {}
+        self._claims: dict[int, str] = {}  # block list block offset: its store's GUID
         self._snapshots: dict[str, _Snapshot] = {}
         self._lock = asyncio.Lock()
         self.nbytes = 0
@@ -290,25 +314,29 @@ class VssContainer:
     async def snapshot(self, layer: VssLayer) -> _Snapshot:
         async with self._lock:
             snap = self._snapshots.get(layer.store)
-            if snap is not None:
-                return snap
-            if self._stores is None:
-                self._stores = await read_catalog(self._parent)
-            k = next((i for i, s in enumerate(self._stores) if s.guid == layer.store), None)
-            if k is None:
-                raise MemberMismatch(f"the volume has no shadow copy store {layer.store}")
-            store = self._stores[k]
-            if store.size != layer.size:
-                raise MemberMismatch(f"shadow copy store {layer.store} is {store.size} bytes, the Layer says {layer.size}")
-            maps = list(await asyncio.gather(*(_store_map(self._parent, s) for s in self._stores[k:])))
-            bitmap, previous = b"", None
-            if k == len(self._stores) - 1:
-                bitmap = await _bitmap(self._parent, store.bitmap) if store.bitmap else b""
-                previous = await _bitmap(self._parent, store.previous_bitmap) if store.previous_bitmap else None
-            snap = _Snapshot(k, maps, bitmap, previous)
-            self._snapshots[layer.store] = snap
-            self.nbytes += sum(len(m.forward) + len(m.reverse) for m in maps) * 150 + len(bitmap) * 2
+            if snap is None:
+                snap = self._snapshots[layer.store] = await self._load(layer.store)
+            if snap.size != layer.size:
+                raise MemberMismatch(f"shadow copy store {layer.store} is {snap.size} bytes, the Layer says {layer.size}")
             return snap
+
+    async def _load(self, guid: str) -> _Snapshot:
+        if self._stores is None:
+            self._stores = await read_catalog(self._parent)
+        k = next((i for i, s in enumerate(self._stores) if s.guid == guid), None)
+        if k is None:
+            raise MemberMismatch(f"the volume has no shadow copy store {guid}")
+        store, needed = self._stores[k], self._stores[k:]
+        missing = [s for s in needed if s.guid not in self._maps]
+        for s, m in zip(missing, await asyncio.gather(*(_store_map(self._parent, s, self._claims) for s in missing))):
+            self._maps[s.guid] = m
+            self.nbytes += (len(m.forward) + len(m.reverse)) * 150
+        bitmap, previous = b"", None
+        if k == len(self._stores) - 1:
+            bitmap = await _bitmap(self._parent, store.bitmap, store.size) if store.bitmap else b""
+            previous = await _bitmap(self._parent, store.previous_bitmap, store.size) if store.previous_bitmap else None
+            self.nbytes += len(bitmap) + len(previous or b"")
+        return _Snapshot(k, store.size, [self._maps[s.guid] for s in needed], bitmap, previous)
 
     def open(self, layer: VssLayer) -> VssMedia:
         return VssMedia(self, layer)

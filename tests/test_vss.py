@@ -15,11 +15,11 @@ from pathlib import Path
 import pytest
 
 from deepfetch import Client
-from deepfetch.errors import MemberMismatch
+from deepfetch.errors import InvalidArchive, MemberMismatch
 from deepfetch.models import VssLayer
 from deepfetch.storage.local import LocalReader
 from deepfetch.times import filetime
-from deepfetch.vss import BLOCK, VSS_ID, VssContainer, scan_vss
+from deepfetch.vss import BLOCK, VSS_ID, VssContainer, read_catalog, scan_vss
 from bytesource import BytesSource
 
 FIXTURE = Path(__file__).parent / "fixtures" / "vss"
@@ -65,6 +65,65 @@ async def test_wrong_store_or_size_is_refused():
         await read(container, VssLayer(store=str(uuid.UUID(int=1)), size=rec.size), 0, 1)
     with pytest.raises(MemberMismatch):
         await read(container, VssLayer(store=rec.store, size=rec.size + 512), 0, 1)
+    await read(container, rec.layer(), 0, 1)
+    with pytest.raises(MemberMismatch):  # also once the snapshot is cached
+        await read(container, VssLayer(store=rec.store, size=rec.size + 512), 0, 1)
+
+
+async def _patched(edit) -> bytes:
+    """VOLUME after `edit(volume, stores, catalog entry offsets by (kind, store GUID))`."""
+    vol = bytearray(VOLUME)
+    stores = await read_catalog(BytesSource(VOLUME))
+    at = int.from_bytes(VOLUME[0x1E00 + 48 : 0x1E00 + 56], "little")
+    entries = {(int.from_bytes(vol[p : p + 8], "little"), str(uuid.UUID(bytes_le=bytes(vol[p + 16 : p + 32])))): p
+               for p in range(at + 128, at + BLOCK, 128)}
+    edit(vol, stores, entries)
+    return bytes(vol)
+
+
+async def test_a_descriptor_off_a_block_boundary_is_refused():
+    def edit(vol, stores, entries):
+        p = stores[-1].block_list + 128
+        vol[p : p + 8] = (int.from_bytes(vol[p : p + 8], "little") + 512).to_bytes(8, "little")
+
+    data = await _patched(edit)
+    rec = [r async for r in scan_vss(BytesSource(data))][-1]
+    with pytest.raises(InvalidArchive, match="descriptor"):
+        await read(VssContainer(BytesSource(data)), rec.layer(), 0, 1)
+
+
+async def test_stores_sharing_a_block_list_are_refused():
+    def edit(vol, stores, entries):
+        p = entries[3, stores[0].guid]
+        vol[p + 8 : p + 16] = stores[1].block_list.to_bytes(8, "little")
+
+    data = await _patched(edit)
+    rec = [r async for r in scan_vss(BytesSource(data))][0]
+    with pytest.raises(InvalidArchive, match="repeated"):
+        await read(VssContainer(BytesSource(data)), rec.layer(), 0, 1)
+
+
+async def test_a_store_without_a_header_is_refused():
+    def edit(vol, stores, entries):
+        p = entries[3, stores[0].guid]
+        vol[p + 32 : p + 40] = bytes(8)
+
+    with pytest.raises(InvalidArchive, match="no store header"):
+        [r async for r in scan_vss(BytesSource(await _patched(edit)))]
+
+
+async def test_a_parent_of_unknown_size():
+    def unsized(data: bytes) -> BytesSource:
+        src = BytesSource(data)
+        src.size = None  # a decoded stream, such as gzip
+        return src
+
+    stores = await read_catalog(BytesSource(VOLUME))
+    end = stores[-1].header + BLOCK  # the data ends right after a store header
+    recs = [r async for r in scan_vss(unsized(VOLUME[:end]))]
+    assert [r.store for r in recs] == [s["store"] for s in TRUTH["snapshots"]]
+    data = await read(VssContainer(unsized(VOLUME)), recs[-1].layer())
+    assert hashlib.sha256(data).hexdigest() == TRUTH["snapshots"][-1]["sha256"]
 
 
 async def test_volume_without_snapshots():
@@ -99,6 +158,25 @@ async def test_client_lists_and_enters_snapshots(evidence):
         assert len(walked) == len(live) + 2 + sum(counts)
         assert sum(p.startswith("@GMT-2021.05.01-17.41.28/") for p in walked) == 11
         assert len([p async for p, _, _ in c.walk("ev", "vss.raw", nested=False)]) == len(live)
+
+
+async def test_walk_lists_a_volume_whose_snapshots_cannot_be_read(tmp_path):
+    vol = bytearray(VOLUME)
+    at = int.from_bytes(VOLUME[0x1E00 + 48 : 0x1E00 + 56], "little")
+    vol[at : at + 16] = bytes(16)  # the catalog block's header
+    (tmp_path / "ev").mkdir()
+    (tmp_path / "ev" / "vss.raw").write_bytes(bytes(vol))
+    async with Client(LocalReader(tmp_path)) as c:
+        live = [p async for p, _, _ in c.walk("ev", "vss.raw", nested=False)]
+        assert [p async for p, _, _ in c.walk("ev", "vss.raw", nested=False, snapshots=True)] == live
+
+
+async def test_snapshots_of_a_snapshot_raise(evidence):
+    async with Client(LocalReader(evidence)) as c:
+        snaps = await c.scan("ev", "vss.raw", snapshots=True)
+        rec = [r async for r in snaps][0]
+        with pytest.raises(ValueError, match="already a snapshot"):
+            await c.scan_member(snaps.pointer(rec), snapshots=True)
 
 
 async def test_snapshots_of_something_else_raises(tmp_path):
