@@ -209,13 +209,12 @@ async def test_encrypted_ex01_raises(kwargs):
         await scan_bytes(build(ZEROS, **kwargs))
 
 
-async def test_logical_evidence_files_raise():
-    for sig in (b"LEF2\r\n\x81\x00", b"LVF\x09\x0d\x0a\xff\x00"):
-        reader = MemoryReader()
-        reader.put(sig + build(ZEROS)[8:], key="x.Lx01")
-        async with Client(reader) as client:
-            with pytest.raises(InvalidArchive, match="logical evidence"):
-                await client.scan("b", "x.Lx01")
+async def test_logical_evidence_file_without_a_file_list_raises():
+    reader = MemoryReader()
+    reader.put(b"LEF2\r\n\x81\x00" + build(ZEROS)[8:], key="x.Lx01")
+    async with Client(reader) as client:
+        with pytest.raises(InvalidArchive, match="0 file lists"):
+            await client.scan("b", "x.Lx01")
 
 
 def patch_desc(seg: bytes, pos: int, **fields) -> bytes:

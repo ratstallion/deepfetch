@@ -31,6 +31,7 @@ from .vdisk import vdisk_kind
 from .models import (
     MANIFEST_FORMAT_VERSION,
     EwfLayer,
+    L01Layer,
     EwfRecord,
     ExtLayer,
     FatLayer,
@@ -80,7 +81,7 @@ DEFAULT = _Default()
 _EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
 _7Z_SIGNATURE = b"7z\xbc\xaf\x27\x1c"
 _EWF2_SIGNATURE = b"EVF2\r\n\x81\x00"  # Ex01 (ADR 0014)
-_EWF_LOGICAL = (b"LVF\x09\x0d\x0a\xff\x00", b"LEF2\r\n\x81\x00")  # L01 and Lx01, not read
+_EWF_LOGICAL = (b"LVF\x09\x0d\x0a\xff\x00", b"LEF2\r\n\x81\x00")  # L01 and Lx01
 
 
 class Scan:
@@ -370,7 +371,7 @@ class Client:
 
         head = None
         zip_error: Exception | None = None
-        ewf_key = not prefix and len(source) == 1 and source[0].key.lower().endswith((".e01", ".ex01"))
+        ewf_key = not prefix and len(source) == 1 and source[0].key.lower().endswith((".e01", ".ex01", ".l01", ".lx01"))
         if prefix and not parent.seekable:
             # Each read of a compressed parent decodes from the start, so the cheap head
             # check runs before a zip scan that would decode the whole Member for its tail.
@@ -427,16 +428,17 @@ class Client:
             return Scan(header("stream"), _one(stream_record(method)))
         if _is_tar(head):
             return Scan(header("tar"), self._tar_records(parent, chunk_size, checkpoints))
-        if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE) and not prefix:
+        if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL) and not prefix:
             if discover and len(source) == 1:
-                source = await self._ewf_segments(source[0], head[:8] == _EWF2_SIGNATURE)
+                source = await self._ewf_segments(source[0], head[:8])
             return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots)
         kind = vdisk_kind(head)
         if kind is not None:
             return await self._scan_vdisk(source, prefix, parent, kind, chunk_size, header, deleted, password,
                                           snapshots)
         if head[:8] in _EWF_LOGICAL:
-            raise InvalidArchive("a logical evidence file (L01 or Lx01): deepfetch reads only E01 and Ex01 Images")
+            raise InvalidArchive("a logical evidence file (L01 or Lx01) inside another container, which deepfetch "
+                                 "does not read")
         # A compressed parent's 2 KiB head already told whether it holds ext.
         ext = ext_ahead if prefix and not parent.seekable else None
         media = await self._scan_media(parent, head, prefix, chunk_size, header, ext, concurrency, deleted,
@@ -495,6 +497,13 @@ class Client:
         def ewf_header(container_type: str, layers=prefix, **more):
             return header(container_type, src=source, layers=layers, image=image, **more)
 
+        if facts.ltree is not None:  # a logical evidence file: its media is the files end to end
+            from .l01 import scan_l01
+
+            if snapshots:
+                raise ValueError("snapshots=True: a logical evidence file holds no volume")
+            return Scan(ewf_header("l01"), scan_l01(container.parts, facts.ltree, facts.size))
+
         scan = await self._scan_media(media, await read_all(media, 0, 512), prefix, chunk_size, ewf_header,
                                       deleted=deleted, snapshots=snapshots)
         if scan is not None:
@@ -538,17 +547,18 @@ class Client:
             window = min(window * 2, 64)
         raise InvalidArchive(f"s3://{first.bucket}/{first.key} starts a set of more than 100,000 objects")
 
-    async def _ewf_segments(self, first: SourceObject, v2: bool = False) -> tuple[SourceObject, ...]:
-        """Every segment of an EWF Image from its .E01, or its .Ex01 when `v2`: each
-        segment ends in a `next` or `done` section descriptor, so one GET of 76 bytes
-        (64 for Ex01) per segment says whether another follows. After the first
+    async def _ewf_segments(self, first: SourceObject, signature: bytes) -> tuple[SourceObject, ...]:
+        """Every segment of an EWF Image from its first (.E01, .Ex01, .L01 or .Lx01, as
+        its `signature` says): each segment ends in a `next` or `done` section
+        descriptor, so one GET of 76 bytes (64 for EWF2) per segment says whether another follows. After the first
         segment says `next`, the following names are looked up ahead in windows of
         4, doubling to 64, HEADs and tail GETs each in parallel, and read in order:
         the walk stops at the first `done`, and a name that a `next` promised but
         storage does not have raises its storage error."""
         from .models import series_keys
 
-        size, naming = (64, "ewf2") if v2 else (76, "ewf")
+        v2 = signature in (_EWF2_SIGNATURE, _EWF_LOGICAL[1])
+        size, naming = (64, "ewf2") if v2 else (76, "l01" if signature == _EWF_LOGICAL[0] else "ewf")
         segments = [first]
         kind = await self._segment_end(first, size, v2)
         window = 4
@@ -751,6 +761,10 @@ class Client:
             from .vss import VssContainer
 
             container = VssContainer(parent)
+        elif isinstance(layer, L01Layer):
+            from .l01 import L01Container
+
+            container = L01Container(parent)
         elif isinstance(layer, VdiskLayer):
             from .vdisk import VdiskContainer
 
@@ -889,7 +903,8 @@ def _not_found(e: BaseException) -> bool:
 
 def detect_format(head: bytes) -> str | None:
     """The format the first bytes of a file name, for the formats a scan reads: zip,
-    7z, gzip, tar, ewf, ntfs, fat, part (a partition table) or ext. None for none.
+    7z, gzip, tar, ewf, l01 (an L01 or Lx01), ntfs, fat, part (a partition table) or
+    ext. None for none.
     Pass at least the first 2 KiB: ext is known by its superblock at byte 1024. A
     name is a guess from a few bytes: a scan can still raise NotAnArchive."""
     from .fat import is_fat
@@ -905,6 +920,8 @@ def detect_format(head: bytes) -> str | None:
         return stream_method(head)
     if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE):
         return "ewf"
+    if head[:8] in _EWF_LOGICAL:
+        return "l01"
     if vdisk_kind(head) is not None:
         return vdisk_kind(head)
     if head[3:11] == b"NTFS    ":
