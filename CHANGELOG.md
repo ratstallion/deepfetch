@@ -10,6 +10,9 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - Volume Shadow Copies: `snapshots=True` on `scan`, `scan_member` and `walk` (`deepfetch ls --snapshots`) lists an NTFS volume's snapshots, and each snapshot lists and fetches its files as they were when it was taken. Reads match libvshadow byte for byte. See [ADR 0018](docs/adr/0018-a-shadow-copy-is-a-layer-named-by-its-store-guid.md).
 - EnCase logical evidence files, L01 and Lx01: a scan lists every collected file and directory with its path, times, flags and stored hashes, and a fetch reads only that file's bytes and checks its MD5. Entries match libewf. See [ADR 0019](docs/adr/0019-a-logical-evidence-file-entry-is-an-extent-of-its-ewf-media.md).
 
+### Fixed
+- `walk` stopped with an error at a file whose first bytes look like a volume or Archive it does not hold, such as a copy of an NTFS boot sector. It now lists such a file as a file and goes on.
+
 ## 1.1.0 - 2026-12-07
 
 ### Changed

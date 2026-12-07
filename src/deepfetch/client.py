@@ -248,7 +248,7 @@ class Client:
                         return None
                 elif record.kind != "container":
                     return None
-                return await self.scan_member(pointer, password=password, deleted=deleted)
+                return await _primed(await self.scan_member(pointer, password=password, deleted=deleted))
             except ObjectChanged:
                 raise
             except DeepfetchError:
@@ -984,6 +984,31 @@ async def _one(record: Record) -> AsyncIterator[Record]:
 async def _each(records) -> AsyncIterator[Record]:
     for record in records:
         yield record
+
+
+async def _primed(scan: Scan) -> Scan:
+    """The same Scan with its first record already read. Most scans mount on the
+    first read, so a file whose first bytes only look like a format (a copy of an
+    NTFS boot sector) fails here, where a walk lists it as a plain file, and not
+    partway through the walk."""
+    records = aiter(scan)
+    try:
+        first = await anext(records)
+    except StopAsyncIteration:
+        return Scan(scan.header, _each(()))
+    except BaseException:
+        await records.aclose()
+        raise
+
+    async def chained() -> AsyncIterator[Record]:
+        try:
+            yield first
+            async for record in records:
+                yield record
+        finally:
+            await records.aclose()
+
+    return Scan(scan.header, chained())
 
 
 def as_pointer(pointer: MemberPointer | str | bytes) -> MemberPointer:
