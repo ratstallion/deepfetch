@@ -195,7 +195,7 @@ def main(lzfse_dir: Path, zbm_dir: Path) -> None:
     for i in LIBZBITMAP_TESTS:
         add(f"libzbitmap-{i:03}.zbm", "lzbitmap", blob(f"test/files/{i:03}-compressed"),
             blob(f"test/files/{i:03}-original"))
-    (HERE / "vectors.json").write_text(json.dumps(vectors, indent=1, sort_keys=True) + "\n")
+    (HERE / "vectors.json").write_bytes((json.dumps(vectors, indent=1, sort_keys=True) + "\n").encode())
     shutil.rmtree(work)
 
 
