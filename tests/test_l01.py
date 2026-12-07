@@ -139,6 +139,40 @@ def test_parser_resolves_stream_names():
             "26|0", "f|x||0|2 0 1 1 1|2"))
 
 
+def one_file(file: str, *, count: str = "1", after: tuple[str, ...] = ()) -> list[str]:
+    """A file list with one entry category holding one file below the root."""
+    return lines(count, "entry", "1|1", "mid|n|opr|be|ls|du", "26|1", "r|LogicalEntries|0|0||", "26|0", file, "",
+                 *after)
+
+
+@pytest.mark.parametrize("file, want", [
+    ("f|a|67108864|1 5 1|9|-1", (5, 9, True)),  # libewf reads a negative `du` as unset: a fill entry
+    ("f|a|67108864|1 5 9|9|", (5, 9, False)),  # sparse, but every byte stored: read as stored
+    ("f|a|67108864|1 5 1|9|20", (20, 9, False)),  # sparse, its bytes at `du`
+])
+def test_parser_sparse_entries(file, want):
+    [r] = _Parser(entries=True, media=100).feed(one_file(file))
+    assert (r.offset, r.size, r.fill) == want
+
+
+@pytest.mark.parametrize("text", [
+    one_file("f|a|0|1 -5 9|9|"),  # a negative extent
+    one_file("f|a|0|1 5 9| 9|"),  # a size with a space
+    one_file("f|a|0x10|1 5 9|9|"),  # flags in hex
+    one_file("f|a|0|1 5 9|9|", count="2", after=("entry", "1|0", "mid", "")),  # a repeated category
+    one_file("f|a|0|1 5 9|9|", count="2", after=("zzz", "1|0", "mid", "")),  # an unknown one
+    lines("1", "entry", "1|1", "mid|n|opr|be|ls|du", "26|1", "r|R|0|0||", "26|0", "f|a|0|1 5 9|9|", "26|0"),
+])
+def test_parser_rejects_what_libewf_rejects(text):
+    with pytest.raises(InvalidArchive):
+        _Parser(entries=True, media=100).feed(text)
+
+
+def test_parser_ignores_text_after_the_last_category():
+    parser = _Parser(entries=True, media=100)
+    assert len(parser.feed(one_file("f|a|0|1 5 9|9|", after=("junk", "\0")))) == 1 and parser.done
+
+
 def test_names_and_series():
     assert detect_format(b"LVF\x09\x0d\x0a\xff\x00" + bytes(504)) == "l01"
     assert detect_format(b"LEF2\r\n\x81\x00" + bytes(504)) == "l01"

@@ -35,6 +35,7 @@ _MOST_READ = 8 << 20  # file list requests double up to this
 _OUT = 1 << 20  # most bytes a fill entry yields at once
 # EnCase entry flags (`opr`).
 _DELETED, _STREAM, _FOLDER, _SPARSE = 0x80, 0x2000, 0x2000000, 0x4000000
+_CATEGORIES = frozenset(("rec", "perm", "srce", "sub", "entry"))
 _DOT = "·"  # MIDDLE DOT: EnCase names a stream `file·stream`
 
 
@@ -109,13 +110,15 @@ class _Parser:
         self.entries, self.media = entries, media
         self.rec: dict[str, str] | None = None
         self._state, self._categories, self._category = "count", 0, ""
+        self.seen: set[str] = set()  # the categories read
         self._tags: dict[str, int] = {}
         self._levels: list[_Level] = []
         self._children, self._ordinal = 0, 0
 
     @property
     def done(self) -> bool:
-        return self._state == "done"
+        """Whether every category is read. The empty line after the last one may be missing."""
+        return self._state == "done" or self._state == "blank" and not self._categories
 
     def feed(self, lines: list[str]) -> list[L01Record]:
         out = []
@@ -130,10 +133,21 @@ class _Parser:
                 self._categories = _int(line, "category count")
                 self._state = "name" if self._categories else "done"
             elif state == "name":
+                if line not in _CATEGORIES or line in self.seen:
+                    raise InvalidArchive(f"file list category {line[:40]!r} is unknown or repeated")
+                self.seen.add(line)
+                self._category, self._state = line, "tags" if line == "rec" else "roots"
+            elif state == "blank":
+                # One empty line ends a category. Text after the last one is ignored, as libewf does.
                 if line:
-                    self._category, self._state = line, "tags" if line == "rec" else "roots"
+                    raise InvalidArchive(f"file list category {self._category!r} ends in {line[:40]!r}, "
+                                         "not an empty line")
+                self._state = "name" if self._categories else "done"
             elif state == "roots":
-                self._levels = [_Level(_int(line.split("\t")[-1], "root count"), None, "")]
+                parts = line.split("\t")
+                if len(parts) != 2:
+                    raise InvalidArchive(f"file list category header {line[:40]!r} is not two values")
+                self._levels = [_Level(_int(parts[1], "root count"), None, "")]
                 self._state = "tags"
             elif state == "tags":
                 self._tags = {t: k for k, t in enumerate(line.split("\t"))}
@@ -144,8 +158,8 @@ class _Parser:
             elif state == "rec":
                 self.rec = dict(zip(self._tags, line.split("\t")))
                 self._end_category()
-            elif state == "done" and line:
-                raise InvalidArchive("the file list has text past its last category")
+            elif state == "done":
+                break
         return out
 
     def _head(self, line: str) -> None:
@@ -161,7 +175,7 @@ class _Parser:
         path, name = None, ""
         if self._category == "entry" and self.entries:
             self._ordinal += 1
-            path, name = self._file(line.split("\t"), level, out)
+            path, name = self._file(line.split("\t"), level, out, children)
         if children:
             self._levels.append(_Level(children, path if level.path is not None else "", name))
         self._close()
@@ -178,10 +192,11 @@ class _Parser:
 
     def _end_category(self) -> None:
         self._categories -= 1
-        self._state = "name" if self._categories else "done"
+        self._state = "blank"
 
-    def _file(self, values: list[str], level: _Level, out: list) -> tuple[str | None, str]:
-        """Add one entry's record; return its path (None for a root) and name."""
+    def _file(self, values: list[str], level: _Level, out: list, children: int) -> tuple[str | None, str]:
+        """Add one entry's record; return its path (None for a root) and name. An
+        entry with children is a directory whatever its flags say."""
         tags = self._tags
 
         def get(tag: str) -> str:
@@ -193,7 +208,7 @@ class _Parser:
         id_ = get("mid") or f"#{self._ordinal}"
         name = get("n")
         flags = _int(get("opr") or "0", "flags")
-        is_dir = get("p") == "1" or bool(flags & _FOLDER)
+        is_dir = get("p") == "1" or bool(flags & _FOLDER) or children > 0
         path = self._path(level, name or id_, bool(flags & _STREAM) and not is_dir)
         offset = size = 0
         fill = False
@@ -201,17 +216,16 @@ class _Parser:
         if not is_dir:
             size = _int(get("ls") or "0", f"size of {path!r}")
             offset, stored = _extent(get("be"), path)
+            du = get("du")
             if size == 0:
                 offset = 0
-            elif flags & _SPARSE and get("du"):
-                offset = _int(get("du"), f"duplicate data offset of {path!r}")
-            elif flags & _SPARSE:
+            elif flags & _SPARSE and du and not du.startswith("-"):  # libewf reads a negative `du` as unset
+                offset = _int(du, f"duplicate data offset of {path!r}")
+            elif flags & _SPARSE and stored == 1:
                 fill = True
-                if stored != 1:
-                    raise InvalidArchive(f"sparse entry {path!r} stores {stored} bytes, not 1")
             elif stored != size:
                 raise InvalidArchive(f"entry {path!r} of {size} bytes stores {stored}")
-            if offset + (1 if fill else size) > self.media:
+            if offset < 0 or offset + (1 if fill else size) > self.media:
                 raise InvalidArchive(f"entry {path!r} lies past the media's {self.media} bytes")
             md5 = _hash(get("ha"))
         out.append(L01Record(
@@ -242,10 +256,13 @@ class _Parser:
 
 
 def _int(text: str, what: str) -> int:
-    try:
-        return int(text)
-    except ValueError:
-        raise InvalidArchive(f"file list {what} {text[:40]!r} is not a number") from None
+    """A decimal field: ASCII digits only, as libewf reads them (no sign, space or `_`)."""
+    if not (text.isascii() and text.isdigit()):
+        raise InvalidArchive(f"file list {what} {text[:40]!r} is not a number")
+    return int(text)
+
+
+_HEX = frozenset("0123456789abcdefABCDEF")
 
 
 def _extent(be: str, path: str) -> tuple[int, int]:
@@ -255,11 +272,8 @@ def _extent(be: str, path: str) -> tuple[int, int]:
     tokens = be.split()
     if tokens == ["0"] or not tokens:
         return 0, 0
-    try:
-        if tokens[0] == "1" and len(tokens) == 3:
-            return int(tokens[1], 16), int(tokens[2], 16)
-    except ValueError:
-        pass
+    if tokens[0] == "1" and len(tokens) == 3 and all(t and _HEX.issuperset(t) for t in tokens[1:]):
+        return int(tokens[1], 16), int(tokens[2], 16)
     raise InvalidArchive(f"entry {path!r} has extents deepfetch does not read: {be[:80]!r}")
 
 
@@ -270,7 +284,8 @@ def _hash(text: str) -> str | None:
 
 
 def _time(text: str) -> str | None:
-    return unix_time(int(text)) if text.isascii() and text.isdigit() else None
+    """POSIX seconds; libewf reads 0, like an empty value, as no time."""
+    return unix_time(int(text)) if text.isascii() and text.isdigit() and int(text) else None
 
 
 async def media_size(parts: Parts, lt: Ltree) -> int:
@@ -286,7 +301,7 @@ async def media_size(parts: Parts, lt: Ltree) -> int:
     finally:
         await texts.aclose()
     tb = (parser.rec or {}).get("tb", "")
-    if not (tb.isascii() and tb.isdigit() and int(tb) > 0):
+    if not (tb.isascii() and tb.isdigit()):
         raise InvalidArchive(f"the file list gives no media size: tb {tb[:40]!r}")
     return int(tb)
 
@@ -301,6 +316,8 @@ async def scan_l01(parts: Parts, lt: Ltree, media: int) -> AsyncIterator[L01Reco
             yield record
     if not parser.done:
         raise InvalidArchive("the file list ends inside a category")
+    if "entry" not in parser.seen:
+        raise InvalidArchive("the file list has no entry category")
 
 
 class L01Container:
