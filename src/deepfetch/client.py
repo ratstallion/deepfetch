@@ -23,12 +23,14 @@ import msgspec
 from . import __version__
 from . import manifest as _manifest
 from .decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
-from .errors import DeepfetchError, InvalidArchive, NotAnArchive, ObjectChanged
+from .errors import DeepfetchError, InvalidArchive, InvalidPointer, NotAnArchive, ObjectChanged
 from .gzip import MAGIC as GZIP_MAGIC
 from .gzip import GzipContainer, gzip_record
 from .stream import StreamContainer, stream_method, stream_record
 from .vdisk import vdisk_kind
 from .models import (
+    ApfsLayer,
+    ApfsVolumeLayer,
     MANIFEST_FORMAT_VERSION,
     BdeLayer,
     EwfLayer,
@@ -38,6 +40,7 @@ from .models import (
     FatLayer,
     PartitionLayer,
     GzipLayer,
+    HfsLayer,
     ImageFacts,
     Layer,
     ManifestHeader,
@@ -58,6 +61,8 @@ from .models import (
     pointer_for,
 )
 from .source import UNBOUNDED, DecodedSource, read_all
+
+SB_OFFSET = 1024  # where HFS+ keeps its volume header and ext its superblock
 
 if TYPE_CHECKING:
     from .bde import VolumeKey
@@ -200,8 +205,9 @@ class Client:
         end header packed with 7zAES; the Scan does not keep it. `deleted` also
         lists the deleted files an NTFS or FAT Filesystem still records (ADR 0017).
         `snapshots` lists the Volume Shadow Copy snapshots of an NTFS volume instead
-        of its files, as a `vss` Scan; scan_member on one lists its files. It raises
-        ValueError when the object holds no NTFS volume at its top. `keys` unlocks
+        of its files, as a `vss` Scan, or the snapshots of an APFS volume, as an
+        `apfsvol` Scan; scan_member on one lists its files. It raises ValueError when
+        the object holds no NTFS or APFS volume at its top. `keys` unlocks
         BitLocker volumes (ADR 0020): every key is tried on every locked volume, and
         neither the Scan nor its pointers keep them. A locked volume with no key that
         fits raises EncryptedMember, or WrongPassword when keys were given.
@@ -240,6 +246,7 @@ class Client:
         Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
         volume's Volume Shadow Copy snapshots follow its files, each followed by its
         own files, at the path `@GMT-YYYY.MM.DD-HH.MM.SS` beside the volume's files.
+        An APFS volume's snapshots follow the same way, at `@` and the snapshot name.
         A BitLocker volume that `keys` does not unlock is listed and not entered."""
         keys = _keys(keys)
         scan = await self.scan(bucket, key, password=password, keys=keys, deleted=deleted)
@@ -282,8 +289,7 @@ class Client:
                                                               password, keys, deleted, snapshots)) as items:
                     async for item in items:
                         yield item
-            if snapshots and scan.header.container_type == "ntfs" and not any(
-                    isinstance(layer, VssLayer) for layer in scan.header.prefix):
+            if snapshots and _has_snapshots(scan.header):
                 try:  # a volume whose snapshots cannot be read keeps its files listed, as in inside()
                     snaps = await _primed(await self._snapshot_scan(scan.header, password, keys))
                 except ObjectChanged:
@@ -328,12 +334,18 @@ class Client:
         return await _only_snapshots(scan, snapshots)
 
     async def _snapshot_scan(self, header: ManifestHeader, password, keys: tuple) -> Scan:
-        """The `vss` Scan of the NTFS volume that a Scan header names."""
+        """The Scan of the snapshots of the volume that a Scan header names: `vss` for
+        NTFS, `apfsvol` for an APFS volume."""
+        root = header.series if header.series is not None else header.source
+        password = _password(password)
+        parent = (self._opened(root, header.prefix, password=password, keys=keys) if header.prefix
+                  else self._parts(root))
+        if header.container_type == "apfs":
+            volume = self._apfs_volume(root, header.prefix, parent, password, keys)
+            return Scan(msgspec.structs.replace(header, container_type="apfsvol", prefix=header.prefix[:-1]),
+                        volume.snapshots())
         from .vss import scan_vss
 
-        root = header.series if header.series is not None else header.source
-        parent = (self._opened(root, header.prefix, password=_password(password), keys=keys) if header.prefix
-                  else self._parts(root))
         return Scan(msgspec.structs.replace(header, container_type="vss"), scan_vss(parent))
 
     def _check_checkpoints(self, checkpoints: str | None) -> None:
@@ -389,6 +401,16 @@ class Client:
         async def find_parts(disk: int) -> tuple[SourceObject, ...]:
             return await self._spanned_parts(source[-1], disk)
 
+        if prefix and isinstance(prefix[-1], ApfsVolumeLayer):
+            # A volume Layer's bytes are its container's, so there is no format to detect:
+            # list the volume's files, or its snapshots.
+            volume = self._apfs_volume(series or make_series(source) or source, prefix, parent, password, keys)
+            if snapshots:
+                if prefix[-1].snapshot:
+                    raise ValueError("snapshots=True: this volume is already a snapshot")
+                return Scan(header("apfsvol", layers=prefix[:-1]), volume.snapshots())
+            return Scan(header("apfs"), volume.scan(chunk_size=chunk_size, concurrency=concurrency))
+
         head = None
         zip_error: Exception | None = None
         ewf_key = not prefix and len(source) == 1 and source[0].key.lower().endswith((".e01", ".ex01", ".l01", ".lx01"))
@@ -399,10 +421,12 @@ class Client:
             # The zip probe runs only for a head that starts like a zip or an executable
             # (a self-extracting zip), so a compressed file that is no Archive decodes once.
             ahead = await read_all(parent, 0, 2048)
-            head, ext_ahead = ahead[:512], _is_ext_head(ahead)
+            head, sb_ahead = ahead[:512], ahead[SB_OFFSET:SB_OFFSET + 1024]
+            ext_ahead = _is_ext_head(ahead)
             no_zip = head[:2] not in (b"PK", b"MZ")
         else:
             ext_ahead = no_zip = False
+            sb_ahead = None
         try:
             if ewf_key or no_zip or head is not None and (_other_format(head) or ext_ahead):
                 raise NotZip("the first bytes name another format")
@@ -460,9 +484,8 @@ class Client:
         if head[:8] in _EWF_LOGICAL:
             raise InvalidArchive("a logical evidence file (L01 or Lx01) inside another container, which deepfetch "
                                  "does not read")
-        # A compressed parent's 2 KiB head already told whether it holds ext.
-        ext = ext_ahead if prefix and not parent.seekable else None
-        media = await self._scan_media(root, parent, head, prefix, chunk_size, header, ext, concurrency, deleted,
+        # A compressed parent's 2 KiB head already holds the bytes at 1024 that name HFS+ and ext.
+        media = await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency, deleted,
                                        snapshots, keys, password)
         if media is not None:
             return media
@@ -472,14 +495,15 @@ class Client:
                            "partition table")
 
     async def _scan_media(self, root, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
-                          header, ext: bool | None = None, concurrency: int = 4,
+                          header, sb: bytes | None = None, concurrency: int = 4,
                           deleted: bool = False, snapshots: bool = False, keys: tuple = (),
                           password: bytes | None = None) -> Scan | None:
         """A Scan of disk bytes: a Filesystem, a partition table, or the volume inside
         BitLocker. None for none of them. `root` is what the pointers' first Layer
         reads, so the mounted Containers are the ones a fetch finds. `password` is
         the one that opened the Layers in `prefix`, part of a mount's cache key. `snapshots`
-        turns an NTFS Scan into the `vss` Scan of its snapshots."""
+        turns an NTFS Scan into the `vss` Scan of its snapshots. `sb` is bytes [1024, 2048)
+        of `parent` when the caller already has them, where HFS+ and ext keep their headers."""
         from .bde import is_bde
 
         if is_bde(head):
@@ -500,12 +524,28 @@ class Client:
 
         if is_fat(head):
             return Scan(header("fat", layers=prefix), scan_fat(parent, chunk_size=chunk_size, deleted=deleted))
+        from .apfs import is_apfs
+
+        if is_apfs(head):
+            if snapshots:
+                raise ValueError("snapshots= lists the snapshots of one APFS volume; scan_member a volume of this container")
+            container = self._mount_on(root, prefix, _APFS_VOLUME, parent, password, keys)
+            return Scan(header("apfsvol", layers=prefix), container.scan())
         from .part import is_partition_table, scan_partitions
 
         if is_partition_table(head):
             return Scan(header("part", layers=prefix), scan_partitions(parent))
-        if ext if ext is not None else await _is_ext_at(parent):
-            from .ext import scan_ext
+        if sb is None:
+            sb = b"" if parent.size is not None and parent.size < SB_OFFSET + 1024 else await read_all(
+                parent, SB_OFFSET, SB_OFFSET + 1024)
+        from .hfs import is_hfs
+
+        if is_hfs(sb):
+            container = self._mount_on(root, prefix, _HFS_FILE, parent, password, keys)
+            return Scan(header("hfs", layers=prefix), container.scan(chunk_size=chunk_size, concurrency=concurrency))
+        from .ext import is_ext, scan_ext
+
+        if len(sb) == 1024 and is_ext(sb):
 
             return Scan(header("ext", layers=prefix), scan_ext(parent, chunk_size=chunk_size, concurrency=concurrency))
         return None
@@ -828,10 +868,34 @@ class Client:
             from .vdisk import VdiskContainer
 
             container = VdiskContainer(parent, layer.kind)
+        elif isinstance(layer, ApfsVolumeLayer):
+            from .apfs import ApfsContainer
+
+            container = ApfsContainer(parent)
+        elif isinstance(layer, ApfsLayer):
+            # A volume Layer passes its container's bytes through, so `parent` is the
+            # container's parent too, and the volume comes from the container's mount.
+            if not above or not isinstance(above[-1], ApfsVolumeLayer):
+                raise InvalidPointer("an apfs Layer must follow an apfsvol Layer")
+            container = self._mount_on(source, above[:-1], above[-1], parent, password, keys).volume(above[-1])
+        elif isinstance(layer, HfsLayer):
+            from .hfs import HfsContainer
+
+            container = HfsContainer(parent)
         else:
             container = GzipContainer(parent, restore=self._restore_gzip)
         self._keep(key, container)
         return container
+
+    def _mount_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None = None,
+                  keys: tuple = ()):
+        """The cached Container for `layer` below `above`, or one mounted on `parent`."""
+        container = self._mounted.get(_mount_key(source, above, layer, password, keys))
+        return container if container is not None else self._container_on(source, above, layer, parent, password, keys)
+
+    def _apfs_volume(self, root, prefix: tuple[Layer, ...], parent: ByteSource, password: bytes | None, keys: tuple):
+        """The mounted volume that `prefix`, ending in an ApfsVolumeLayer, names."""
+        return self._mount_on(root, prefix[:-1], prefix[-1], parent, password, keys).volume(prefix[-1])
 
     def _keep(self, key, container) -> None:
         """Cache a mounted Container, then drop the least recently used ones past
@@ -914,6 +978,11 @@ class _Indexing:
                     done += 1
                 yield piece
         checked.finish()
+
+
+# Stand-ins that pick a format's Container in the mount cache, whose key holds only the format tag.
+_APFS_VOLUME = ApfsVolumeLayer(volume="")
+_HFS_FILE = HfsLayer(node=0, cnid=0, created=0, name="", size=0)
 
 
 def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None, keys: tuple = ()) -> tuple:
@@ -1030,7 +1099,7 @@ def _other_format(head: bytes) -> bool:
 async def _is_ext_at(parent: ByteSource) -> bool:
     """Whether an ext superblock sits at byte 1024 of `parent`: one 1 KiB read,
     past the 512-byte head the other formats are detected by."""
-    from .ext import SB_OFFSET, is_ext
+    from .ext import is_ext
 
     if parent.size is not None and parent.size < SB_OFFSET + 1024:
         return False
@@ -1039,7 +1108,7 @@ async def _is_ext_at(parent: ByteSource) -> bool:
 
 def _is_ext_head(ahead: bytes) -> bool:
     """Whether the first 2 KiB of a parent hold an ext superblock at byte 1024."""
-    from .ext import SB_OFFSET, is_ext
+    from .ext import is_ext
 
     return len(ahead) >= SB_OFFSET + 1024 and is_ext(ahead[SB_OFFSET : SB_OFFSET + 1024])
 
@@ -1111,9 +1180,20 @@ def parse_s3_url(url: str) -> tuple[str, str]:
 
 
 async def _only_snapshots(scan: Scan, snapshots: bool) -> Scan:
-    """`scan`, or ValueError when `snapshots` asked for an NTFS volume's snapshots
-    and the scan found something else."""
-    if snapshots and scan.header.container_type != "vss":
+    """`scan`, or ValueError when `snapshots` asked for a volume's snapshots and the
+    scan found something else."""
+    if snapshots and scan.header.container_type not in ("vss", "apfsvol"):
         await scan.aclose()
-        raise ValueError(f"snapshots= lists the snapshots of an NTFS volume, and this holds {scan.header.container_type}")
+        raise ValueError("snapshots= lists the snapshots of an NTFS or APFS volume, and this holds "
+                         f"{scan.header.container_type}")
     return scan
+
+
+def _has_snapshots(header: ManifestHeader) -> bool:
+    """Whether a Scan with this header lists a live volume that may have snapshots:
+    NTFS not read through a VssLayer, or an APFS volume that is not a snapshot."""
+    if header.container_type == "ntfs":
+        return not any(isinstance(layer, VssLayer) for layer in header.prefix)
+    if header.container_type == "apfs":
+        return bool(header.prefix) and isinstance(header.prefix[-1], ApfsVolumeLayer) and not header.prefix[-1].snapshot
+    return False

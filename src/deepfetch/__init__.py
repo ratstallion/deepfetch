@@ -37,6 +37,10 @@ from .errors import (
 )
 from .manifest import read_manifest, read_manifest_sync, write_manifest, write_manifest_sync
 from .models import (
+    ApfsLayer,
+    ApfsRecord,
+    ApfsVolumeLayer,
+    ApfsVolumeRecord,
     EwfLayer,
     EwfRecord,
     ExtLayer,
@@ -46,6 +50,8 @@ from .models import (
     FileMeta,
     GzipLayer,
     GzipRecord,
+    HfsLayer,
+    HfsRecord,
     ImageFacts,
     ManifestHeader,
     MemberPointer,
@@ -83,6 +89,10 @@ from .storage import (
 from .sync import SyncClient, SyncScan
 
 __all__ = [
+    "ApfsLayer",
+    "ApfsRecord",
+    "ApfsVolumeLayer",
+    "ApfsVolumeRecord",
     "Boto3Reader",
     "CRCMismatch",
     "Client",
@@ -101,6 +111,8 @@ __all__ = [
     "FileMeta",
     "GzipLayer",
     "GzipRecord",
+    "HfsLayer",
+    "HfsRecord",
     "ImageFacts",
     "IntegrityError",
     "InvalidArchive",
