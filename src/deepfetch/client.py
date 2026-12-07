@@ -463,7 +463,7 @@ class Client:
         # A compressed parent's 2 KiB head already told whether it holds ext.
         ext = ext_ahead if prefix and not parent.seekable else None
         media = await self._scan_media(root, parent, head, prefix, chunk_size, header, ext, concurrency, deleted,
-                                       snapshots, keys)
+                                       snapshots, keys, password)
         if media is not None:
             return media
         if zip_error is not None and not isinstance(zip_error, NotZip):
@@ -473,16 +473,18 @@ class Client:
 
     async def _scan_media(self, root, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
                           header, ext: bool | None = None, concurrency: int = 4,
-                          deleted: bool = False, snapshots: bool = False, keys: tuple = ()) -> Scan | None:
+                          deleted: bool = False, snapshots: bool = False, keys: tuple = (),
+                          password: bytes | None = None) -> Scan | None:
         """A Scan of disk bytes: a Filesystem, a partition table, or the volume inside
         BitLocker. None for none of them. `root` is what the pointers' first Layer
-        reads, so the mounted Containers are the ones a fetch finds. `snapshots`
+        reads, so the mounted Containers are the ones a fetch finds. `password` is
+        the one that opened the Layers in `prefix`, part of a mount's cache key. `snapshots`
         turns an NTFS Scan into the `vss` Scan of its snapshots."""
         from .bde import is_bde
 
         if is_bde(head):
             return await self._scan_bde(root, parent, prefix, chunk_size, header, concurrency, deleted, snapshots,
-                                        keys)
+                                        keys, password)
         if head[3:11] == b"NTFS    ":
             from .ntfs import scan_ntfs
 
@@ -518,7 +520,7 @@ class Client:
         facts = await container.facts()
         layer = EwfLayer(size=facts.size, chunk=facts.chunk)
         root = series if series is not None else (make_series(source) or source)
-        self._keep((root, (), "ewf", None), container)
+        self._keep(_mount_key(root, (), layer, None), container)
         media = container.open(layer)
         prefix = (layer,)
 
@@ -552,23 +554,24 @@ class Client:
         media = container.open(layer)
         layers = (*prefix, layer)
         scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
-                                      deleted=deleted, snapshots=snapshots, keys=keys)
+                                      deleted=deleted, snapshots=snapshots, keys=keys, password=password)
         if scan is not None:
             return scan
         return Scan(header("vdisk"), _one(VdiskRecord(kind=kind, size=layer.size)))
 
     async def _scan_bde(self, root, parent: ByteSource, prefix: tuple[Layer, ...], chunk_size: int, header,
-                        concurrency: int, deleted: bool, snapshots: bool, keys: tuple) -> Scan:
+                        concurrency: int, deleted: bool, snapshots: bool, keys: tuple, password: bytes | None) -> Scan:
         """A BitLocker volume: unlock it with `keys`, then scan the volume inside
         through a BdeLayer named by its volume GUID (ADR 0020)."""
         from .bde import read_info
 
         info = await read_info(parent)
         layer = BdeLayer(volume=info.volume, size=info.size)
-        media = self._container_on(root, prefix, layer, parent, keys=keys).open(layer)
+        media = self._container_on(root, prefix, layer, parent, password, keys).open(layer)
         layers = (*prefix, layer)
         scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
-                                      concurrency=concurrency, deleted=deleted, snapshots=snapshots, keys=keys)
+                                      concurrency=concurrency, deleted=deleted, snapshots=snapshots, keys=keys,
+                                      password=password)
         if scan is None:
             raise NotAnArchive(f"BitLocker volume {info.volume} holds no filesystem deepfetch reads")
         return scan

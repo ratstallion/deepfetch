@@ -1,8 +1,8 @@
 """Synthetic BitLocker volumes for test_bde.py: real metadata (AES-CCM wrapped VMK
 and FVEK, stretch salts, a startup key file, Encrypt-on-Write maps) over random
 sector bytes that stand for ciphertext. Built from the libbde format document, so
-libbde can read them. The key stretch is deepfetch's own: it is cached, so the
-reader does not pay it again, and libbde checks it."""
+libbde can read them. The key stretch is deepfetch's own: it goes through the
+reader's cache, so the reader does not pay it again, and libbde checks it."""
 
 from __future__ import annotations
 
@@ -16,7 +16,12 @@ from dataclasses import dataclass, field
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 
-from deepfetch.bde import BDE_ID, SIGNATURE, TOGO_SIGNATURE, USED_SPACE_ID, _stretch as stretch
+from deepfetch.bde import BDE_ID, SIGNATURE, TOGO_SIGNATURE, USED_SPACE_ID, _stretch_future
+
+
+def stretch(initial: bytes, salt: bytes) -> bytes:
+    return _stretch_future(initial, salt).result()
+
 
 FVEK_BYTES = {0x8000: 64, 0x8001: 64, 0x8002: 16, 0x8003: 32, 0x8004: 32, 0x8005: 64}
 PROTECTION = {"clear": 0x0000, "startup_key": 0x0200, "recovery": 0x0800, "password": 0x2000}
