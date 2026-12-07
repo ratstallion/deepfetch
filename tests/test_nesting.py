@@ -319,6 +319,15 @@ async def test_walk_enters_every_archive_by_its_bytes_not_its_name():
         assert [path for path, _, _ in client.walk("b", "a.zip")] == want
 
 
+async def test_walk_lists_a_file_that_only_starts_like_a_volume():
+    # A copy of an NTFS boot sector ($Boot in an L01) names a volume it does not hold.
+    boot = (b"\xebR\x90NTFS    " + bytes(501)).ljust(8192, b"\0")
+    reader = MemoryReader()
+    reader.put(zipfix.make([("boot.bin", boot), ("x.txt", b"x")]))
+    async with Client(reader) as client:
+        assert [p async for p, _, _ in client.walk("b", "a.zip")] == ["boot.bin", "x.txt"]
+
+
 async def test_walk_stops_at_its_depth_and_closes_its_tasks(monkeypatch):
     import asyncio
 
