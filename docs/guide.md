@@ -153,7 +153,7 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 
 Pass `password=` (a str is UTF-8) to `fetch`, `stream`, `scan_member` and `walk` for encrypted zip and 7z Members. A 7z whose header is encrypted also needs it on `scan`. `ZipRecord.encrypted` and `SevenZipRecord.encrypted` say which files need one. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
 
-`EncryptedMember.password_helps` is False for encryption deepfetch does not open: PKWARE strong encryption, EFS, fscrypt, FileVault and EnCase. A zip Member with PKWARE strong encryption shows it only once a fetch reads its local header, so a fetch with no password says a password may help, and one with a password says it does not. `EncryptedMember.extra` is `"aes"` when a BitLocker volume needs `deepfetch[aes]` installed first.
+`EncryptedMember.password_helps` is False for encryption deepfetch does not open: PKWARE strong encryption, EFS, fscrypt, FileVault and EnCase. A scan marks a zip Member with PKWARE strong encryption in `ZipRecord.strong`, and its fetch raises before any GET, with or without a password. A pointer from a scan before 1.4.2 has no such mark: its fetch with no password says a password may help, and one with a password says it does not. `EncryptedMember.extra` is `"aes"` when a BitLocker volume needs `deepfetch[aes]` installed first.
 
 Pass `keys=` to `scan`, `scan_member`, `walk`, `fetch` and `stream` for BitLocker volumes (ADR 0020):
 
@@ -273,11 +273,11 @@ DeepfetchError
 
 | Error | Means | Do |
 | --- | --- | --- |
-| `ShortRead` | Fewer bytes than a read needed: storage cut a response short, or the data is truncated or points past its end | Retry once; if it repeats, treat the data as damaged. Catch it before `IntegrityError` |
+| `ShortRead` | Storage returned fewer bytes than the object holds, or than a read of a pointer's object needed, whose size a pointer does not record | Retry once; if it repeats, treat the data as damaged. Catch it before `IntegrityError` |
 | `ObjectChanged` | The object was replaced since the scan | Do not retry. Scan it again |
 | `MemberMismatch` | The bytes at the pointer's address belong to another file | The pointer does not fit the object: scan again |
 | `NotAnArchive` | `scan` or `scan_member` found no format | Treat it as a plain file. Catch it before `InvalidArchive` |
-| `InvalidArchive` | A format deepfetch cannot read, or a damaged one | Record it; retrying does not help |
+| `InvalidArchive` | A format deepfetch cannot read, or a damaged one, such as a structure that points past the end of bytes whose size is known | Record it; retrying does not help |
 | `CRCMismatch`, `SizeMismatch`, `CorruptData` | The bytes fail their checks | Record it; the stored data is damaged |
 | `WrongPassword` | The password or keys do not fit | Fetch with the right ones |
 | `EncryptedMember` | Encrypted. `password_helps` says whether a password or key can open it; `extra` names an extra to install first | If `extra`, install it. Else if `password_helps`, pass `password=` or `keys=`. Else record it; `raw=True` still returns the stored bytes |
@@ -299,7 +299,7 @@ Not found and denied do not get better with retries. Other storage errors are wo
 ## Cost and tuning
 
 - **Requests.** A fetch from a plain zip is one GET, up to 32 MiB. A longer range is read as 8 MiB ranges, 4 at a time, in order, because one S3 stream is far slower than several; an E01 likewise loads up to 3 runs of chunks ahead of the one it returns. The first fetch from an Image also reads its layout (one small GET per section per segment, then the needed tables), and a `Client` keeps mounted Images, so later fetches from the same Image pay only for their data. Keep one Client per process for that reason.
-- **Files inside compressed streams.** A file in a `.tar.gz`, or in a zip inside a deflated zip, can only be reached by decoding from the stream's start. deepfetch decodes and discards up to `discard_limit` bytes (64 MiB by default) and raises `DiscardLimitExceeded` past it. Set `Client(discard_limit=None)` to allow any amount, or scan with `checkpoints="s3://bucket/key.dfi"` (Linux and macOS) to write an index that lets a fetch start near its file. A file deep in a 7z solid block counts against `discard_limit` too; checkpoints do not apply to 7z.
+- **Files inside compressed streams.** A file in a `.tar.gz`, or in a zip inside a deflated zip, can only be reached by decoding from the stream's start. deepfetch decodes and discards up to `discard_limit` bytes (64 MiB by default) and raises `DiscardLimitExceeded` past it. Set `Client(discard_limit=None)` to allow any amount, or scan with `checkpoints="s3://bucket/key.dfi"` (Linux and macOS) to write an index that lets a fetch start near its file. The index holds a checkpoint every 1 MiB of decoded bytes, about 2.6% of the tar's size, so a fetch decodes on average 0.5 MiB before its file. An index written before 1.4.2, at 4 MiB, keeps working. A file deep in a 7z solid block counts against `discard_limit` too; checkpoints do not apply to 7z.
 - **Tar scans.** A tar has no index, so a scan walks its headers, and each header gives the place of the next. Reading the data between headers costs bandwidth, while hopping over it costs a round trip that must finish before the next header can be read. A scan therefore reads through every gap up to 64 MiB, with 32 windows of 4 MiB in flight, and hops only over larger Members. On a store with 20 ms per GET, an iOS file system extraction of 1 million files and about 740 GB scans in about 8 minutes.
 - **Memory.** Every decoder call produces at most 1 MiB, and scans read in `chunk_size` windows (8 MiB). A tar scan holds up to 128 MiB in flight. A scan's memory grows with the number of directories, and for ext with the number of inodes (about 70 bytes each).
 - **Throughput.** Decoding runs in worker threads, so one process with several threads decodes in parallel. The pure-Python decoders run at about 60 MB/s (NTFS LZNT1), 70 MB/s (CompactOS XPRESS) and 200 MB/s (LZX) of output, and hold the GIL.

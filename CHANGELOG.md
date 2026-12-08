@@ -4,6 +4,19 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 1.4.2 - 2026-12-08
+
+### Changed
+- Behaviour change: a structure that points past the end of a parent whose size deepfetch knows, such as a file's extents past the end of its volume, a partition past the end of its disk or a zip Member past the end of the object, raises `InvalidArchive`, not `ShortRead`. `ShortRead` now means only that storage returned fewer bytes than a range inside the object, which a retry may fix. A worker that retried `ShortRead` for such a structure now stops at once.
+- E01 and Ex01 chunk tables decode each entry when a fetch looks it up, not all entries when the table loads, and the mount caches tables up to 64 MiB of entries instead of 64 tables. On the fan-out benchmark at 100 workers with one table cached, E01 fetches rise from 2,494 to 5,578 files/s and CPU per file falls from 10.2 to 1.2 ms.
+- A tar.gz scan with `checkpoints=` writes a seek checkpoint every 1 MiB of output, not every 4 MiB. On the fan-out benchmark, tar.gz fetches rise from 598 to 1,624 files/s at 100 workers and bytes read per file fall from 2.5 MB to 0.9 MB; the index is about 4 times larger. Indexes written by 1.4.1 and earlier still work at their old speed.
+- An E01, Ex01, L01 or Lx01 Image inside another format raises `InvalidArchive`, so `walk` lists it under `skipped`. Before, an E01 inside a zip raised `NotAnArchive`.
+- The format modules moved into subpackages: `deepfetch.archives`, `deepfetch.images`, `deepfetch.filesystems` and `deepfetch.codecs`. The old import paths, such as `deepfetch.ewf` and `deepfetch.zip.Parts`, still load the same modules. Pointers and Member keys do not change.
+
+### Added
+- `ZipLayer.strong` and `ZipRecord.strong` mark a zip Member under PKWARE strong encryption, which deepfetch does not open. A fetch raises `EncryptedMember` with `password_helps=False` before it reads any bytes.
+- E01 test fixtures that hold an NTFS partition and a FAT volume, checked file by file, and [tests/fixtures/README.md](tests/fixtures/README.md), which names a fixture to try for each format.
+
 ## 1.4.1 - 2026-12-08
 
 ### Added
