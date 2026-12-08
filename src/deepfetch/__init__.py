@@ -9,7 +9,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 
 from .bde import VolumeKey
 from .client import Client, Scan, detect_format
@@ -41,6 +41,7 @@ from .models import (
     ApfsRecord,
     ApfsVolumeLayer,
     ApfsVolumeRecord,
+    BdeLayer,
     EwfLayer,
     EwfRecord,
     ExtLayer,
@@ -53,6 +54,9 @@ from .models import (
     HfsLayer,
     HfsRecord,
     ImageFacts,
+    L01Layer,
+    L01Record,
+    Layer,
     ManifestHeader,
     MemberPointer,
     NtfsLayer,
@@ -72,6 +76,8 @@ from .models import (
     TarRecord,
     VdiskLayer,
     VdiskRecord,
+    VssLayer,
+    VssRecord,
     ZipLayer,
     ZipRecord,
     pointer_for,
@@ -93,6 +99,7 @@ __all__ = [
     "ApfsRecord",
     "ApfsVolumeLayer",
     "ApfsVolumeRecord",
+    "BdeLayer",
     "Boto3Reader",
     "CRCMismatch",
     "Client",
@@ -114,6 +121,9 @@ __all__ = [
     "HfsLayer",
     "HfsRecord",
     "ImageFacts",
+    "L01Layer",
+    "L01Record",
+    "Layer",
     "IntegrityError",
     "InvalidArchive",
     "InvalidManifest",
@@ -156,6 +166,8 @@ __all__ = [
     "UploadSink",
     "VdiskLayer",
     "VdiskRecord",
+    "VssLayer",
+    "VssRecord",
     "VolumeKey",
     "WrongPassword",
     "ZipLayer",

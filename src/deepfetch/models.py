@@ -754,6 +754,11 @@ class SevenZipRecord(FileMeta, **_STRUCT):
     def path(self) -> str:
         return self.name
 
+    @property
+    def encrypted(self) -> bool:
+        """Whether a fetch needs `password=`: a 7zAES coder is in the Member's folder."""
+        return any(c.method == SEVENZIP_AES for c in self.coders)
+
     LAYER: ClassVar[type] = SevenZipLayer
 
 

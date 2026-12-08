@@ -338,13 +338,14 @@ def _parse_extra(extra: bytes, raw: bytes, usize: int, csize: int, lho: int, dis
 
 def _ntfs_extra(body: bytes, meta: dict) -> None:
     """The NTFS extra field: 4 reserved bytes, then tagged attributes. Tag 1 holds
-    the modified, accessed and created FILETIMEs."""
+    the modified, accessed and created FILETIMEs. A zero FILETIME is one the
+    writer did not set (7-Zip writes zeros), so it is left out."""
     j = 4
     while j + 4 <= len(body):
         tag, size = struct.unpack_from("<HH", body, j)
         if tag == 1 and size >= 24 and j + 28 <= len(body):
             m, a, c = struct.unpack_from("<QQQ", body, j + 4)
-            meta.update(mtime=filetime(m), atime=filetime(a), btime=filetime(c))
+            meta.update({k: filetime(t) for k, t in (("mtime", m), ("atime", a), ("btime", c)) if t})
         j += 4 + size
 
 

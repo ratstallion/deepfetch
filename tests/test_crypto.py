@@ -103,6 +103,7 @@ async def test_wrong_and_missing_password(name):
         with pytest.raises(EncryptedMember) as e:
             await client.fetch(ptrs["small.txt"])
         assert not isinstance(e.value, WrongPassword)
+        assert e.value.password_helps
         assert reader.gets() == []
         # Raw fetch returns the encrypted stored bytes and needs no password.
         raw = await client.fetch(ptrs["small.txt"], raw=True)
@@ -264,3 +265,28 @@ async def test_concurrent_reads_of_one_decrypted_parent(name):
         jobs = [client.fetch(p, password=PASSWORD) for p in ptrs.values() for _ in range(10)]
         got = await asyncio.gather(*jobs)
         assert got == [INNER[n] for n in ptrs for _ in range(10)]
+
+
+def test_cli_password_before_or_after_the_command(tmp_path, monkeypatch, capsysbinary):
+    from deepfetch.cli import main
+
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "a.zip").write_bytes(fixture("zc-deflate.zip"))
+    assert main(["ls", "s3://b/a.zip", "--local", str(tmp_path), "--password", PASSWORD]) == 0
+    rows = [line.split("\t") for line in capsysbinary.readouterr().out.decode().splitlines()]
+    pointer = next(row[3] for row in rows if row[0] == "small.txt")
+    (tmp_path / "b" / "n.zip").write_bytes(fixture("nested-zc.zip"))
+    assert main(["--local", str(tmp_path), "ls", "s3://b/n.zip"]) == 0
+    assert b"not entered: inner.zip: EncryptedMember" in capsysbinary.readouterr().err
+    assert main(["--local", str(tmp_path), "fetch", pointer]) == 1  # no password
+    capsysbinary.readouterr()
+    monkeypatch.setenv("DEEPFETCH_PASSWORD", PASSWORD)
+    assert main(["--local", str(tmp_path), "fetch", pointer]) == 0
+    assert capsysbinary.readouterr().out == MEMBERS["small.txt"]
+
+
+def test_cli_rejects_a_bad_key_spec(tmp_path, capsys):
+    from deepfetch.cli import main
+
+    assert main(["--local", str(tmp_path), "--key", "nokind", "fetch", "dfp1.x"]) == 1
+    assert "KIND:VALUE" in capsys.readouterr().err

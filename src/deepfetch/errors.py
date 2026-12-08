@@ -118,7 +118,16 @@ class UnsupportedCompressionMethod(DeepfetchError):
 
 
 class EncryptedMember(DeepfetchError):
-    """The Member is encrypted. Raw fetch still works."""
+    """The Member or volume is encrypted. Raw fetch still works.
+
+    `password_helps` is True when `password=` or `keys=` can open it, and False for
+    encryption deepfetch does not decrypt (PKWARE strong encryption, EFS, fscrypt,
+    EnCase, encrypted APFS). `extra` names the deepfetch extra to install first, if
+    one is missing."""
+
+    def __init__(self, message: str, *, password_helps: bool = True, extra: str | None = None) -> None:
+        super().__init__(message)
+        self.password_helps, self.extra = password_helps, extra
 
 
 class WrongPassword(EncryptedMember):

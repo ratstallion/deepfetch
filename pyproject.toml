@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deepfetch"
-version = "1.4.0"
+version = "1.4.1"
 description = "Fetch single files out of large archives and forensic disk images in S3 without downloading them"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Jesse" }]
-keywords = ["s3", "zip", "7z", "tar", "e01", "ewf", "vhdx", "vmdk", "ntfs", "ext4", "fat", "exfat", "forensics",
+keywords = ["s3", "zip", "7z", "tar", "e01", "ewf", "vhdx", "vmdk", "ntfs", "ext4", "fat", "exfat", "apfs", "hfs", "l01", "bitlocker", "forensics",
             "archive", "disk image", "range request"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",

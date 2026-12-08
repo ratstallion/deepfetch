@@ -220,7 +220,7 @@ def _require_cryptography() -> None:
         import cryptography.hazmat.primitives.ciphers  # noqa: F401
     except ImportError:
         raise EncryptedMember("decrypting a BitLocker volume needs the cryptography package; "
-                              "install deepfetch[aes]") from None
+                              "install deepfetch[aes]", extra="aes") from None
 
 
 def _unbox(key: bytes, data: bytes) -> bytes | None:

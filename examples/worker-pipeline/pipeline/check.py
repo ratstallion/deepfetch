@@ -15,7 +15,7 @@ from pathlib import Path
 from pymongo import MongoClient
 
 from deepfetch import MemberPointer
-from deepfetch.models import NtfsLayer, PartitionLayer
+from deepfetch import NtfsLayer, PartitionLayer
 
 files = MongoClient("mongodb://mongo:27017").deepfetch_example.files
 expected = json.loads(Path("/inputs/expected.json").read_text(encoding="utf-8"))

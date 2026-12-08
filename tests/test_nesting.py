@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import pathlib
 import random
 import tarfile
 import zipfile
@@ -383,4 +384,29 @@ async def test_bare_compressed_streams_scan_as_one_file_or_as_their_tar(method):
         assert scan.header.container_type == "tar"
         assert await fetch_all(client, await scan_all(client, scan)) == INNER
         walked = {p: ptr async for p, _, ptr in client.walk("b", "z.zip")}
-        assert await client.fetch(walked["inner.dat"]) == text and list(walked) == ["inner.dat"]
+        assert list(walked) == ["inner.dat", "inner.dat/inner.dat"]  # the stream stores no name
+        assert await client.fetch(walked["inner.dat/inner.dat"]) == text
+
+
+def test_a_nameless_stream_is_walked_under_its_file_name_without_the_suffix():
+    from deepfetch.client import _decoded_name
+
+    assert _decoded_name("logs/a.txt.gz") == "a.txt"
+    assert _decoded_name("dump.XZ") == "dump"
+    assert _decoded_name(".fseventsd/0001") == "0001"
+    assert _decoded_name("x/.gz") == ".gz"
+
+
+async def test_walk_reports_what_it_lists_and_does_not_enter():
+    from deepfetch import EncryptedMember, InvalidArchive
+
+    boot = (b"\xebR\x90NTFS    " + bytes(501)).ljust(8192, b"\0")
+    locked = (pathlib.Path(__file__).parent / "fixtures" / "crypto" / "nested-zc.zip").read_bytes()  # holds an encrypted inner.zip
+    reader = MemoryReader()
+    reader.put(zipfix.make([("boot.bin", boot), ("n.zip", locked), ("ok.zip", zipfix.make([("a.txt", b"a")]))]))
+    skipped = []
+    async with Client(reader) as client:
+        paths = [p async for p, _, _ in client.walk("b", "a.zip", skipped=skipped)]
+    assert paths == ["boot.bin", "n.zip", "n.zip/inner.zip", "ok.zip", "ok.zip/a.txt"]
+    # boot.bin starts like an NTFS volume and does not mount: a reader may want to know.
+    assert [(p, type(e)) for p, e in skipped] == [("boot.bin", InvalidArchive), ("n.zip/inner.zip", EncryptedMember)]
