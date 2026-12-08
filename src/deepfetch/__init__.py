@@ -9,7 +9,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.4.2"
+__version__ = "1.5.0"
 
 from . import _moved
 
@@ -47,6 +47,8 @@ from .models import (
     ApfsVolumeLayer,
     ApfsVolumeRecord,
     BdeLayer,
+    DmgLayer,
+    DmgRecord,
     EwfLayer,
     EwfRecord,
     ExtLayer,
@@ -105,6 +107,8 @@ __all__ = [
     "ApfsVolumeLayer",
     "ApfsVolumeRecord",
     "BdeLayer",
+    "DmgLayer",
+    "DmgRecord",
     "Boto3Reader",
     "CRCMismatch",
     "Client",

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deepfetch"
-version = "1.4.2"
+version = "1.5.0"
 description = "Fetch single files out of large archives and forensic disk images in S3 without downloading them"
 readme = "README.md"
 license = "MIT"
