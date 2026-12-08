@@ -408,7 +408,8 @@ class Client:
                     series: SourceSeries | None = None, password: bytes | None = None, keys: tuple = (),
                     deleted: bool = False, snapshots: bool = False) -> Scan:
         """Detect the format of `parent` and scan it: zip by its end record, then by
-        the first bytes 7z, gzip, tar, EWF, NTFS, FAT, a partition table and ext.
+        the first bytes 7z, gzip, tar, EWF, a virtual disk, a sparse image, NTFS,
+        FAT, a partition table, HFS+ and ext, then a UDIF by its trailer.
         NotAnArchive when none matches."""
         if chunk_size < 1 or concurrency < 1:
             raise ValueError("chunk_size and concurrency must be at least 1")
