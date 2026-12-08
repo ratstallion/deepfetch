@@ -34,6 +34,7 @@ Callers store pointers and Member keys for years, so:
 - `tests/test_models.py` pins exact pointer strings and Member keys. They must not change.
 - A new field on a Layer has a default that canonical JSON leaves out, so existing pointers encode exactly as before. A new Layer format is fine: older readers raise `UnsupportedFormat`.
 - Readers upgrade first: a release that can read something new keeps writing what the release before it reads, unless nothing older reads it at all.
+- A module that moves keeps its old import path: add it to `src/deepfetch/_moved.py`.
 
 ## Tests
 

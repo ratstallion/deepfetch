@@ -67,12 +67,12 @@ Catch the subclasses first: `ShortRead` before `IntegrityError`, `NotAnArchive` 
 
 | Error | Category |
 | --- | --- |
-| `ShortRead` | retry once; if it repeats, give up: the data is truncated |
+| `ShortRead` | storage returned fewer bytes than the object holds: retry once; if it repeats, give up |
 | `ObjectChanged`, `MemberMismatch` | rescan the object; the pointer is stale |
 | `NotAnArchive` | a plain file, not an error |
 | `InvalidArchive`, `CRCMismatch`, `SizeMismatch`, `CorruptData` | give up: damaged or unreadable |
 | `WrongPassword` | needs the right password or keys |
-| `EncryptedMember` | `e.extra` set: install that extra. Else `e.password_helps`: needs a password or keys. Else give up; `raw=True` still works. PKWARE strong encryption shows `password_helps` False only on a fetch with a password |
+| `EncryptedMember` | `e.extra` set: install that extra. Else `e.password_helps`: needs a password or keys. Else give up; `raw=True` still works. PKWARE strong encryption shows `password_helps` False before any GET; a pointer from a scan before 1.4.2 shows it only on a fetch with a password |
 | `UnsupportedCompressionMethod` | `e.extra` set: install that extra. Else give up; `raw=True` still works |
 | `DiscardLimitExceeded` | raise `discard_limit`, or scan with checkpoints |
 | `InvalidPointer`, `UnsupportedPointerVersion`, `UnsupportedFormat`, `InvalidManifest` | upgrade deepfetch |
@@ -98,7 +98,7 @@ Fixtures under `tests/fixtures/<dir>/` read as bucket `<dir>`. Most are compress
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the checks a change must pass and the rules that keep stored pointers working. In short:
 
-- Each format is one module in `src/deepfetch/`: it detects the format, scans records and opens a Layer. `client.py` detects formats and mounts Layers, and `models.py` holds every Layer and Record type.
+- Each format is one module in a subpackage of `src/deepfetch/`: `archives/`, `images/`, `filesystems/` or `codecs/`. It detects the format, scans records and opens a Layer. `formats.py` is the one table of formats: the name `detect_format` gives each, and the Container that mounts each Layer. `client.py` scans and fetches through it, and `models.py` holds every Layer and Record type. Module paths from before 1.4.2, such as `deepfetch.ewf`, still import.
 - Read the [ADRs](docs/adr/) before you change a pointer, a Layer or a Record. `tests/test_models.py` pins pointer strings and Member keys, and they must not change.
 - Tests compare against a reference reader where one exists, such as the Sleuth Kit, libewf, libfsapfs or libbde. A change to a format reader is fuzzed with `python tests/fuzz.py 300`.
 - Use the terms in [GLOSSARY.md](GLOSSARY.md) in names, comments and docs. Behaviour a user sees goes in `docs/guide.md` and under Unreleased in `CHANGELOG.md`.

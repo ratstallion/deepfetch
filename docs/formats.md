@@ -20,7 +20,7 @@ Compression methods in zip: Stored, Deflate, Deflate64 (`deepfetch[deflate64]`),
 
 | Format | Reads | Not read |
 | --- | --- | --- |
-| E01, Ex01 | Every segment, found from the first (`.E01` … `.E99`, `.EAA` …). The stored media MD5 and SHA-1, case number, examiner and other acquisition fields, in `scan.header.image` | EnCase-encrypted Ex01 raises `EncryptedMember` with `password_helps` False. An E01 inside another format lists as a plain file |
+| E01, Ex01 | Every segment, found from the first (`.E01` … `.E99`, `.EAA` …). The stored media MD5 and SHA-1, case number, examiner and other acquisition fields, in `scan.header.image` | EnCase-encrypted Ex01 raises `EncryptedMember` with `password_helps` False. An E01 or Ex01 inside another format is listed as a file and not read; `walk` reports it in `skipped` with `InvalidArchive` |
 | VHD, VHDX, VMDK | VHD fixed and dynamic, VHDX, VMDK monolithic sparse and streamOptimized; also inside an OVA | Differencing VHD and VHDX disks raise `InvalidArchive`. A VMDK descriptor whose data is in other files (flat and split extents) is not read; a `-flat.vmdk` extent reads as a raw disk. A VHDX log is not replayed |
 | raw | One object, or a byte-split set (`disk.dd.001` …, found from the first) | |
 | DMG | Not read yet: a scan does not list its files | |
@@ -49,6 +49,6 @@ MBR, with the logical partitions of an extended partition, and GPT. The Apple Pa
 | WinZip AES | `password=` | `deepfetch[aes]` |
 | 7zAES | `password=` on `scan` when the header is encrypted, and on every `fetch` and `stream` | `deepfetch[aes]`. `SevenZipRecord.encrypted` says which files need it |
 | BitLocker, Windows 7 and later, and To Go | `keys=[VolumeKey...]`: recovery password, password, startup key (.BEK) or FVEK | `deepfetch[aes]`. A fetch decrypts only that file's sectors. Windows Vista volumes are not detected. TPM protectors cannot be opened from an Image |
-| PKWARE strong encryption, EFS, fscrypt, FileVault, EnCase | Not opened | `EncryptedMember` with `password_helps` False. A zip Member with PKWARE strong encryption shows it only once a fetch reads its local header: a fetch with no password raises `password_helps` True |
+| PKWARE strong encryption, EFS, fscrypt, FileVault, EnCase | Not opened | `EncryptedMember` with `password_helps` False. A zip Member with PKWARE strong encryption raises it before any GET (`ZipRecord.strong`); a pointer from a scan before 1.4.2 raises `password_helps` True on a fetch with no password |
 
 A pointer never holds a password or key. A worker passes the same `password=` or `keys=` to `fetch`.
