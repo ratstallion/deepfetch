@@ -273,7 +273,7 @@ DeepfetchError
 
 | Error | Means | Do |
 | --- | --- | --- |
-| `ShortRead` | Storage returned fewer bytes than the object holds, or than a read of a pointer's object needed, whose size a pointer does not record | Retry once; if it repeats, treat the data as damaged. Catch it before `IntegrityError` |
+| `ShortRead` | Storage returned fewer bytes than the object holds, or than a read needed from an object whose size the pointer does not record | Retry once; if it repeats, treat the data as damaged. Catch it before `IntegrityError` |
 | `ObjectChanged` | The object was replaced since the scan | Do not retry. Scan it again |
 | `MemberMismatch` | The bytes at the pointer's address belong to another file | The pointer does not fit the object: scan again |
 | `NotAnArchive` | `scan` or `scan_member` found no format | Treat it as a plain file. Catch it before `InvalidArchive` |

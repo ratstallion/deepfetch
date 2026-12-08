@@ -220,9 +220,11 @@ async def test_tables_stay_cached_up_to_a_limit_in_bytes(monkeypatch):
     container = EwfContainer(parts, chunks=1)
     await touch_every_table(container)
     assert len(container._tables) == len(facts.tables)
-    assert container.nbytes == 4 * facts.chunk_count + CHUNK  # raw 4-byte entries, plus one decoded chunk
+    # Raw 4-byte entries and a fixed cost per table, so tables of one entry cannot fill
+    # memory under the limit; plus one decoded chunk.
+    assert container.nbytes == 4 * facts.chunk_count + len(facts.tables) * ewf._TABLE_OVERHEAD + CHUNK
 
-    biggest = 4 * max(t.count for t in facts.tables)
+    biggest = ewf._TABLE_OVERHEAD + 4 * max(t.count for t in facts.tables)
     monkeypatch.setattr(ewf, "_TABLE_BYTES", biggest)
     container = EwfContainer(parts, chunks=1)
     await touch_every_table(container)

@@ -162,11 +162,12 @@ async def test_wrong_name_crc_and_bad_signature():
     ("whole", ShortRead),     # storage returned fewer bytes than the object holds
     (None, ShortRead),        # a pointer's object, whose size is unknown
 ])
-async def test_a_member_cut_short_is_invalid_only_past_a_known_end(size, error):
+@pytest.mark.parametrize("cut", ["header", "data"])
+async def test_a_member_cut_short_is_invalid_only_past_a_known_end(size, error, cut):
     data = make(DATA.items())
     reader, obj, _, records = await scan(data)
     r = records[4]
-    obj = reader.put(data[: r.lho + 30 + r.hint + 5])
+    obj = reader.put(data[: r.lho + {"header": 20, "data": 30 + r.hint + 5}[cut]])
     obj = msgspec.structs.replace(obj, size={"cut": obj.size, "whole": len(data), None: None}[size])
     with pytest.raises(error):
         await fetch(reader, obj, r)

@@ -17,6 +17,9 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - `ZipLayer.strong` and `ZipRecord.strong` mark a zip Member under PKWARE strong encryption, which deepfetch does not open. A fetch raises `EncryptedMember` with `password_helps=False` before it reads any bytes.
 - E01 test fixtures that hold an NTFS partition and a FAT volume, checked file by file, and [tests/fixtures/README.md](tests/fixtures/README.md), which names a fixture to try for each format.
 
+### Fixed
+- A tar.gz scan with `checkpoints=` held every 32 KiB window it wrote to the index until the scan ended, about 3% of the decoded size at 1 MiB spacing. It now drops each window once the index holds it.
+
 ## 1.4.1 - 2026-12-08
 
 ### Added

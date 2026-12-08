@@ -14,6 +14,7 @@ __version__ = "1.4.2"
 from . import _moved
 
 _moved.install()  # old module paths such as deepfetch.ewf keep working
+__getattr__ = _moved.package_getattr  # and deepfetch.ewf after a plain `import deepfetch`
 
 from .images.bde import VolumeKey
 from .client import Client, Scan, detect_format

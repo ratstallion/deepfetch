@@ -38,7 +38,8 @@ def _b64(raw: bytes) -> str:
 
 class SourceObject(msgspec.Struct, **_STRUCT):
     """One storage object a pointer reads from. Every GET pins `etag`, and
-    `version_id` when present. `size` is optional and never read by a zip fetch."""
+    `version_id` when present. `size` is optional. When present, a short read past it
+    raises InvalidArchive, and a short read inside it raises ShortRead."""
 
     bucket: str
     key: str
