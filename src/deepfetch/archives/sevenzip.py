@@ -11,8 +11,10 @@ its start and returns [offset, offset + size) of it, checked by CRC-32.
 
 Coders run through the stdlib: LZMA and LZMA2 through `lzma` raw filters, BZip2
 through `bz2`, Deflate through isal, and the branch and Delta filters through
-`lzma` as well, by wrapping their input in uncompressed LZMA2 chunks. 7zAES needs
-`deepfetch[aes]` and Deflate64 `deepfetch[deflate64]`.
+`lzma` as well, by wrapping their input in uncompressed LZMA2 chunks. ARM64 and
+RISC-V run in pure Python (`codecs.branch`) until `lzma` exposes them. 7zAES needs
+`deepfetch[aes]`, Deflate64 `deepfetch[deflate64]`, PPMd `deepfetch[ppmd]`, and
+the 7-Zip zstd fork's Zstandard and LZ4 coders `deepfetch[zstd]` and `deepfetch[lz4]`.
 """
 
 from __future__ import annotations
@@ -25,8 +27,10 @@ import zlib
 from collections import OrderedDict
 from typing import AsyncIterator, Iterator
 
+from ..codecs import branch, ppmd
+from ..codecs.decode import LZ4 as _LZ4_EXTRA, PPMD as _PPMD_EXTRA
 from ..codecs.decode import MAX_WINDOW, Decoder, DecoderFactory, _lzma1_filter, deflate64_decoder, deflate_decoder
-from ..codecs.decode import require_extra, zstd_decoder
+from ..codecs.decode import lz4_decoder, require_extra, zstd_decoder
 from ..errors import CorruptData, CRCMismatch, EncryptedMember, InvalidArchive, SizeMismatch, WrongPassword
 from ..errors import InvalidPointer, UnsupportedCompressionMethod
 from ..models import SEVENZIP_AES, SevenZipCoder, SevenZipLayer, SevenZipRecord
@@ -47,12 +51,13 @@ _CTIME, _ATIME, _MTIME, _ATTRIBUTES, _ENCODED_HEADER, _DUMMY = 0x12, 0x13, 0x14,
 
 # 7z method IDs.
 COPY, DELTA, LZMA, LZMA2, PPMD, BCJ2 = 0x00, 0x03, 0x030101, 0x21, 0x030401, 0x0303011B
-BZIP2, DEFLATE, DEFLATE64, ZSTD, AES = 0x040202, 0x040108, 0x040109, 0x04F71101, SEVENZIP_AES
+BZIP2, DEFLATE, DEFLATE64, ZSTD, LZ4, AES = 0x040202, 0x040108, 0x040109, 0x04F71101, 0x04F71104, SEVENZIP_AES
 X86, PPC, IA64, ARM, ARMT, SPARC, ARM64, RISCV = (0x03030103, 0x03030205, 0x03030401, 0x03030501,
                                                   0x03030701, 0x03030805, 0x0A, 0x0B)
 
 # Branch filters by 7z method ID, also by the short IDs 04 to 09, as lzma filter IDs.
-# ARM64 and RISC-V have no filter in Python's lzma before it exposes one.
+# ARM64 and RISC-V join when Python's lzma exposes them (3.16); before that they
+# run in pure Python (_PURE_BRANCH).
 _BRANCH = {X86: lzma.FILTER_X86, PPC: lzma.FILTER_POWERPC, IA64: lzma.FILTER_IA64, ARM: lzma.FILTER_ARM,
            ARMT: lzma.FILTER_ARMTHUMB, SPARC: lzma.FILTER_SPARC}
 _BRANCH.update({4: lzma.FILTER_X86, 5: lzma.FILTER_POWERPC, 6: lzma.FILTER_IA64, 7: lzma.FILTER_ARM,
@@ -60,9 +65,10 @@ _BRANCH.update({4: lzma.FILTER_X86, 5: lzma.FILTER_POWERPC, 6: lzma.FILTER_IA64,
 for _id, _name in ((ARM64, "FILTER_ARM64"), (RISCV, "FILTER_RISCV")):
     if hasattr(lzma, _name):
         _BRANCH[_id] = getattr(lzma, _name)
+_PURE_BRANCH = {m: f for m, f in ((ARM64, branch.Arm64Filter), (RISCV, branch.RiscvFilter)) if m not in _BRANCH}
 
 METHOD_NAMES = {COPY: "Copy", DELTA: "Delta", LZMA: "LZMA", LZMA2: "LZMA2", PPMD: "PPMd", BCJ2: "BCJ2",
-                BZIP2: "BZip2", DEFLATE: "Deflate", DEFLATE64: "Deflate64", ZSTD: "Zstandard", AES: "7zAES",
+                BZIP2: "BZip2", DEFLATE: "Deflate", DEFLATE64: "Deflate64", ZSTD: "Zstandard", LZ4: "LZ4", AES: "7zAES",
                 X86: "BCJ", PPC: "PPC", IA64: "IA64", ARM: "ARM", ARMT: "ARMT", SPARC: "SPARC", ARM64: "ARM64",
                 RISCV: "RISCV"}
 
@@ -774,16 +780,24 @@ def _lzma_stage(c: SevenZipCoder) -> DecoderFactory:
     return lambda: lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[filt])
 
 
+def _start_offset(c: SevenZipCoder) -> int:
+    """A branch filter's start offset: its 4 property bytes, or 0 without them."""
+    if len(c.props) == 4:
+        return int.from_bytes(c.props, "little")
+    if c.props:
+        raise InvalidArchive(f"7z {METHOD_NAMES.get(c.method, 'branch')} filter properties are not 4 bytes")
+    return 0
+
+
 def _filter_spec(c: SevenZipCoder) -> dict:
     if c.method == DELTA:
         if len(c.props) != 1:
             raise InvalidArchive("7z Delta property is not one byte")
         return {"id": lzma.FILTER_DELTA, "dist": c.props[0] + 1}
     spec = {"id": _BRANCH[c.method]}
-    if len(c.props) == 4:
-        spec["start_offset"] = int.from_bytes(c.props, "little")
-    elif c.props:
-        raise InvalidArchive(f"7z {METHOD_NAMES.get(c.method, 'branch')} filter properties are not 4 bytes")
+    start = _start_offset(c)
+    if start:
+        spec["start_offset"] = start
     return spec
 
 
@@ -812,6 +826,14 @@ def chain_factory(coders: tuple[SevenZipCoder, ...], psize: int, password: bytes
             specs = [_filter_spec(x) for x in reversed(run)]
             stages.append(((lambda specs=specs, n=insize: _Filters(specs, n)), run[-1].size))
             c = run[-1]
+        elif m in _PURE_BRANCH:
+            stages.append(((lambda f=_PURE_BRANCH[m], s=_start_offset(c), n=insize: f(s, n)), c.size))
+        elif m == PPMD:
+            require_extra(_PPMD_EXTRA)
+            stages.append((ppmd.ppmd7_factory(c.props), c.size))
+        elif m == LZ4:
+            require_extra(_LZ4_EXTRA)
+            stages.append((lz4_decoder, c.size))
         elif m == BZIP2:
             stages.append((bz2.BZ2Decompressor, c.size))
         elif m == DEFLATE:

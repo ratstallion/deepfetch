@@ -123,7 +123,7 @@ def _with_layer(pointer: MemberPointer, **changes) -> MemberPointer:
 
 
 @pytest.mark.parametrize(
-    "changes, error", [({"encrypted": True}, EncryptedMember), ({"method": 98}, UnsupportedCompressionMethod)]
+    "changes, error", [({"encrypted": True}, EncryptedMember), ({"method": 6}, UnsupportedCompressionMethod)]
 )
 async def test_undecodable_members_fail_before_any_get(store, changes, error):
     async with Client(store) as client:

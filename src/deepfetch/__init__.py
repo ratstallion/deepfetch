@@ -9,7 +9,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 from . import _moved
 
@@ -73,6 +73,7 @@ from .models import (
     Record,
     Seek,
     SevenZipCoder,
+    SevenZipInput,
     SevenZipLayer,
     SevenZipRecord,
     SourceObject,
@@ -156,6 +157,7 @@ __all__ = [
     "Scan",
     "Seek",
     "SevenZipCoder",
+    "SevenZipInput",
     "SevenZipLayer",
     "SevenZipRecord",
     "ShortRead",

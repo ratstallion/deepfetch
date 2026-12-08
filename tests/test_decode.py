@@ -132,9 +132,9 @@ def test_resolve_decoder():
         resolve_decoder(8, encrypted=True)
     with pytest.raises(EncryptedMember):
         resolve_decoder(99)
-    with pytest.raises(UnsupportedCompressionMethod, match="PPMd") as e:
-        resolve_decoder(98)
-    assert e.value.method == 98
+    with pytest.raises(UnsupportedCompressionMethod, match="Imploded") as e:
+        resolve_decoder(6)
+    assert e.value.method == 6
     with pytest.raises(UnsupportedCompressionMethod):
         resolve_decoder(4242)
     assert resolve_decoder(98, overrides={98: ZlibDeflate}) is ZlibDeflate
