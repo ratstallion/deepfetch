@@ -31,9 +31,10 @@ A scan reads the index of an archive or disk image in S3 and lists every file wi
 Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard_limit=64 << 20, **s3store_kwargs)
 SyncClient(...)   # same arguments and methods, blocking; one per process, shared by threads; close() or `with`
 
-await client.scan(bucket, key_or_parts, *, version_id=None, checkpoints=None, password=None, keys=(),
-                  deleted=False, snapshots=False) -> Scan
-await client.scan_member(pointer, *, password=None, keys=(), deleted=False, snapshots=False) -> Scan
+await client.scan(bucket, key_or_parts, *, version_id=None, chunk_size=8 << 20, concurrency=4, checkpoints=None,
+                  password=None, keys=(), deleted=False, snapshots=False) -> Scan
+await client.scan_member(pointer, *, chunk_size=8 << 20, concurrency=4, checkpoints=None, password=None,
+                         keys=(), deleted=False, snapshots=False) -> Scan
 client.walk(bucket, key, *, nested=True, concurrency=16, password=None, keys=(), deleted=False,
             snapshots=False, skipped=None) -> AsyncIterator[tuple[str, Record, MemberPointer]]
 await client.fetch(pointer, *, first=None, raw=False, discard_limit=..., password=None, keys=()) -> bytes
@@ -50,7 +51,7 @@ deepfetch.VolumeKey.recovery(digits) | .password(text) | .startup_key(bek_bytes)
 
 - `pointer` arguments take a `MemberPointer` or its string.
 - `fetch` and `stream` check size and CRC. `stream` checks at the end, so its bytes are unverified until the loop ends cleanly.
-- `walk` joins paths with `/`, such as `partition2/Users/a.zip/b.txt`. Pass `skipped=[]` to collect `(path, error)` for records it listed and could not enter.
+- `walk` joins paths with `/`, such as `partition2/Users/a.zip/b.txt`. Pass `skipped=[]` to collect `(path, error)` for partitions, volumes and Archives it listed and could not enter. An encrypted file with no password is listed and not reported; `record.encrypted` says so.
 - A pointer never holds a password or key: pass the same `password=` or `keys=` to `fetch`.
 - Times are ISO 8601 strings: `Z` is UTC, `+HH:MM` is local with an offset, no suffix is local with an unknown zone.
 
@@ -66,16 +67,17 @@ Catch the subclasses first: `ShortRead` before `IntegrityError`, `NotAnArchive` 
 
 | Error | Category |
 | --- | --- |
-| `ShortRead` | retry once |
+| `ShortRead` | retry once; if it repeats, give up: the data is truncated |
 | `ObjectChanged`, `MemberMismatch` | rescan the object; the pointer is stale |
 | `NotAnArchive` | a plain file, not an error |
 | `InvalidArchive`, `CRCMismatch`, `SizeMismatch`, `CorruptData` | give up: damaged or unreadable |
 | `WrongPassword` | needs the right password or keys |
-| `EncryptedMember` | `e.extra` set: install that extra. Else `e.password_helps`: needs a password or keys. Else give up; `raw=True` still works |
+| `EncryptedMember` | `e.extra` set: install that extra. Else `e.password_helps`: needs a password or keys. Else give up; `raw=True` still works. PKWARE strong encryption shows `password_helps` False only on a fetch with a password |
 | `UnsupportedCompressionMethod` | `e.extra` set: install that extra. Else give up; `raw=True` still works |
 | `DiscardLimitExceeded` | raise `discard_limit`, or scan with checkpoints |
 | `InvalidPointer`, `UnsupportedPointerVersion`, `UnsupportedFormat`, `InvalidManifest` | upgrade deepfetch |
 | `FileNotFoundError`, a botocore 404 | object missing: give up |
+| obstore's `PermissionDeniedError`, `PermissionError`, a botocore 403 | access denied: give up |
 | other storage exceptions (obstore, botocore, `OSError`) | retry later; the reader has already retried |
 | `ValueError`, `TypeError`, `RuntimeError` | wrong call |
 
@@ -90,7 +92,7 @@ with deepfetch.SyncClient(deepfetch.LocalReader("tests/fixtures")) as client:
             print(path, len(client.fetch(pointer, password="deepfetch-pw")))
 ```
 
-Fixtures under `tests/fixtures/<dir>/` read as bucket `<dir>`. Most images are `.xz` or `.gz`: decompress them first. `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files. The E01 fixtures in `images/` hold partitions with no Filesystem.
+Fixtures under `tests/fixtures/<dir>/` read as bucket `<dir>`. Most are compressed with xz or gzip, and deepfetch reads them through it; decompress an E01 set first, since its segments are found by name. `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files. The E01 fixtures in `images/` hold partitions with no Filesystem.
 
 ## Working on the code
 

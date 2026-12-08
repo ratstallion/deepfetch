@@ -158,7 +158,8 @@ def upsert(member_key: str, fields: dict) -> None:
 
 
 @dramatiq.actor(queue_name=FETCH, max_retries=3, time_limit=3_600_000)
-def fetch_file(source_key: str, path: str, pointer: str, size: int | None, meta: dict, probed: bool = False):
+def fetch_file(source_key: str, path: str, pointer: str, size: int | None, meta: dict, probed: bool = False,
+               short_reads: int = 0):
     fields = {"source_key": source_key, "path": path, "pointer": pointer, "size": size, "meta": meta,
               "batch_id": None, "fetched_by": HOST, "fetched_at": now()}
     try:
@@ -167,8 +168,11 @@ def fetch_file(source_key: str, path: str, pointer: str, size: int | None, meta:
             scan_member.send(source_key, path, pointer, size, meta)  # back here, probed, if it does not open
             return
         fields |= {"status": "FETCHED", "type": guess(head), "sha256": digest, "fetched_size": n}
-    except errors.ShortRead:
-        raise  # storage returned fewer bytes than asked: dramatiq retries the message
+    except errors.ShortRead as e:
+        if short_reads == 0:  # storage may have cut a response short: try once more
+            fetch_file.send(source_key, path, pointer, size, meta, probed, short_reads=1)
+            return
+        fields |= {"status": "UNREADABLE", "error": f"{type(e).__name__}: {e}"}  # the data is truncated
     except errors.ObjectChanged as e:
         changed(source_key, e)
         fields |= {"status": "CHANGED", "error": f"{type(e).__name__}: {e}"}

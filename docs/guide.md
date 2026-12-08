@@ -12,7 +12,7 @@ pip install "deepfetch[aes,brotli,deflate64,zstd]"
 
 | Extra | Adds | Install it when |
 | --- | --- | --- |
-| `aes` | WinZip AES zip Members and 7zAES (through `cryptography`) | Archives may be encrypted |
+| `aes` | WinZip AES zip Members, 7zAES and BitLocker (through `cryptography`) | Archives or volumes may be encrypted |
 | `brotli` | Brotli zip Members (method 34) | You read Microsoft Store app packages |
 | `deflate64` | Deflate64 (method 9), through LGPL `inflate64` | Archives come from Windows Explorer, which writes Deflate64 for large files |
 | `zstd` | Zstandard (methods 93 and 20) below Python 3.14 | Archives come from newer zip or 7z tools |
@@ -49,7 +49,7 @@ with deepfetch.SyncClient(deepfetch.LocalReader("data")) as client:
     data = client.fetch(files["partition1/Windows/notepad.exe"])   # decoded and checked
 ```
 
-The CLI does the same with `--local`: `deepfetch --local data ls s3://evidence/laptop.E01`. In a clone of the repository, `tests/fixtures` holds small samples of every format; `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files once decompressed.
+The CLI does the same with `--local`: `deepfetch --local data ls s3://evidence/laptop.E01`. In a clone of the repository, `tests/fixtures` holds small samples of most formats, mostly compressed with xz or gzip. deepfetch reads them as they are, through their compression; `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files.
 
 ### Scan, then fetch in a worker
 
@@ -94,7 +94,7 @@ async for path, record, pointer in client.walk("evidence", "laptop.E01"):
 
 `pointer` is a `MemberPointer`: `str(pointer)` is the string to queue or store, and `pointer.key()` the Member key. A bare compressed stream stores no name, so a walk lists `logs/a.txt.gz` and then its decoded bytes at `logs/a.txt.gz/a.txt`.
 
-A record that `walk` cannot open is listed and not entered: an encrypted Archive with no password, a partition with no Filesystem deepfetch reads, an encrypted volume, an unsupported method. Pass a list to find out which:
+A partition, volume or Archive that `walk` cannot open is listed and not entered: a partition with no Filesystem deepfetch reads, an encrypted volume, a file that starts like a format and does not open. Pass a list to find out which:
 
 ```python
 skipped = []
@@ -104,7 +104,7 @@ for path, error in skipped:            # walk appends (path, error) for each
     print(path, type(error).__name__, error)
 ```
 
-`deepfetch ls` prints these to stderr as `not entered` lines.
+`deepfetch ls` prints these to stderr as `not entered` lines. A file whose own bytes cannot be read, such as an encrypted zip Member with no password, is listed as a file and not reported: its record's `encrypted` says so.
 
 ### Fan out across workers
 
@@ -153,7 +153,7 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 
 Pass `password=` (a str is UTF-8) to `fetch`, `stream`, `scan_member` and `walk` for encrypted zip and 7z Members. A 7z whose header is encrypted also needs it on `scan`. `ZipRecord.encrypted` and `SevenZipRecord.encrypted` say which files need one. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
 
-`EncryptedMember.password_helps` is False for encryption deepfetch does not open: PKWARE strong encryption, EFS, fscrypt, FileVault and EnCase. `EncryptedMember.extra` is `"aes"` when a BitLocker volume needs `deepfetch[aes]` installed first.
+`EncryptedMember.password_helps` is False for encryption deepfetch does not open: PKWARE strong encryption, EFS, fscrypt, FileVault and EnCase. A zip Member with PKWARE strong encryption shows it only once a fetch reads its local header, so a fetch with no password says a password may help, and one with a password says it does not. `EncryptedMember.extra` is `"aes"` when a BitLocker volume needs `deepfetch[aes]` installed first.
 
 Pass `keys=` to `scan`, `scan_member`, `walk`, `fetch` and `stream` for BitLocker volumes (ADR 0020):
 
@@ -219,7 +219,7 @@ Every record has `kind`, `path` and `size`:
 | `uid`, `gid`, `uname`, `gname` | Owner ids and names |
 | `attrib` | Windows or DOS attribute flags |
 
-Times are ISO 8601 strings, to the precision the format stores, with trailing zeros of the fraction dropped: an NTFS time can read `…45.4968585Z` and its neighbour `…45.498862Z`. A time the format left unset, such as a zero in the zip NTFS field, is left out. The suffix says what the format knows about the zone:
+Times are ISO 8601 strings, to the precision the format stores, with trailing zeros of the fraction dropped: an NTFS time can read `…45.4968585Z` and its neighbour `…45.498862Z`. A zero time in a zip's NTFS extra field, which 7-Zip writes for a time it did not keep, is left out. NTFS and 7z times of zero read as `1601-01-01T00:00:00Z`, as stored: a zeroed NTFS time can be a sign of tampering. The suffix says what the format knows about the zone:
 
 | Suffix | Meaning | Formats |
 | --- | --- | --- |
@@ -273,7 +273,7 @@ DeepfetchError
 
 | Error | Means | Do |
 | --- | --- | --- |
-| `ShortRead` | Storage returned fewer bytes than asked | Retry once; then treat as damaged. Catch it before `IntegrityError` |
+| `ShortRead` | Fewer bytes than a read needed: storage cut a response short, or the data is truncated or points past its end | Retry once; if it repeats, treat the data as damaged. Catch it before `IntegrityError` |
 | `ObjectChanged` | The object was replaced since the scan | Do not retry. Scan it again |
 | `MemberMismatch` | The bytes at the pointer's address belong to another file | The pointer does not fit the object: scan again |
 | `NotAnArchive` | `scan` or `scan_member` found no format | Treat it as a plain file. Catch it before `InvalidArchive` |

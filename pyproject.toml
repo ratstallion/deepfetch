@@ -43,7 +43,7 @@ deflate64 = ["inflate64>=1.0.4"]
 zstd = ["backports.zstd>=1.0; python_version < '3.14'"]
 # Brotli (method 34), which Microsoft Store apps write. Not in APPNOTE.
 brotli = ["brotli>=1.2"]
-# WinZip AES encrypted zip Members (method 99). ZipCrypto needs nothing.
+# WinZip AES zip Members (method 99), 7zAES and BitLocker. ZipCrypto needs nothing.
 aes = ["cryptography>=42"]
 dev = [
     "brotli>=1.2",

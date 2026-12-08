@@ -4,6 +4,7 @@
 AES as AE-2 only, so `as_ae1` patches AE-1 in.
 """
 
+import lzma
 import pathlib
 import struct
 import sys
@@ -275,9 +276,11 @@ def test_cli_password_before_or_after_the_command(tmp_path, monkeypatch, capsysb
     assert main(["ls", "s3://b/a.zip", "--local", str(tmp_path), "--password", PASSWORD]) == 0
     rows = [line.split("\t") for line in capsysbinary.readouterr().out.decode().splitlines()]
     pointer = next(row[3] for row in rows if row[0] == "small.txt")
-    (tmp_path / "b" / "n.zip").write_bytes(fixture("nested-zc.zip"))
-    assert main(["--local", str(tmp_path), "ls", "s3://b/n.zip"]) == 0
-    assert b"not entered: inner.zip: EncryptedMember" in capsysbinary.readouterr().err
+    images = pathlib.Path(__file__).parent / "fixtures" / "images"
+    for n in (1, 2, 3):  # an E01 whose partitions hold no Filesystem
+        (tmp_path / "b" / f"d.E0{n}").write_bytes(lzma.decompress((images / f"mbr.E0{n}.xz").read_bytes()))
+    assert main(["--local", str(tmp_path), "ls", "s3://b/d.E01"]) == 0
+    assert b"not entered: partition1: NotAnArchive" in capsysbinary.readouterr().err
     assert main(["--local", str(tmp_path), "fetch", pointer]) == 1  # no password
     capsysbinary.readouterr()
     monkeypatch.setenv("DEEPFETCH_PASSWORD", PASSWORD)
@@ -285,8 +288,16 @@ def test_cli_password_before_or_after_the_command(tmp_path, monkeypatch, capsysb
     assert capsysbinary.readouterr().out == MEMBERS["small.txt"]
 
 
-def test_cli_rejects_a_bad_key_spec(tmp_path, capsys):
+def test_cli_rejects_a_bad_key_spec_without_echoing_it(tmp_path, capsys):
     from deepfetch.cli import main
 
-    assert main(["--local", str(tmp_path), "--key", "nokind", "fetch", "dfp1.x"]) == 1
-    assert "KIND:VALUE" in capsys.readouterr().err
+    assert main(["--local", str(tmp_path), "--key", "111111-222222", "fetch", "dfp1.x"]) == 1
+    err = capsys.readouterr().err
+    assert "KIND:VALUE" in err and "111111" not in err
+
+
+def test_cli_keys_before_and_after_the_command_add_up():
+    from deepfetch.cli import _parser, _secrets
+
+    args = _parser().parse_args(["--key", "password:a", "ls", "s3://b/k", "--key", "password:b"])
+    assert len(_secrets(args)["keys"]) == 2

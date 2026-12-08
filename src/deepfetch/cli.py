@@ -3,8 +3,8 @@
 S3 endpoint and credentials come from the standard AWS_* environment variables.
 `--local ROOT` reads ROOT/bucket/key from disk instead. `--password` and `--key`
 open encrypted archives and BitLocker volumes; DEEPFETCH_PASSWORD stands in for
-`--password` and keeps the password out of the shell history. The options work
-before or after the command.
+`--password` and keeps the password out of the shell history. The three options
+work before or after the ls, manifest, fetch and check-store commands.
 """
 
 from __future__ import annotations
@@ -15,9 +15,9 @@ import json
 import os
 import sys
 
+from .bde import VolumeKey
 from .client import Client, parse_s3_url
 from .errors import DeepfetchError
-from .bde import VolumeKey
 from .models import MemberPointer
 
 
@@ -28,23 +28,39 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         return args.run(args) or 0
-    except (DeepfetchError, ValueError, OSError) as e:  # OSError: a missing object, a denied request
-        print(f"deepfetch: {type(e).__name__}: {e}", file=sys.stderr)
-        return 1
     except BrokenPipeError:
         return 0
+    except (DeepfetchError, ValueError, OSError, *_storage_errors()) as e:  # OSError: a missing object
+        print(f"deepfetch: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
 
 
-def _parser() -> argparse.ArgumentParser:
-    # Defaults are SUPPRESS on every copy, so the option is read wherever it is given:
-    # a subcommand's own default would otherwise overwrite a value given before it.
+def _storage_errors() -> tuple[type[BaseException], ...]:
+    """obstore's own errors (denied, network), which are not OSError."""
+    try:
+        from obstore.exceptions import BaseError
+    except ImportError:
+        return ()
+    return (BaseError,)
+
+
+def _common(key_dest: str) -> argparse.ArgumentParser:
+    """The options every reading command takes, before or after its name. Defaults
+    are SUPPRESS, so a subcommand does not overwrite a value given before it. The
+    --key lists get separate dests because a subcommand's list replaces the
+    top-level one; _secrets joins them."""
     common = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
     common.add_argument("--local", metavar="ROOT", help="read ROOT/bucket/key from disk instead of S3")
     common.add_argument("--password", help="password of an encrypted zip or 7z (or set DEEPFETCH_PASSWORD)")
-    common.add_argument("--key", action="append", metavar="KIND:VALUE",
+    common.add_argument("--key", action="append", dest=key_dest, metavar="KIND:VALUE",
                         help="a BitLocker key, repeatable: recovery:DIGITS, password:TEXT, "
                              "startup-key:FILE.BEK or fvek:HEX")
-    p = argparse.ArgumentParser(prog="deepfetch", description=__doc__.splitlines()[0], parents=[common])
+    return common
+
+
+def _parser() -> argparse.ArgumentParser:
+    common = _common("key")
+    p = argparse.ArgumentParser(prog="deepfetch", description=__doc__.splitlines()[0], parents=[_common("key_first")])
     sub = p.add_subparsers(required=True, metavar="command")
 
     m = sub.add_parser("manifest", parents=[common], help="write the Manifest of s3://bucket/key or of a Member's pointer, "
@@ -94,13 +110,14 @@ def _client(args) -> Client:
 def _secrets(args) -> dict:
     """The password= and keys= arguments from --password, DEEPFETCH_PASSWORD and --key."""
     password = getattr(args, "password", None) or os.environ.get("DEEPFETCH_PASSWORD") or None
-    return {"password": password, "keys": tuple(_volume_key(k) for k in getattr(args, "key", None) or ())}
+    specs = [*getattr(args, "key_first", ()), *getattr(args, "key", ())]
+    return {"password": password, "keys": tuple(_volume_key(k) for k in specs)}
 
 
 def _volume_key(spec: str) -> VolumeKey:
     kind, sep, value = spec.partition(":")
-    if not sep:
-        raise ValueError(f"--key takes KIND:VALUE, got {kind!r}")
+    if not sep:  # the value is likely a bare secret: never echo it
+        raise ValueError("--key takes KIND:VALUE, such as recovery:DIGITS")
     if kind == "recovery":
         return VolumeKey.recovery(value)
     if kind == "password":
@@ -110,7 +127,7 @@ def _volume_key(spec: str) -> VolumeKey:
             return VolumeKey.startup_key(f.read())
     if kind == "fvek":
         return VolumeKey.fvek(bytes.fromhex(value))
-    raise ValueError(f"--key kind {kind!r} is not recovery, password, startup-key or fvek")
+    raise ValueError("--key kind is not recovery, password, startup-key or fvek")
 
 
 def _manifest(args) -> int:
@@ -164,9 +181,11 @@ def _ls(args) -> int:
                 kind = f"deleted {record.kind}" if getattr(record, "deleted", False) else record.kind
                 print(f"{path}\t{kind}\t{size}\t{pointer}")
 
-    asyncio.run(run())
-    for path, error in skipped:
-        print(f"deepfetch: not entered: {path}: {type(error).__name__}: {error}", file=sys.stderr)
+    try:
+        asyncio.run(run())
+    finally:
+        for path, error in skipped:
+            print(f"deepfetch: not entered: {path}: {type(error).__name__}: {error}", file=sys.stderr)
     return 0
 
 
