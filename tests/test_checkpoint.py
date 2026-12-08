@@ -9,7 +9,7 @@ import pytest
 from deepfetch.codecs.checkpoint import WINDOW, CheckpointDecoder, IndexWriter, libz, read_window, restore_decoder
 from deepfetch.errors import CorruptData
 
-needs_libz = pytest.mark.skipif(libz() is None, reason="no loadable libz")
+needs_libz = pytest.mark.skipif(libz() is None, reason="no loadable zlib: set DEEPFETCH_ZLIB")
 MODES = pytest.mark.parametrize("gz", [False, True], ids=["deflate", "gzip"])
 
 
@@ -185,3 +185,60 @@ def test_corrupt_input_raises(gz):
         s[0] |= 0b110  # block type 3 is reserved
     with pytest.raises(CorruptData):
         drain(CheckpointDecoder(gzip=gz), bytes(s), 1 << 20, 1 << 20)
+
+
+@pytest.fixture
+def fresh_libz(monkeypatch):
+    """libz() as if no zlib had loaded yet in this process."""
+    from deepfetch.codecs import checkpoint
+
+    monkeypatch.setattr(checkpoint, "_lib", [])
+    return checkpoint
+
+
+def test_override_is_the_only_candidate(fresh_libz, monkeypatch, tmp_path):
+    missing = str(tmp_path / "no-zlib.dll")
+    monkeypatch.setenv("DEEPFETCH_ZLIB", missing)
+    assert fresh_libz.candidates() == [missing]
+    assert fresh_libz.libz() is None
+
+
+def test_windows_looks_beside_python(fresh_libz, monkeypatch):
+    import os
+    import sys
+
+    monkeypatch.delenv("DEEPFETCH_ZLIB", raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert fresh_libz.candidates()[-1] == os.path.join(sys.base_prefix, "DLLs", "zlib1.dll")
+
+
+def test_zlib_with_another_ulong_size_is_skipped(fresh_libz, monkeypatch):
+    import ctypes
+
+    class Fn:
+        def __init__(self, value=0):
+            self.value = value
+
+        def __call__(self, *a):
+            return self.value
+
+    class FakeZlib:
+        def __init__(self, name):
+            # Bits 2 and 3 of zlibCompileFlags: 0 means a 16-bit uLong, never c_ulong.
+            self.zlibCompileFlags = Fn(0)
+            self.zlibVersion = Fn(b"1.3.1")
+
+    monkeypatch.setattr(ctypes, "CDLL", FakeZlib)
+    monkeypatch.setenv("DEEPFETCH_ZLIB", "fake")
+    assert fresh_libz.libz() is None
+
+
+async def test_scan_names_the_override_when_no_zlib_loads(fresh_libz, monkeypatch, tmp_path):
+    from deepfetch import Client, LocalReader
+
+    monkeypatch.setenv("DEEPFETCH_ZLIB", str(tmp_path / "no-zlib.dll"))
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "a.tar.gz").write_bytes(gzip.compress(b"x"))
+    async with Client(LocalReader(tmp_path)) as client:
+        with pytest.raises(ValueError, match="DEEPFETCH_ZLIB"):
+            await client.scan("b", "a.tar.gz", checkpoints="s3://b/a.dfi")

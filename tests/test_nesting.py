@@ -191,7 +191,7 @@ async def test_checkpoints_let_deep_reads_skip_the_start(tmp_path, monkeypatch, 
     from deepfetch import CorruptData, LocalReader, RecordingReader, checkpoint
 
     if checkpoint.libz() is None:
-        pytest.skip("no loadable libz (Windows)")
+        pytest.skip("no loadable zlib: set DEEPFETCH_ZLIB")
     monkeypatch.setattr(checkpoint, "SPACING", 64 << 10)
     decoders = []
 
@@ -302,7 +302,7 @@ async def test_truncated_tar_gz_with_checkpoints_raises(tmp_path):
     from deepfetch import CorruptData, LocalReader, checkpoint
 
     if checkpoint.libz() is None:
-        pytest.skip("no loadable libz (Windows)")
+        pytest.skip("no loadable zlib: set DEEPFETCH_ZLIB")
     (tmp_path / "b").mkdir()
     data = gzip.compress(tar_of({f"m{i}": _mixed(50_000, i) for i in range(10)}))
     (tmp_path / "b" / "a.tgz").write_bytes(data[: len(data) // 2])
