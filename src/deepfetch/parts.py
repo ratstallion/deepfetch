@@ -15,6 +15,7 @@ from typing import AsyncIterator
 from .errors import InvalidArchive, ObjectChanged, ShortRead
 from .models import SourceObject, SourceSeries, series_digest, series_keys
 from .source import aclose as _close
+from .source import short_read
 from .storage.base import ObjectReader
 
 # Ranges longer than PARALLEL_MIN are read as PIECE-byte ranges, PARALLEL at a time.
@@ -84,6 +85,11 @@ class Parts:
             starts.append(starts[-1] + n)
         return starts
 
+    @property
+    def known_size(self) -> int | None:
+        """The total size: from the objects' sizes, or once `starts` has HEADed them."""
+        return self.size if self.size is not None or self._starts is None else self._starts[-1]
+
     async def part_end(self, pos: int) -> int:
         """The end of the Part that holds byte `pos`, or the total size for one object."""
         if len(self.source) == 1 and self.series is None:
@@ -152,10 +158,10 @@ class Parts:
             i += 1
 
     async def get(self, start: int, end: int) -> bytes:
-        """All bytes in [start, end), or ShortRead."""
+        """All bytes in [start, end), or the error short_read gives."""
         parts = [c async for c in self.read_range(start, end)]
         data = parts[0] if len(parts) == 1 else b"".join(parts)
         if len(data) < end - start:
             last = self.source[-1]
-            raise ShortRead(f"s3://{last.bucket}/{last.key}: wanted {end - start} bytes at {start}, got {len(data)}")
+            raise short_read(self, start, end, len(data), f"s3://{last.bucket}/{last.key}")
         return data[: end - start]

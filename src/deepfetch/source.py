@@ -13,7 +13,7 @@ import asyncio
 from typing import AsyncIterator, Awaitable, Callable
 
 from .codecs.decode import CheckedDecoder, Decoder, DecoderFactory
-from .errors import DiscardLimitExceeded, ShortRead
+from .errors import DeepfetchError, DiscardLimitExceeded, InvalidArchive, ShortRead
 from .models import Seek
 from .storage.base import ByteSource
 
@@ -46,11 +46,23 @@ async def aclose(it) -> None:
         await close()
 
 
+def short_read(src: ByteSource, start: int, end: int, got: int, what: str) -> DeepfetchError:
+    """The error for a read of [start, end) from `src` that returned only `got`
+    bytes. When `src` has a known size and the range runs past it, the structure
+    that named the range is wrong: InvalidArchive. Otherwise storage returned
+    fewer bytes than the object holds: ShortRead, a storage fault. A Parts knows
+    its size once its objects are HEADed (`known_size`)."""
+    size = getattr(src, "known_size", src.size)
+    if size is not None and end > size:
+        return InvalidArchive(f"{what}: bytes {start} to {end} run past the end of the {size} bytes that hold them")
+    return ShortRead(f"{what}: wanted {end - start} bytes at offset {start}, got {got}")
+
+
 async def read_exact(src: ByteSource, start: int, end: int, what: str = "read") -> bytes:
-    """Exactly the bytes in [start, end) of `src`, or ShortRead naming `what`."""
+    """Exactly the bytes in [start, end) of `src`, or the error short_read gives."""
     data = await read_all(src, start, end)
     if len(data) != end - start:
-        raise ShortRead(f"{what}: wanted {end - start} bytes at offset {start}, got {len(data)}")
+        raise short_read(src, start, end, len(data), what)
     return data
 
 

@@ -35,9 +35,9 @@ from collections import OrderedDict, deque
 from typing import AsyncIterator, Callable, NamedTuple
 
 from . import decmpfs
-from ..errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from ..errors import CorruptData, InvalidArchive, MemberMismatch
 from ..models import HfsLayer, HfsRecord, Seek
-from ..source import aclose, read_exact
+from ..source import aclose, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import hfs_time
 
@@ -480,7 +480,7 @@ class _Volume:
             finally:
                 await aclose(stream)
             if got != n:
-                raise ShortRead(f"HFS+: wanted {n} bytes at offset {off}, got {got}")
+                raise short_read(self.parent, off, off + n, got, "HFS+")
 
     async def leaf_record(self, node: int, cnid: int) -> tuple[bytes, int, int, str] | None:
         """(leaf, data start, record end, name) of the file or folder record with

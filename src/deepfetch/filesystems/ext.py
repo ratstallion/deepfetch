@@ -23,9 +23,9 @@ from bisect import bisect_left
 from collections import OrderedDict, deque
 from typing import AsyncIterator, Iterator, NamedTuple
 
-from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead
+from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch
 from ..models import ExtLayer, ExtRecord, Seek
-from ..source import aclose, read_exact
+from ..source import aclose, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import unix_time
 
@@ -517,7 +517,7 @@ class _Volume:
                 finally:
                     await _close(stream)
                 if got != n:
-                    raise ShortRead(f"ext: wanted {n} bytes at offset {off}, got {got}")
+                    raise short_read(self.parent, off, off + n, got, "ext")
         finally:
             await _close(pieces)
 

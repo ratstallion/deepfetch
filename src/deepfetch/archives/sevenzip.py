@@ -27,10 +27,10 @@ from typing import AsyncIterator, Iterator
 
 from ..codecs.decode import MAX_WINDOW, Decoder, DecoderFactory, _lzma1_filter, deflate64_decoder, deflate_decoder
 from ..codecs.decode import require_extra, zstd_decoder
-from ..errors import CorruptData, CRCMismatch, EncryptedMember, InvalidArchive, ShortRead, SizeMismatch, WrongPassword
+from ..errors import CorruptData, CRCMismatch, EncryptedMember, InvalidArchive, SizeMismatch, WrongPassword
 from ..errors import InvalidPointer, UnsupportedCompressionMethod
 from ..models import SEVENZIP_AES, SevenZipCoder, SevenZipLayer, SevenZipRecord
-from ..source import DecodedSource, read_all, read_exact
+from ..source import DecodedSource, read_all, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import filetime
 
@@ -876,7 +876,7 @@ class _Slice:
             if aclose is not None:
                 await aclose()
         if got < end - start:
-            raise ShortRead(f"7z pack stream: wanted {end - start} bytes at {self._start + start}, got {got}")
+            raise short_read(self._parent, self._start + start, self._start + end, got, "7z pack stream")
 
 
 def _check_layer(layer: SevenZipLayer) -> None:
@@ -948,7 +948,7 @@ class SevenZipMemberSource:
                 raise WrongPassword(f"7z Member {layer.name!r} does not decrypt: wrong password, or corrupt") from e
             raise
         if got != end - start:
-            raise ShortRead(f"7z Member {layer.name!r}: wanted {end - start} bytes, got {got}")
+            raise short_read(self._folder, layer.offset + start, layer.offset + end, got, f"7z Member {layer.name!r}")
         if whole and crc != layer.crc32:
             if layer.encrypted:
                 raise WrongPassword(f"7z Member {layer.name!r} does not decrypt: wrong password, or corrupt")

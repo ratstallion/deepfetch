@@ -150,9 +150,7 @@ async def test_bad_ewf_geometry_is_rejected(per_chunk, sectors):
         await scan_list(reader, "x.E01")
 
 
-async def test_partition_past_the_end_of_the_disk_raises_short_read():
-    from deepfetch import ShortRead
-
+async def test_partition_past_the_end_of_the_disk_is_invalid():
     mbr = bytearray(512)
     struct.pack_into("<B3sB3sII", mbr, 446, 0, b"\0\0\0", 0x83, b"\0\0\0", 2, 1000)
     mbr[510:512] = b"\x55\xaa"
@@ -160,7 +158,7 @@ async def test_partition_past_the_end_of_the_disk_raises_short_read():
     reader.put(bytes(mbr) + bytes(512) + b"\xab" * 5120, key="disk.dd")
     scan, (record,) = await scan_list(reader, "disk.dd")
     async with Client(reader) as client:
-        with pytest.raises(ShortRead):
+        with pytest.raises(InvalidArchive, match="past the end"):
             await client.fetch(scan.pointer(record))
 
 

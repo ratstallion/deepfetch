@@ -6,7 +6,7 @@ import tarfile
 
 import pytest
 
-from deepfetch.errors import InvalidArchive, MemberMismatch, ShortRead
+from deepfetch.errors import InvalidArchive, MemberMismatch
 from deepfetch.models import Seek, TarLayer
 from deepfetch.archives.tar import TarContainer, scan_tar
 from deepfetch.times import unix_time
@@ -228,11 +228,11 @@ async def test_truncated(seekable):
     # A header cut short raises.
     with pytest.raises(InvalidArchive, match="cut short"):
         await scan(BytesSource(data[: recs[2].offset - 100], seekable))
-    # Bytes that end inside a Member's data end the scan; fetching it is a ShortRead.
+    # Bytes that end inside a Member's data end the scan; fetching it is past their end.
     big = next(r for r in recs if r.name == "big.bin")
     cut = data[: big.offset + 1000]
     assert [r.name for r in await scan(BytesSource(cut, seekable))] == [r.name for r in recs[:5]]
-    with pytest.raises(ShortRead):
+    with pytest.raises(InvalidArchive, match="past the end"):
         await collect(TarContainer(BytesSource(cut, seekable)).open(big.layer()).read(0, big.size))
 
 

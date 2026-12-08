@@ -23,9 +23,9 @@ from bisect import bisect_right
 from collections import OrderedDict
 from typing import AsyncIterator, NamedTuple
 
-from ..errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from ..errors import CorruptData, InvalidArchive, MemberMismatch
 from ..models import FatLayer, FatRecord, Seek
-from ..source import aclose, read_exact
+from ..source import aclose, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import dos_date, dos_time, utc_offset
 
@@ -327,7 +327,7 @@ async def _read_segments(parent: ByteSource, pieces: list[tuple[int, int]]) -> A
         finally:
             await _close(stream)
         if got != n:
-            raise ShortRead(f"FAT: wanted {n} bytes at offset {off}, got {got}")
+            raise short_read(parent, off, off + n, got, "FAT")
 
 
 async def _entries(vol: _Volume, pieces: list[tuple[int, int]], chunk_size: int) -> AsyncIterator[tuple[int, bytes]]:

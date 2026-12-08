@@ -17,9 +17,9 @@ import uuid
 import zlib
 from typing import AsyncIterator
 
-from ..errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from ..errors import CorruptData, InvalidArchive, MemberMismatch
 from ..models import PartitionLayer, PartitionRecord, Seek
-from ..source import read_exact
+from ..source import read_exact, short_read
 from ..storage.base import ByteSource
 
 SECTOR = 512
@@ -195,4 +195,4 @@ class PartitionSource:
             if aclose is not None:
                 await aclose()
         if got < end - start:
-            raise ShortRead(f"partition {self._layer.index}: wanted {end - start} bytes at {start}, got {got}")
+            raise short_read(self._c._parent, base + start, base + end, got, f"partition {self._layer.index}")

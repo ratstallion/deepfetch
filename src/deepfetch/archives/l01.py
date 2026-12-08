@@ -23,12 +23,13 @@ import hashlib
 import zlib
 from typing import AsyncIterator, Iterator
 
-from ..errors import CorruptData, InvalidArchive, ShortRead
+from ..errors import CorruptData, InvalidArchive
 from ..images.ewf import Ltree
 from ..models import L01Layer, L01Record, Seek
 from ..storage.base import ByteSource
 from ..times import unix_time
 from ..parts import Parts
+from ..source import short_read
 
 _FIRST_READ = 64 << 10  # the first file list request: enough for `rec` in one GET
 _MOST_READ = 8 << 20  # file list requests double up to this
@@ -368,7 +369,7 @@ class L01Source:
         finally:
             await stream.aclose()
         if got < hi - lo:
-            raise ShortRead(f"entry {layer.name!r}: wanted {hi - lo} media bytes at {lo}, got {got}")
+            raise short_read(self._parent, lo, hi, got, f"entry {layer.name!r}")
         if md5 is not None and md5.hexdigest() != layer.md5:
             raise CorruptData(f"entry {layer.name!r} does not match its stored MD5")
 

@@ -7,7 +7,8 @@ header block right before them.
 
 A header cut short raises InvalidArchive. Data cut short ends the scan cleanly,
 since the next header lies past the end of the bytes; a fetch of that Member
-raises ShortRead.
+raises InvalidArchive when the size of the bytes under the tar is known, and
+ShortRead when it is not.
 """
 
 from __future__ import annotations
@@ -19,9 +20,10 @@ import tarfile
 import zlib
 from typing import AsyncIterator, Callable, NamedTuple
 
-from ..errors import InvalidArchive, MemberMismatch, ShortRead
+from ..errors import InvalidArchive, MemberMismatch
 from ..models import Seek, TarLayer, TarRecord
 from ..source import aclose as _close
+from ..source import short_read
 from ..storage.base import ByteSource
 from ..times import decimal_time, unix_time
 
@@ -439,4 +441,4 @@ class TarMemberSource:
         finally:
             await _close(stream)
         if got < want:
-            raise ShortRead(f"Member {layer.name!r}: wanted {want} bytes at offset {lo}, got {got}")
+            raise short_read(self._parent, lo, lo + want, got, f"Member {layer.name!r}")
