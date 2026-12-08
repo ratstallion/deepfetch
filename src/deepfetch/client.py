@@ -497,7 +497,12 @@ class Client:
             return Scan(header("stream"), _one(stream_record(method)))
         if _is_tar(head):
             return Scan(header("tar"), self._tar_records(parent, chunk_size, checkpoints))
-        if head[:8] in (*EWF_SIGNATURES, *EWF_LOGICAL) and not prefix:
+        if head[:8] in (*EWF_SIGNATURES, *EWF_LOGICAL):
+            if prefix:
+                # A scan finds an Image's segments by their object names, and a pointer
+                # names storage objects, so an Image inside a Member is not read.
+                raise InvalidArchive("an EWF Image (E01, Ex01, L01 or Lx01) inside another format, which deepfetch "
+                                     "does not read")
             if discover and len(source) == 1:
                 source = await self._ewf_segments(source[0], head[:8])
             return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots, keys)
@@ -505,9 +510,6 @@ class Client:
         if kind is not None:
             return await self._scan_vdisk(source, root, prefix, parent, kind, chunk_size, header, deleted, password,
                                           snapshots, keys)
-        if head[:8] in EWF_LOGICAL:
-            raise InvalidArchive("a logical evidence file (L01 or Lx01) inside another container, which deepfetch "
-                                 "does not read")
         # A compressed parent's 2 KiB head already holds the bytes at 1024 that name HFS+ and ext.
         media = await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency, deleted,
                                        snapshots, keys, password)
