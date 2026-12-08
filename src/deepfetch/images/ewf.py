@@ -9,9 +9,10 @@ stream or the raw bytes followed by their Adler-32.
 
 `scan_ewf` reads only the descriptors, the volume section and each table's
 24-byte header: a few small requests per segment. A table's entries load on
-first use, into an LRU of tables, so a 1 TB Image (32M chunks of 32 KiB, 12 bytes
-of index per chunk) never holds its whole chunk index. `table2` sections are
-copies of `table` and are not read. SMART .s01 is out of scope.
+first use, as their raw bytes, and each chunk's offset and size are worked out
+when it is looked up. Tables stay cached up to _TABLE_BYTES of entries per Image:
+every table of a 500 GB Image (15M chunks of 32 KiB, 4 bytes each). `table2`
+sections are copies of `table` and are not read. SMART .s01 is out of scope.
 
 An Ex01 Image (EWF2, EnCase 7 and later) has the same shape with other structures:
 a 32-byte file header, section descriptors of 64 bytes that follow their data and
@@ -56,7 +57,7 @@ TABLE_HEADER = 24
 # so following the chain costs one request per section.
 _PEEK = DESCRIPTOR + VOLUME
 _SCAN_CONCURRENCY = 16  # segments scanned at once
-_TABLE_ENTRIES = 4 << 20  # most cached chunk entries per Image: 48 MiB
+_TABLE_BYTES = 64 << 20  # most bytes of cached table entries per Image
 _AHEAD = 3  # runs a read loads ahead of the one it yields
 _MAX_RUN = 8 << 20  # largest coalesced chunk read, and most media bytes one run decodes
 # A loaded chunk's stored size holds its flags in the top three bits.
@@ -131,14 +132,64 @@ class EwfFacts:
 
 
 class ChunkTable:
-    """One loaded table: per chunk, the Parts offset and the stored size, with the
-    flags in its top bits (_COMPRESSED, _PATTERN, _UNCHECKED). A pattern fill
-    chunk holds its pattern in place of the offset. 12 bytes per chunk."""
+    """One loaded E01 table: its raw entries, 4 bytes per chunk. `entry(k)` works
+    out chunk k's Parts offset and stored size, so a load costs no Python loop over
+    the entries."""
 
-    __slots__ = ("offsets", "sizes")
+    __slots__ = ("info", "entries")
 
-    def __init__(self, offsets: array, sizes: array):
-        self.offsets, self.sizes = offsets, sizes
+    def __init__(self, info: TableInfo, entries: array):
+        self.info, self.entries = info, entries
+
+    @property
+    def nbytes(self) -> int:
+        return 4 * len(self.entries)
+
+    def entry(self, k: int) -> tuple[int, int]:
+        """(Parts offset, stored size with _COMPRESSED) of the table's chunk k. The
+        stored size runs to the next entry, and for the last entry to the next
+        section descriptor in the segment."""
+        t, e = self.info, self.entries
+        flags = e[k]
+        off = t.base + (flags & 0x7FFFFFFF)
+        if k + 1 < t.count:
+            end = t.base + (e[k + 1] & 0x7FFFFFFF)
+        else:
+            b = bisect.bisect_right(t.bounds, off)
+            end = t.bounds[b] if b < len(t.bounds) else off
+        if not off < end <= off + _SIZE:
+            raise InvalidArchive(f"EWF chunk {t.first + k} has {end - off} stored bytes")
+        return t.seg_start + off, (end - off) | (flags & _COMPRESSED)
+
+
+_ENTRY2 = struct.Struct("<QII")
+
+
+class ChunkTable2:
+    """One loaded Ex01 sector table: its raw entries, 16 bytes per chunk, each the
+    chunk's segment offset (or its fill pattern), stored size and flags: 1
+    compressed, 2 followed by an Adler-32, 4 pattern fill. `entry(k)` returns
+    (Parts offset or pattern, stored size with _COMPRESSED, _PATTERN or
+    _UNCHECKED). `limit` bounds a stored size."""
+
+    __slots__ = ("info", "raw", "limit")
+
+    def __init__(self, info: TableInfo, raw: bytes, limit: int):
+        self.info, self.raw, self.limit = info, raw, limit
+
+    @property
+    def nbytes(self) -> int:
+        return len(self.raw)
+
+    def entry(self, k: int) -> tuple[int, int]:
+        t = self.info
+        off, size, flags = _ENTRY2.unpack_from(self.raw, 16 * k)
+        if flags & 5 == 5:
+            return off, _PATTERN
+        if not 0 < size <= self.limit or off < HEADER2 or off + size > t.seg_size:
+            raise InvalidArchive(f"Ex01 chunk {t.first + k}: {size} stored bytes at {off} in a segment of "
+                                 f"{t.seg_size}")
+        return t.seg_start + off, size | (_COMPRESSED if flags & 1 else 0) | (0 if flags & 3 else _UNCHECKED)
 
 
 def _check(data: bytes, stored: int, what: str) -> None:
@@ -466,55 +517,22 @@ async def scan_ewf(parts: Parts) -> EwfFacts:
                     method=methods.pop(), md5=md5, sha1=sha1, info=info, ltree=ltree)
 
 
-async def load_table(parts: Parts, t: TableInfo, chunk: int = 0) -> ChunkTable:
-    """Read one table's entries and their checksum, if any, in one request and derive each
-    chunk's stored size: up to the next entry, and for the last entry up to the
-    next section descriptor in the segment. An Ex01 table stores each size, and
-    `chunk` (bytes per chunk) bounds it."""
+async def load_table(parts: Parts, t: TableInfo, chunk: int = 0) -> ChunkTable | ChunkTable2:
+    """Read one table's entries and their checksum, if any, in one request. The
+    entries are kept raw: each chunk's offset and size are worked out on lookup.
+    `chunk` (bytes per chunk) bounds an Ex01 chunk's stored size."""
     if t.bounds is None:
-        return await _load_table2(parts, t, chunk)
+        n = t.count
+        raw = await parts.get(t.at, t.at + 16 * n + 4)
+        _check(raw[: 16 * n], struct.unpack_from("<I", raw, 16 * n)[0], "Ex01 sector table entries")
+        return ChunkTable2(t, raw[: 16 * n], 2 * chunk + 4096)  # deflate and bzip2 never grow a chunk this much
     raw = await parts.get(t.at, t.at + 4 * t.count + 4 * t.footer)
     if t.footer:
         _check(raw[: 4 * t.count], struct.unpack_from("<I", raw, 4 * t.count)[0], "table entries")
     entries = array("I", raw[: 4 * t.count])
     if sys.byteorder == "big":
         entries.byteswap()
-    offsets, sizes = array("Q", bytes(8 * t.count)), array("I", bytes(4 * t.count))
-    for k, e in enumerate(entries):
-        offsets[k] = t.base + (e & 0x7FFFFFFF)
-    for k in range(t.count):
-        off = offsets[k]
-        if k + 1 < t.count:
-            end = offsets[k + 1]
-        else:
-            b = bisect.bisect_right(t.bounds, off)
-            end = t.bounds[b] if b < len(t.bounds) else off
-        if not off < end <= off + _SIZE:
-            raise InvalidArchive(f"EWF chunk {t.first + k} has {end - off} stored bytes")
-        sizes[k] = (end - off) | (entries[k] & _COMPRESSED)
-        offsets[k] = t.seg_start + off
-    return ChunkTable(offsets, sizes)
-
-
-async def _load_table2(parts: Parts, t: TableInfo, chunk: int) -> ChunkTable:
-    """Read one Ex01 sector table's entries and their Adler-32 in one request. Each
-    16-byte entry holds the chunk's segment offset (or its fill pattern), stored
-    size and flags: 1 compressed, 2 followed by an Adler-32, 4 pattern fill."""
-    n = t.count
-    raw = await parts.get(t.at, t.at + 16 * n + 4)
-    _check(raw[: 16 * n], struct.unpack_from("<I", raw, 16 * n)[0], "Ex01 sector table entries")
-    offsets, sizes = array("Q", bytes(8 * n)), array("I", bytes(4 * n))
-    limit = 2 * chunk + 4096  # deflate and bzip2 never grow a chunk this much
-    for k, (off, size, flags) in enumerate(struct.iter_unpack("<QII", raw[: 16 * n])):
-        if flags & 5 == 5:
-            offsets[k], sizes[k] = off, _PATTERN
-            continue
-        if not 0 < size <= limit or off < HEADER2 or off + size > t.seg_size:
-            raise InvalidArchive(f"Ex01 chunk {t.first + k}: {size} stored bytes at {off} in a segment of "
-                                 f"{t.seg_size}")
-        offsets[k] = t.seg_start + off
-        sizes[k] = size | (_COMPRESSED if flags & 1 else 0) | (0 if flags & 3 else _UNCHECKED)
-    return ChunkTable(offsets, sizes)
+    return ChunkTable(t, entries)
 
 
 def decode_chunk(stored: bytes, compressed: bool, want: int, i: int, *, method: int = 1,
@@ -557,19 +575,20 @@ def decode_chunk(stored: bytes, compressed: bool, want: int, i: int, *, method: 
 
 class EwfContainer:
     """A mounted EWF Image (ADR 0007). The segment scan runs once, on the first
-    read, and is cached with the container. Loaded chunk tables (`tables` at most)
-    and decoded chunks (`chunks` at most) are kept in LRUs shared by every
-    EwfMedia the container opens. Concurrent reads that need the same table or
-    the same run of chunks wait for one load instead of each reading it."""
+    read, and is cached with the container. Loaded chunk tables (_TABLE_BYTES of
+    entries, and `tables` at most when given) and decoded chunks (`chunks` at most)
+    are kept in LRUs shared by every EwfMedia the container opens. Concurrent reads
+    that need the same table or the same run of chunks wait for one load instead
+    of each reading it."""
 
-    def __init__(self, parts: Parts, *, chunks: int = 64, tables: int = 64):
+    def __init__(self, parts: Parts, *, chunks: int = 64, tables: int | None = None):
         self.parts = parts
         self._facts: EwfFacts | None = None
         self._scan: asyncio.Future | None = None
-        self._tables: OrderedDict[int, ChunkTable] = OrderedDict()
+        self._tables: OrderedDict[int, ChunkTable | ChunkTable2] = OrderedDict()
         self._chunks: OrderedDict[int, bytes] = OrderedDict()
         self._max_tables, self._max_chunks = tables, chunks
-        self._entries = 0  # chunk entries in the cached tables
+        self._table_bytes = 0  # bytes of entries in the cached tables
         self._loading: dict[int, asyncio.Future] = {}  # table number -> its load in flight
         self._running: dict[int, asyncio.Future] = {}  # first chunk -> its run in flight
 
@@ -588,8 +607,8 @@ class EwfContainer:
 
     @property
     def nbytes(self) -> int:
-        """About the bytes the caches hold: 12 per table entry, plus decoded chunks."""
-        return 12 * self._entries + sum(map(len, self._chunks.values()))
+        """About the bytes the caches hold: table entries, plus decoded chunks."""
+        return self._table_bytes + sum(map(len, self._chunks.values()))
 
     def open(self, layer: EwfLayer) -> EwfMedia:
         """A ByteSource over the media bytes. No I/O until the first read."""
@@ -607,15 +626,14 @@ class EwfContainer:
             table = await _shared(self._loading, n, lambda: load_table(self.parts, facts.tables[n], facts.chunk))
             if n not in self._tables:
                 self._tables[n] = table
-                self._entries += len(table.offsets)
-            # At most `tables` tables and _TABLE_ENTRIES entries (12 bytes each), keeping the newest.
-            while len(self._tables) > 1 and (len(self._tables) > self._max_tables
-                                             or self._entries > _TABLE_ENTRIES):
-                self._entries -= len(self._tables.popitem(last=False)[1].offsets)
+                self._table_bytes += table.nbytes
+            # At most _TABLE_BYTES of entries, and `tables` tables when set, keeping the newest.
+            while len(self._tables) > 1 and (self._table_bytes > _TABLE_BYTES or self._max_tables is not None
+                                             and len(self._tables) > self._max_tables):
+                self._table_bytes -= self._tables.popitem(last=False)[1].nbytes
         else:
             self._tables.move_to_end(n)
-        k = i - facts.tables[n].first
-        return table.offsets[k], table.sizes[k]
+        return table.entry(i - facts.tables[n].first)
 
     def _cached(self, i: int) -> bytes | None:
         data = self._chunks.get(i)

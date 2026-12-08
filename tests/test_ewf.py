@@ -41,7 +41,7 @@ async def entries(parts: Parts):
     out = []
     for t in facts.tables:
         table = await load_table(parts, t)
-        out += [(o, s & 0x7FFFFFFF, bool(s >> 31)) for o, s in zip(table.offsets, table.sizes)]
+        out += [(o, s & 0x7FFFFFFF, bool(s >> 31)) for o, s in map(table.entry, range(t.count))]
     return out
 
 
@@ -203,3 +203,28 @@ async def test_a_fetch_after_scan_reuses_the_mounted_image():
         reader.calls.clear()
         await client.fetch(pointers[0], first=4096)
     assert len(reader.gets()) <= 2  # the chunks under the bytes; a fresh mount reads the segment headers again
+
+
+async def test_tables_stay_cached_up_to_a_limit_in_bytes(monkeypatch):
+    from deepfetch.images import ewf
+
+    _, parts = mount("gpt")
+    facts = await scan_ewf(parts)
+    assert len(facts.tables) > 2
+    layer = EwfLayer(size=facts.size, chunk=facts.chunk)
+
+    async def touch_every_table(container: EwfContainer) -> None:
+        for t in facts.tables:
+            assert await read_all(container.open(layer), t.first * CHUNK, t.first * CHUNK + 1)
+
+    container = EwfContainer(parts, chunks=1)
+    await touch_every_table(container)
+    assert len(container._tables) == len(facts.tables)
+    assert container.nbytes == 4 * facts.chunk_count + CHUNK  # raw 4-byte entries, plus one decoded chunk
+
+    biggest = 4 * max(t.count for t in facts.tables)
+    monkeypatch.setattr(ewf, "_TABLE_BYTES", biggest)
+    container = EwfContainer(parts, chunks=1)
+    await touch_every_table(container)
+    assert 1 <= len(container._tables) < len(facts.tables)
+    assert container._table_bytes <= biggest
