@@ -779,7 +779,7 @@ class VdiskContainer:
                 while j * block < end and (offsets[j] if j < count else None) == off:
                     j += 1
                 n = min(end, j * block) - pos
-                if off is None:
+                if off is None and disk.parent_id is not None:
                     async for chunk in self._from_parent(disk, base + pos, base + pos + n):
                         yield chunk
                 else:
@@ -879,7 +879,10 @@ class VdiskMedia:
         disk = await self._c.mapping()
         if disk.size != self._layer.size:
             raise MemberMismatch(f"virtual disk is {disk.size} bytes, the Layer says {self._layer.size}")
-        async for chunk in self._c.read(disk, start, end):
+        # One extent, as every disk but a VMDK descriptor has, skips a generator per read.
+        chunks = (self._c.read(disk, start, end) if len(disk.extents) > 1
+                  else self._c._extent(disk, disk.extents[0], start, min(end, disk.size)))
+        async for chunk in chunks:
             yield chunk
 
 
