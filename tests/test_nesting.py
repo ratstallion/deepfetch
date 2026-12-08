@@ -412,3 +412,19 @@ async def test_walk_reports_what_it_lists_and_does_not_enter():
     # boot.bin starts like an NTFS volume and does not mount: a reader may want to know.
     # inner.zip cannot be read without its password, so it is a file; its record says encrypted.
     assert [(p, type(e)) for p, e in skipped] == [("boot.bin", InvalidArchive)]
+
+
+@pytest.mark.parametrize("name, signature", [
+    ("disk.E01", b"EVF\x09\x0d\x0a\xff\x00"), ("disk.Ex01", b"EVF2\r\n\x81\x00"),
+    ("files.L01", b"LVF\x09\x0d\x0a\xff\x00"), ("files.Lx01", b"LEF2\r\n\x81\x00"),
+])
+async def test_an_ewf_image_inside_another_format_is_reported_not_read(name, signature):
+    from deepfetch import InvalidArchive
+
+    reader = MemoryReader()
+    reader.put(zipfix.make([(name, signature + bytes(4096))]))
+    skipped = []
+    async with Client(reader) as client:
+        paths = [p async for p, _, _ in client.walk("b", "a.zip", skipped=skipped)]
+    assert paths == [name]
+    assert [(p, type(e)) for p, e in skipped] == [(name, InvalidArchive)]
