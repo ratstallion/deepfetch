@@ -92,7 +92,7 @@ with deepfetch.SyncClient(deepfetch.LocalReader("tests/fixtures")) as client:
             print(path, len(client.fetch(pointer, password="deepfetch-pw")))
 ```
 
-Fixtures under `tests/fixtures/<dir>/` read as bucket `<dir>`. Most are compressed with xz or gzip, and deepfetch reads them through it; decompress an E01 set first, since its segments are found by name. `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files. The E01 fixtures in `images/` hold partitions with no Filesystem.
+Fixtures under `tests/fixtures/<dir>/` read as bucket `<dir>`. Most are compressed with xz or gzip, and deepfetch reads them through it; decompress an E01 set first, since its segments are found by name. [tests/fixtures/README.md](tests/fixtures/README.md) names the fixture to try for each format, with its password or key. `e01/fat.E01.xz` is an E01 holding a Filesystem that reads once decompressed.
 
 ## Working on the code
 
