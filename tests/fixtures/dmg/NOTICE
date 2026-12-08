@@ -1,0 +1,8 @@
+apm.dmg, hfsplus_zlib.dmg and hfsplus.sparseimage are dfVFS test data
+(https://github.com/log2timeline/dfvfs/tree/main/test_data), Apache License 2.0,
+stored here xz-compressed and otherwise unchanged.
+
+files.sha256 lists the data fork of each file that 7-Zip 16.02 (p7zip-full,
+Debian bookworm) extracts from each image. The media of hfsplus_zlib.dmg hashes
+to c86d3616818e175caca2f6022f49e190e5b1cfe39b2e8f9373119e22aa7eaf58, the raw
+disk that `qemu-img convert -f dmg -O raw` writes from it.
