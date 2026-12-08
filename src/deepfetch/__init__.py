@@ -9,7 +9,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 from .bde import VolumeKey
 from .client import Client, Scan, detect_format

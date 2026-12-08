@@ -63,6 +63,8 @@ def samples() -> dict[str, bytes]:
         "vhdx": _xz(F / "vdisk" / "disk.vhdx.xz"),
         "vmdk": _xz(F / "vdisk" / "stream.vmdk.xz"),
         "vhd": _xz(F / "vdisk" / "dynamic.vhd.xz"),
+        "apfs": _xz(F / "apfs" / "apfs.raw.xz"),
+        "hfs": _xz(F / "hfs" / "hfsplus.raw.xz"),
     }
 
 
