@@ -19,9 +19,11 @@ from ..errors import CorruptData
 # Deflate's largest back-reference distance: the output a restore needs as zdict.
 WINDOW = 32 << 10
 
-# Default decoded bytes between checkpoints. Ticket 0006 keeps the gap under the
-# 64 MiB discard limit.
-SPACING = 4 << 20
+# Default decoded bytes between checkpoints. A fetch decodes on average half of
+# it before its file starts, so 1 MiB keeps a tar.gz fetch near 1 MB read, at an
+# index about 2.6% of the tar's size. Indexes built at 4 MiB before 1.4.2 still
+# work: a pointer names its own checkpoint.
+SPACING = 1 << 20
 
 Z_OK, Z_STREAM_END, Z_BUF_ERROR, Z_BLOCK = 0, 1, -5, 5
 
