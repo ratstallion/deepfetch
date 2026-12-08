@@ -1,0 +1,58 @@
+# Fan-out benchmark
+
+Measures the main way deepfetch is used: one source is scanned once, and each file's pointer goes to a pool of worker processes that fetch it. The floor is 1,000 files/s at 100 workers on every format. Every release must pass it.
+
+## What it models
+
+- Store: every HEAD and GET waits 20 ms before its first byte, then streams at no more than 100 MB/s per GET and 1.5 GB/s across all workers. `simstore.py` serves local files at that speed. The 1.5 GB/s budget is one clock shared by every process.
+- Workers: 100 processes. Each has one `SyncClient` and 8 threads that fetch one pointer at a time, as a dramatiq process with 8 threads would. A fetch returns the bytes and nothing else: no typing, no hashing. The benchmark checks each length; deepfetch checks the CRC.
+- Pointers: shuffled and dealt round-robin, so each worker fetches files from across the whole source, as a queue hands them out.
+- Sources: one generated tree. At full scale it is 1.2 million files and 176 GB: 87% of files under 64 KiB, 11% up to 1 MiB, 1.9% up to 8 MiB and 0.1% up to 64 MiB, log-uniform within each band. Files under 1 MiB are half text (about 3:1 under Deflate) and half random bytes; larger files are 20% text. `sources.py` writes the tree and builds each format from it:
+
+| Name | Source |
+| --- | --- |
+| `zip` | Info-ZIP, Deflate level 6 |
+| `tar` | GNU tar |
+| `tar.gz+cp` | `gzip -6` of the tar, scanned with seek checkpoints |
+| `tar.gz` | the same object, scanned without checkpoints |
+| `e01-ntfs` | EnCase 6 E01, fast Deflate, 32 KiB chunks, 1.4 GiB segments, of an MBR disk with one NTFS partition (4 KiB clusters) filled by ntfs-3g |
+| `apfs` | an APFS container with one volume, one extent per file, written by `tests/apfsfix.py` |
+| `7z` | 7-Zip LZMA2 level 5, solid |
+| `tar.xz` | `xz -6 -T1`: one block |
+
+## Running it
+
+Run it on Linux: seek checkpoints need libz, and Windows rounds a 20 ms sleep to its 15.6 ms timer. From the repository root:
+
+```sh
+docker build -t deepfetch-fanout benchmarks/fanout
+docker volume create df-fanout
+run() { docker run --rm --privileged -v df-fanout:/data -v "$PWD:/repo" deepfetch-fanout "$@"; }
+
+run python benchmarks/fanout/sources.py /data --files 24000   # 2% sample, about 25 GB in all
+for f in zip tar tar.gz+cp e01-ntfs apfs; do
+  run python benchmarks/fanout/fanout.py pointers $f
+  run python benchmarks/fanout/fanout.py run $f                  # the gate: 100 workers
+  run python benchmarks/fanout/fanout.py probe $f                # mount cost, per-fetch breakdown
+done
+run python benchmarks/fanout/fanout.py profile zip               # cProfile of the fetch path
+```
+
+`--privileged` is for the source build only: ntfs-3g needs FUSE and a loop device. Results append to `/data/results/run.jsonl` and `probe.jsonl`.
+
+| Command | Measures |
+| --- | --- |
+| `pointers` | Scans once with no latency. Keeps the pointer of every file of the tree, which is 24,000 in each format. |
+| `run` | Files/s over the whole run and over the middle 80% of successful fetches, fetch latency percentiles, GETs and bytes read per file, CPU per file, and each worker's time to its first fetch. |
+| `probe` | One process, one fetch at a time. A cold client's first fetch (the mount cost) against its second fetch. Then each warm fetch split into latency wait, transfer wait, decode, CRC, store client CPU and the rest, which is deepfetch's Python. |
+| `profile` | cProfile of one process with 8 fetches in flight on the async `Client`. |
+
+Useful options: `--total-gbps 0` lifts the shared bandwidth cap. `--limit N` fetches N pointers only. `--discard-limit none` lets a fetch decode any amount from a stream's start. `--store rustfs` reads from a real S3 server: run `upload` first, then `pointers --store rustfs`.
+
+## Scale
+
+`--files 24000` is a 2% sample of the full source. Per-fetch work does not depend on the source's size for zip, tar, tar.gz and NTFS, since a pointer names its offset or MFT record. Two things do depend on size:
+
+- An E01 mount caches 64 chunk tables. The 2% Image has 4 tables of uneven size, so every lookup hits the cache. A full-size Image has about 107 tables of 65,534 entries. With the MFT's table always cached, about 0.4 table loads per fetch would miss. `--ewf-tables 1` gives 0.33 loads per file at 100 workers, the closest setting, and `--ewf-tables 2` gives 0.16. `run` reports table loads per file. `probe` runs one fetch at a time, so concurrent fetches share no loads: at 1 table it makes 1.2 loads per fetch.
+- An E01 mount walks every segment. The 2% Image has 3 segments of 1.4 GiB; a full-size one has about 100. `sources.py` does not build the 97-segment copy that `e01-ntfs-97seg` reads: build it with `ewfacquire -S 30MiB` from the same disk.
+- Each worker fetches 240 files instead of 12,000, so a mount is spread over fewer fetches. `probe` reports the mount cost apart, and `run` reports the middle 80% rate.
