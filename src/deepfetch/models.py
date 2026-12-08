@@ -270,11 +270,26 @@ class SevenZipCoder(msgspec.Struct, **_STRUCT):
     props: bytes = b""
 
 
+class SevenZipInput(msgspec.Struct, **_STRUCT):
+    """One input of a 7z coder that takes several, as BCJ2 takes four: the pack
+    stream at `pack`, `psize` bytes in the parent, decoded by `coders` in order,
+    first coder first. No coders means the pack stream is the input as stored."""
+
+    pack: int
+    psize: int
+    coders: tuple[SevenZipCoder, ...] = ()
+
+
 class SevenZipLayer(_Layer, tag="7z", tag_field="format", **_STRUCT):
     """Addresses one Member of a 7z (ADR 0015). `pack` and `psize` are its folder's
     packed bytes in the parent, `coders` decode them in order, first coder first,
     and the Member is [offset, offset + size) of the last coder's output. `index`
-    is its place in the 7z file list. A Member with no data has no coders."""
+    is its place in the 7z file list. A Member with no data has no coders.
+
+    `inputs` is set for a folder whose coder takes several inputs, BCJ2: `coders`
+    is then that one coder, which reads `inputs` in its order (main, call, jump,
+    range coder), and `pack` and `psize` still span every pack stream of the folder.
+    It is left out of a pointer when empty, so it needs no pointer version bump."""
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("index",)
 
@@ -286,10 +301,17 @@ class SevenZipLayer(_Layer, tag="7z", tag_field="format", **_STRUCT):
     coders: tuple[SevenZipCoder, ...] = ()
     offset: int = 0
     crc32: int | None = None
+    inputs: tuple[SevenZipInput, ...] = ()
 
     @property
     def encrypted(self) -> bool:
-        return any(c.method == SEVENZIP_AES for c in self.coders)
+        return _sevenzip_encrypted(self.coders, self.inputs)
+
+
+def _sevenzip_encrypted(coders: tuple[SevenZipCoder, ...], inputs: tuple[SevenZipInput, ...]) -> bool:
+    """Whether a 7zAES coder is in the folder, in its chain or in an input's chain."""
+    return any(c.method == SEVENZIP_AES for c in coders) or any(
+        c.method == SEVENZIP_AES for i in inputs for c in i.coders)
 
 
 SEVENZIP_AES = 0x06F10701  # the 7z method ID of 7zAES
@@ -786,6 +808,7 @@ class SevenZipRecord(FileMeta, **_STRUCT):
     coders: tuple[SevenZipCoder, ...] = ()
     offset: int = 0
     crc32: int | None = None
+    inputs: tuple[SevenZipInput, ...] = ()
 
     @property
     def path(self) -> str:
@@ -794,7 +817,7 @@ class SevenZipRecord(FileMeta, **_STRUCT):
     @property
     def encrypted(self) -> bool:
         """Whether a fetch needs `password=`: a 7zAES coder is in the Member's folder."""
-        return any(c.method == SEVENZIP_AES for c in self.coders)
+        return _sevenzip_encrypted(self.coders, self.inputs)
 
     LAYER: ClassVar[type] = SevenZipLayer
 

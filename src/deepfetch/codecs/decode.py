@@ -5,7 +5,8 @@ runs through CheckedDecoder, which caps each call at OUTPUT_WINDOW bytes, counts
 output and checks the declared size and CRC-32. Decoders stay pure transforms.
 
 Built-ins: Deflate (isal), Deflate64 (`deepfetch[deflate64]`), BZIP2, LZMA, XZ,
-Zstandard (`deepfetch[zstd]` below Python 3.14) and Brotli (`deepfetch[brotli]`).
+Zstandard (`deepfetch[zstd]` below Python 3.14), Brotli (`deepfetch[brotli]`),
+PPMd (`deepfetch[ppmd]`) and lz4 frames (`deepfetch[lz4]`).
 """
 
 from __future__ import annotations
@@ -34,7 +35,11 @@ OUTPUT_WINDOW = 1 << 20
 MAX_WINDOW = 128 << 20
 
 STORED = 0
+PPMD = 98
 AES = 99
+# lz4 frames have no zip method. This is the 7-Zip zstd fork's 7z method ID, which
+# also keys bare lz4 streams in the tables below.
+LZ4 = 0x04F71104
 
 METHOD_NAMES: dict[int, str] = {
     0: "Stored",
@@ -55,6 +60,7 @@ METHOD_NAMES: dict[int, str] = {
     95: "XZ",
     98: "PPMd",
     99: "AES encryption",
+    LZ4: "LZ4",
 }
 
 
@@ -375,6 +381,43 @@ def brotli_decoder() -> Decoder:
     return Brotli()
 
 
+def ppmd_decoder() -> Decoder:
+    """Zip PPMd (method 98), variant I revision 1, behind its 2-byte header."""
+    from .ppmd import ZipPpmd
+
+    return ZipPpmd()
+
+
+class _Lz4Frame:
+    """One lz4 frame over lz4.frame.LZ4FrameDecompressor, whose `unused_data` is
+    None until a frame ends with input after it; Concatenated needs bytes."""
+
+    def __init__(self) -> None:
+        import lz4.frame
+
+        self._d = lz4.frame.LZ4FrameDecompressor()
+
+    def decompress(self, data: bytes, max_length: int) -> bytes:
+        return self._d.decompress(data, max_length)
+
+    @property
+    def needs_input(self) -> bool:
+        return self._d.needs_input
+
+    @property
+    def eof(self) -> bool:
+        return self._d.eof
+
+    @property
+    def unused_data(self) -> bytes:
+        return self._d.unused_data or b""
+
+
+def lz4_decoder() -> Decoder:
+    """lz4 frames back to back, skippable frames skipped."""
+    return Concatenated(_Lz4Frame)
+
+
 BUILTIN_DECODERS: dict[int, DecoderFactory] = {
     8: deflate_decoder,
     9: deflate64_decoder,
@@ -384,6 +427,7 @@ BUILTIN_DECODERS: dict[int, DecoderFactory] = {
     34: brotli_decoder,
     93: zstd_decoder,
     95: xz_decoder,
+    PPMD: ppmd_decoder,
 }
 
 # Methods whose decoder needs an optional package: the extra and an import check.
@@ -392,6 +436,8 @@ _EXTRAS: dict[int, tuple[str, Callable[[], object]]] = {
     20: ("zstd", _zstd_module),
     93: ("zstd", _zstd_module),
     34: ("brotli", _brotli_module),
+    PPMD: ("ppmd", lambda: __import__("pyppmd")),
+    LZ4: ("lz4", lambda: __import__("lz4.frame")),
     AES: ("aes", lambda: __import__("cryptography.hazmat.primitives.ciphers")),  # WinZip AES (deepfetch.codecs.crypto)
 }
 _available: dict[int, bool] = {}

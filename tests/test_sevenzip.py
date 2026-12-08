@@ -2,13 +2,14 @@
 compared with 7z's own listing and extracted bytes (expected.json)."""
 
 import hashlib
+import importlib.util
 import io
 import json
-import lzma
 import struct
 import zlib
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from deepfetch import (
@@ -24,12 +25,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "sevenzip"
 EXPECTED = json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8"))
 PASSWORD = "secret"
 
-# Archives whose Members need a coder deepfetch does not have.
-UNSUPPORTED = {"ppmd.7z": "PPMd", "bcj2.7z": "BCJ2"}
-if not hasattr(lzma, "FILTER_ARM64"):
-    UNSUPPORTED["filter-ARM64.7z"] = "ARM64"
-if not hasattr(lzma, "FILTER_RISCV"):
-    UNSUPPORTED["filter-RISCV.7z"] = "RISCV"
+# Archives whose Members need a coder this install cannot decode.
+UNSUPPORTED = {} if importlib.util.find_spec("pyppmd") else {"ppmd.7z": "PPMd"}
 
 
 def load(name: str, reader: MemoryReader | None = None) -> MemoryReader:
@@ -170,12 +167,15 @@ async def test_encrypted_member_raises_before_any_get():
 
 
 async def test_unsupported_coder_raises_before_any_get():
-    reader = load("ppmd.7z")
+    reader = load("lzma.7z")
     async with Client(reader) as client:
-        scan, records = await scan_all(client, "ppmd.7z")
+        scan, records = await scan_all(client, "lzma.7z")
         p = scan.pointer(next(r for r in records if r.size))
+        layer = p.layers[0]
+        unknown = msgspec.structs.replace(layer.coders[0], method=0x7F7F7F)
+        p = MemberPointer.of(p.source, (msgspec.structs.replace(layer, coders=(unknown,)),))
         reader.calls.clear()
-        with pytest.raises(UnsupportedCompressionMethod, match="PPMd"):
+        with pytest.raises(UnsupportedCompressionMethod, match="7f7f7f|8355711"):
             await client.fetch(p)
         assert reader.calls == []
         assert await client.fetch(p, raw=True)
