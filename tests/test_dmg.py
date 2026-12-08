@@ -3,6 +3,7 @@ media (fixtures/dmg/NOTICE), and UDIF images that dmgfix builds with a chunk of
 every type. 7-Zip 26.02 reads dmgfix's images, every chunk type included, to the
 same media; dmg2img 1.6.7 agrees on ADC and zlib, the types it decodes."""
 
+import base64
 import functools
 import hashlib
 import io
@@ -118,16 +119,58 @@ async def test_a_dmg_with_no_volume_is_one_record_and_a_wrong_size_is_caught():
             await client.fetch(wrong)
 
 
-async def test_a_raw_udif_whose_head_is_a_disk_scans_as_that_disk():
+async def test_a_udif_whose_first_chunk_is_raw_disk_bytes_is_read_as_a_dmg():
+    # Review 1: a raw first chunk holding the MBR reads as a partition table, but a
+    # later ZERO chunk takes no space in the file, so the raw-disk view is shifted.
+    raw = lzma.decompress((Path(__file__).parent / "fixtures" / "vdisk" / "disk.raw.xz").read_bytes())
+    zero = next(s for s in range(1 << 20, len(raw), 512) if raw[s : s + 512] == bytes(512))
+    data, media = dmgfix.udif([(dmgfix.RAW, raw[:zero]), (dmgfix.ZERO, raw[zero : zero + 512]),
+                               (dmgfix.RAW, raw[zero + 512 :])])
+    assert media == raw
     reader = MemoryReader()
-    reader.put(image("hfsplus_zlib.dmg"), key="z.dmg")
+    reader.put(data, key="d.dmg")
+    reader.put(raw, key="d.raw")
     async with Client(reader) as client:
-        _, _, media = await media_of(client, "z.dmg")
-    data, _ = dmgfix.udif([(dmgfix.RAW, media)])
-    reader.put(data, key="raw.dmg")
+        scan = await client.scan("b", "d.dmg")
+        assert scan.header.prefix == (DmgLayer(kind="udif", size=len(raw)),)
+        assert await files(client, "d.dmg") == await files(client, "d.raw")
+
+
+async def test_a_block_table_data_offset_moves_its_chunks():
+    # Review 2: a mish table's DataOffset counts its chunks' offsets, as 7-Zip reads them.
+    payload = bytes(range(256)) * 16
+    data, media = dmgfix.udif([(dmgfix.RAW, payload)])
+    at = data.index(b"<data>")
+    blob = base64.b64decode(b"".join(data[at + 6 : data.index(b"</data>", at)].split()))
+    blob = blob[:24] + struct.pack(">Q", 4096) + blob[32:]
+    xml = data[len(payload) : len(data) - 512].replace(data[at + 6 : data.index(b"</data>", at)],
+                                                        base64.b64encode(blob))
+    koly = bytearray(data[-512:])
+    struct.pack_into(">QQ", koly, 216, 4096 + len(payload), len(xml))
+    struct.pack_into(">QQ", koly, 24, 0, 4096 + len(payload))  # data fork at 0, junk then the payload
+    shifted = bytes([0xAA]) * 4096 + payload + xml + bytes(koly)
+    container = DmgContainer(BytesSource(shifted), "udif")
+    src = container.open(DmgLayer(kind="udif", size=len(media)))
+    assert await read_all(src, 0, src.size) == media
+
+
+async def test_a_sparseimage_storing_more_bands_than_its_header_names_is_invalid():
+    # Review 3: bands past the header's 1008 slots must not read as zeros.
+    head = bytearray(image("hfsplus.sparseimage")[:4096])
+    band = struct.unpack_from(">I", head, 8)[0] * 512
+    reader = MemoryReader()
+    reader.put(bytes(head) + bytes(1009 * band), key="big.sparseimage")
     async with Client(reader) as client:
-        scan = await client.scan("b", "raw.dmg")
-        assert scan.header.container_type == "part" and scan.header.prefix == ()
+        with pytest.raises(InvalidArchive, match="more than"):
+            await client.scan("b", "big.sparseimage")
+
+
+async def test_a_broken_property_list_is_invalid_not_a_parser_error():
+    # Review 4: an XML parse error must stay inside the DeepfetchError tree.
+    data = image("hfsplus_zlib.dmg").replace(b"<key>", b"<key", 1)
+    container = DmgContainer(BytesSource(data), "udif")
+    with pytest.raises(InvalidArchive):
+        await container.open(DmgLayer(kind="udif", size=512)).read(0, 512).__anext__()
 
 
 @pytest.mark.parametrize("kind", [dmgfix.BZIP2, dmgfix.LZMA])

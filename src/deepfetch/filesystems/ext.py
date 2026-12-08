@@ -711,7 +711,7 @@ async def _replay(vol: _Volume) -> jbd2.Overlay | None:
     if not vol.recover:
         return None
     if not vol.journal_inum:
-        raise CorruptData("ext superblock says the journal needs recovery but names no journal inode")
+        return None  # an external journal, which deepfetch does not replay: read as written back
     jino = await vol.inode(vol.journal_inum)
     if jino is None or not jino.mode or jino.flags & _INLINE_DATA_FL:
         raise CorruptData(f"ext journal inode {vol.journal_inum} is not in use")

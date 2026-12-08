@@ -516,13 +516,9 @@ class Client:
         if kind is not None:
             return await self._scan_vdisk(source, root, prefix, parent, kind, chunk_size, header, deleted, password,
                                           snapshots, keys)
-        # A compressed parent's 2 KiB head already holds the bytes at 1024 that name HFS+ and ext.
-        media = await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency, deleted,
-                                       snapshots, keys, password)
-        if media is not None:
-            return media
-        # A UDIF DMG starts with whatever its first chunk holds and is known by its
-        # trailer, which a seekable parent of known size reads in one more request.
+        # A UDIF DMG starts with whatever its first chunk holds, which can read as a
+        # disk or Filesystem when that chunk is stored raw, so its trailer is checked
+        # before the media formats: one more request per scan of a seekable parent.
         from .images.dmg import TRAILER, dmg_kind, is_dmg_head
 
         tail = b""
@@ -532,6 +528,11 @@ class Client:
         if kind is not None:
             return await self._scan_dmg(root, prefix, parent, kind, chunk_size, header, concurrency, deleted,
                                         snapshots, keys, password)
+        # A compressed parent's 2 KiB head already holds the bytes at 1024 that name HFS+ and ext.
+        media = await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency, deleted,
+                                       snapshots, keys, password)
+        if media is not None:
+            return media
         if zip_error is not None and not isinstance(zip_error, NotZip):
             raise zip_error
         raise NotAnArchive("no format deepfetch reads: not an archive (zip, 7z, tar, gzip, xz, bzip2, zstd, L01), "

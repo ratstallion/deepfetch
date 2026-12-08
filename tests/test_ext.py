@@ -588,3 +588,11 @@ async def test_third_party_metadata_csum_volume():
     assert files
     for r in files:
         assert len(await fetch(container, r.layer())) == r.size
+
+
+async def test_an_external_journal_that_needs_recovery_reads_as_written_back():
+    # Review 5: s_journal_inum 0 names a journal device, which is not replayed.
+    data = bytearray(image("ext3j.img"))
+    struct.pack_into("<II", data, 1024 + 0xE0, 0, 0x0801)  # s_journal_inum, s_journal_dev
+    records = await scan(bytes(data))
+    assert records and not any(r.journal for r in records.values())

@@ -124,17 +124,23 @@ async def _udif(parent: ByteSource) -> _Udif:
     try:
         plist = plistlib.loads(await _read(parent, xml_at, xml_at + xml_len))
         tables = [t["Data"] for t in plist["resource-fork"]["blkx"]]
-    except (plistlib.InvalidFileException, ValueError, KeyError, TypeError) as e:
+    except Exception as e:  # plistlib raises ExpatError, RecursionError and others on hostile input
         raise InvalidArchive("UDIF property list has no blkx tables") from e
     heads = []
     for t in tables:
         if not isinstance(t, bytes) or len(t) < 204 or t[:4] != b"mish":
             raise InvalidArchive("UDIF blkx entry is not a mish block table")
         first, = struct.unpack_from(">Q", t, 8)
+        data_offset, = struct.unpack_from(">Q", t, 24)
         n, = struct.unpack_from(">I", t, 200)
         if 204 + 40 * n > len(t):
             raise InvalidArchive(f"UDIF block table of {n} chunks runs past its {len(t)} bytes")
-        heads.append((first, n, t))
+        if data_offset:  # each chunk's offset counts from the table's DataOffset, as 7-Zip reads it
+            t = bytearray(t)
+            for k in range(n):
+                off, = struct.unpack_from(">Q", t, 204 + 40 * k + 24)
+                struct.pack_into(">Q", t, 204 + 40 * k + 24, off + data_offset)
+        heads.append((first, n, bytes(t)))
     heads.sort(key=lambda h: h[0])
     starts, entries, end = array("Q"), bytearray(), 0
     for first, n, t in heads:
@@ -178,6 +184,10 @@ async def _sparse(parent: ByteSource) -> _Sparse:
     if not 0 < per_band <= 1 << 19 or sectors == 0:
         raise InvalidArchive(f"sparseimage of {sectors} sectors in bands of {per_band} is not valid")
     bands = -(-sectors // per_band)
+    if parent.size is not None and parent.size > _SPARSE_HEADER + _SPARSE_SLOTS * per_band * SECTOR:
+        # The header's table names 1008 stored bands; where a larger image keeps the
+        # rest is not described, so such an image is refused, not read as zeros.
+        raise InvalidArchive(f"sparseimage stores more than the {_SPARSE_SLOTS} bands its header table names")
     slots: dict[int, int] = {}
     for k, b in enumerate(struct.unpack_from(f">{_SPARSE_SLOTS}I", head, 64)):
         if b == 0:

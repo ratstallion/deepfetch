@@ -295,9 +295,11 @@ async def _vhdx(src: ByteSource, objs: _Objects) -> _Disk:
     if meta[:8] != b"metadata":
         raise InvalidArchive("VHDX metadata region has no metadata signature")
     items = {}
-    for k in range(struct.unpack_from("<H", meta, 10)[0]):
+    for k in range(min(struct.unpack_from("<H", meta, 10)[0], (len(meta) - 32) // 32)):
         e = meta[32 + 32 * k : 64 + 32 * k]
         off, n = struct.unpack_from("<II", e, 16)
+        if off + n > len(meta):
+            raise InvalidArchive(f"VHDX metadata item {k} runs past the metadata read")
         items[uuid.UUID(bytes_le=e[:16])] = meta[off : off + n]
     try:
         block, flags = struct.unpack_from("<II", items[_FILE_PARAMS])
@@ -466,8 +468,12 @@ async def _replay(src: ByteSource, header: bytes) -> _Overlay:
         for at, data, n in e.writes:
             end = max(end, at + n)
             if data is None:
-                for page in [p for p in pages if at <= p < at + n]:
-                    del pages[page]
+                if n // 4096 < len(pages):  # pages are 4 KiB aligned: drop the few the range can hold
+                    for page in range(at, at + n, 4096):
+                        pages.pop(page, None)
+                else:
+                    for page in [p for p in pages if at <= p < at + n]:
+                        del pages[page]
                 zeros.append((at, at + n))
             else:
                 pages[at] = data
@@ -692,7 +698,8 @@ class VdiskContainer:
 
     @property
     def nbytes(self) -> int:
-        return self._bitmap_bytes + (self._objs.nbytes if self._objs is not None else 0)
+        # About 36 bytes per block map entry (a list slot and an int) besides bitmaps and log overlays.
+        return self._bitmap_bytes + (self._objs.nbytes + 36 * self._objs.entries if self._objs is not None else 0)
 
     async def mapping(self, chain: bool = False) -> _Disk:
         """The top disk, and with `chain` every parent below it."""
@@ -739,7 +746,8 @@ class VdiskContainer:
         """`disk`, after checking that a chain's last disk used every object."""
         if disk.parent_id is None and self._objs.used < len(self._objs.items):
             raise InvalidArchive(f"the virtual disk reads {self._objs.used} storage objects, "
-                                 f"but the pointer names {len(self._objs.items)}")
+                                 f"but the pointer names {len(self._objs.items)}: a virtual disk split into "
+                                 "numbered objects is not read")
         return disk
 
     def open(self, layer: VdiskLayer) -> VdiskMedia:
