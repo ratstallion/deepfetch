@@ -81,3 +81,12 @@ def utc_offset(code: int) -> str:
     minutes = 15 * (quarters - 0x80 if quarters & 0x40 else quarters)
     sign = "-" if minutes < 0 else "+"
     return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+
+_HFS = datetime(1904, 1, 1)
+
+
+def hfs_time(seconds: int) -> str | None:
+    """An HFS+ catalog date: UTC seconds since 1904. None for 0, which HFS+ uses
+    for a date never set."""
+    return _iso(_HFS, seconds, 0, 0, "Z") if seconds else None
