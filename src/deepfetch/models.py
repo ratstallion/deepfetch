@@ -83,7 +83,10 @@ class ZipLayer(_Layer, tag="zip", tag_field="format", **_STRUCT):
     """Addresses one Member of a zip. `lho` is the local header offset, already
     corrected for bytes in front of the zip. `hint` is the central name length
     plus the central extra length (ADR 0002). `name_crc` is the CRC-32 of the raw
-    central name bytes, compared with the local header's name at fetch."""
+    central name bytes, compared with the local header's name at fetch. `strong`
+    marks PKWARE strong encryption, which deepfetch does not decrypt; like
+    NtfsLayer.stream (ADR 0011) it is left out at its default, so other pointers
+    encode as before 1.4.2."""
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("lho",)
 
@@ -96,6 +99,7 @@ class ZipLayer(_Layer, tag="zip", tag_field="format", **_STRUCT):
     hint: int
     name_crc: int
     encrypted: bool = False
+    strong: bool = False
 
 
 class Seek(msgspec.Struct, **_STRUCT):
@@ -538,6 +542,7 @@ class ZipRecord(FileMeta, **_STRUCT):
     hint: int
     name_crc: int
     encrypted: bool = False
+    strong: bool = False
 
     @property
     def path(self) -> str:
