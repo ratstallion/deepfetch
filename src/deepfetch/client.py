@@ -442,9 +442,9 @@ class Client:
             # a zip found behind leading bytes is checked against the other formats.
             if facts.delta:
                 head = facts.head or await read_all(parent, 0, 512)
-            # A zip stored in an ext Filesystem starts on a block boundary past the superblock.
-            in_ext = facts.delta >= 2048 and facts.delta % 1024 == 0 and await _is_ext_at(parent)
-            if not facts.delta or not (_other_format(head) or in_ext):
+            # A zip stored in an ext or HFS+ Filesystem starts on a block boundary past its header.
+            in_fs = facts.delta >= 2048 and facts.delta % 1024 == 0 and await _is_ext_or_hfs_at(parent)
+            if not facts.delta or not (_other_format(head) or in_fs):
                 return Scan(header("zip", src=facts.source, member_count=facts.member_count, zip64=facts.zip64,
                                    comment=facts.comment), records)
             await records.aclose()
@@ -1047,11 +1047,14 @@ def _not_found(e: BaseException) -> bool:
 def detect_format(head: bytes) -> str | None:
     """The format the first bytes of a file name, for the formats a scan reads: zip,
     7z, gzip, tar, ewf, l01 (an L01 or Lx01), bde (a BitLocker volume), ntfs, fat,
-    part (a partition table) or ext. None for none.
-    Pass at least the first 2 KiB: ext is known by its superblock at byte 1024. A
-    name is a guess from a few bytes: a scan can still raise NotAnArchive."""
+    apfs (an APFS container), part (a partition table), hfs (HFS+ or HFSX) or ext.
+    None for none. Pass at least the first 2 KiB: HFS+ and ext are known by their
+    headers at byte 1024. A name is a guess from a few bytes: a scan can still
+    raise NotAnArchive."""
+    from .apfs import is_apfs
     from .bde import is_bde
     from .fat import is_fat
+    from .hfs import is_hfs
     from .part import is_partition_table
 
     if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
@@ -1076,8 +1079,12 @@ def detect_format(head: bytes) -> str | None:
         return "fat"
     if _is_tar(head[:512]):
         return "tar"
+    if is_apfs(head):
+        return "apfs"
     if is_partition_table(head[:512]):
         return "part"
+    if is_hfs(head[SB_OFFSET : SB_OFFSET + 1024]):
+        return "hfs"
     if _is_ext_head(head):
         return "ext"
     return None
@@ -1085,6 +1092,7 @@ def detect_format(head: bytes) -> str | None:
 
 def _other_format(head: bytes) -> bool:
     """Whether the first bytes name a format other than zip."""
+    from .apfs import is_apfs
     from .bde import is_bde
     from .fat import is_fat
     from .part import is_partition_table
@@ -1093,17 +1101,19 @@ def _other_format(head: bytes) -> bool:
             or vdisk_kind(head) is not None
             or head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL)
             or head[:6] == _7Z_SIGNATURE or _is_tar(head)
-            or head[3:11] == b"NTFS    " or is_partition_table(head[:512]))
+            or head[3:11] == b"NTFS    " or is_partition_table(head[:512]) or is_apfs(head))
 
 
-async def _is_ext_at(parent: ByteSource) -> bool:
-    """Whether an ext superblock sits at byte 1024 of `parent`: one 1 KiB read,
-    past the 512-byte head the other formats are detected by."""
+async def _is_ext_or_hfs_at(parent: ByteSource) -> bool:
+    """Whether an ext superblock or an HFS+ volume header sits at byte 1024 of
+    `parent`: one 1 KiB read, past the 512-byte head the other formats are detected by."""
     from .ext import is_ext
+    from .hfs import is_hfs
 
     if parent.size is not None and parent.size < SB_OFFSET + 1024:
         return False
-    return is_ext(await read_all(parent, SB_OFFSET, SB_OFFSET + 1024))
+    sb = await read_all(parent, SB_OFFSET, SB_OFFSET + 1024)
+    return is_ext(sb) or is_hfs(sb)
 
 
 def _is_ext_head(ahead: bytes) -> bool:
