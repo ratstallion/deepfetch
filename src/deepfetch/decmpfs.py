@@ -108,15 +108,15 @@ def _stored(kind: str, src: bytes) -> bool:
         return src[0] & 0x0F == 0x0F  # a zlib stream's first byte has 8 in its low 4 bits
     if kind == "LZVN":
         return src[0] == 0x06  # LZVN's end-of-stream opcode
-    if kind in ("LZFSE", "LZBITMAP"):
-        return src[0] == 0xFF
-    return True  # type 9 and 10 chunks are a 0xCC byte, then the bytes
+    return src[0] == 0xFF  # LZFSE and LZBITMAP
 
 
 def _chunk(kind: str, src: bytes, size: int, what: str) -> bytes:
-    if _stored(kind, src):
-        if len(src) - 1 != size:
-            raise CorruptData(f"decmpfs {what}: {len(src) - 1} stored bytes where {size} were expected")
+    """`src`, a chunk or attribute payload, decoded to exactly `size` bytes. Type 9
+    and 10 payloads are always a 0xCC byte, then the bytes."""
+    if kind == "none" or _stored(kind, src):
+        if len(src) != size + 1:
+            raise CorruptData(f"decmpfs {what}: {max(len(src) - 1, 0)} stored bytes where {size} were expected")
         return src[1:]
     return _decode(kind, src, size)
 
@@ -152,6 +152,10 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
     which holds `fork_size` bytes. Each batch of chunks, up to 1 MiB decoded, costs
     one read of its table entries and one read of its chunks."""
     check(info)
+    if info.type == 5:  # all zeros, perhaps far more than fit in memory at once
+        for s in range(start, end, _BATCH):
+            yield bytes(min(_BATCH, end - s))
+        return
     if not info.in_fork:
         yield read_inline(info)[start:end]
         return
@@ -163,6 +167,8 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         # A resource fork header (big-endian data offset), then at that offset a
         # 4-byte length, a chunk count, and (offset, size) pairs counted from after
         # the length.
+        if fork_size < 16:
+            raise CorruptData(f"decmpfs zlib resource fork of {fork_size} bytes is shorter than its header")
         head = await _gather(fork, 0, 16)
         base = struct.unpack_from(">I", head)[0] + 4
         if base + 4 > fork_size:
@@ -174,6 +180,10 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
     i, last = start // _CHUNK, (end - 1) // _CHUNK
     while i <= last:
         j = min(last + 1, i + per)  # this batch decodes chunks [i, j)
+        # The table entries this batch needs must lie inside the fork.
+        table_end = base + 4 + 8 * j if info.type == 4 else 4 * (j + 1)
+        if table_end > fork_size:
+            raise CorruptData(f"decmpfs chunk table ends at {table_end}, past its {fork_size}-byte resource fork")
         if info.type == 4:
             raw = await _gather(fork, base + 4 + 8 * i, base + 4 + 8 * j)
             pairs = struct.unpack(f"<{2 * (j - i)}I", raw)
@@ -186,6 +196,8 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
             if not 0 <= s <= e <= fork_size or e - s > _CHUNK + 1:
                 raise CorruptData(f"decmpfs chunk {i + k} spans [{s}, {e}) of a {fork_size}-byte resource fork")
         lo, hi = min(s for s, _ in spans), max(e for _, e in spans)
+        if hi - lo > (j - i) * (_CHUNK + 1):
+            raise CorruptData(f"decmpfs chunks {i} to {j - 1} spread over {hi - lo} bytes of the resource fork")
         data = await _gather(fork, lo, hi)
         for k, (s, e) in enumerate(spans):
             n = i + k

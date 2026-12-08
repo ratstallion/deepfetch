@@ -7,3 +7,6 @@
 *.img binary
 *.E0* binary
 *.Ex0* binary
+*.lzfse binary
+*.lzvn binary
+*.zbm binary
