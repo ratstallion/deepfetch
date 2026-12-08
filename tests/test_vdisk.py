@@ -252,3 +252,20 @@ async def test_a_vhdx_log_with_no_valid_sequence_is_corrupt():
     async with Client(reader) as client:
         with pytest.raises(CorruptData, match="no valid sequence"):
             await client.scan("b", "d.vhdx")
+
+
+async def test_a_vhdx_metadata_count_past_its_table_is_invalid():
+    # Review 6: the entry count must not run the parse past the metadata read.
+    data = bytearray(disk("disk.vhdx"))
+    regions = data[192 << 10 : 256 << 10]
+    count = struct.unpack_from("<I", regions, 8)[0]
+    for k in range(count):
+        e = regions[16 + 32 * k : 48 + 32 * k]
+        if e[:16] == bytes.fromhex("06A27C8B90479A4BB8FE575F050F886E"):
+            moff = struct.unpack_from("<Q", e, 16)[0]
+    struct.pack_into("<H", data, moff + 10, 0xFFFF)
+    reader = MemoryReader()
+    reader.put(bytes(data), key="m.vhdx")
+    async with Client(reader) as client:
+        with pytest.raises(InvalidArchive):
+            await client.scan("b", "m.vhdx")

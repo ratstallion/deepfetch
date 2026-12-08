@@ -11,7 +11,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - VMDK descriptor files with FLAT, VMFS, SPARSE and ZERO extents, such as monolithicFlat, twoGbMaxExtentSparse and ESXi `-flat.vmdk` disks. A scan finds the extents by name next to the descriptor, and the pointer lists them after it, up to 1,024.
 - ext3 and ext4 journals that need recovery are replayed in memory, as the kernel and e2fsck do. Such a scan marks its records and pointers `journal`, and only a pointer with `journal` replays on fetch, so pointers from 1.4.2 keep their view. A deepfetch older than 1.5 raises `InvalidPointer` on a `journal` pointer. Journal checksums (v2 and v3) are checked, and a failing transaction ends the log.
 - ext checksums: with metadata_csum, the superblock and group descriptor checksums, and on fetch the inode's checksum and each extent block's. With gdt_csum, the group descriptors' CRC-16. A mismatch raises `CorruptData`. A fetch costs about 24 µs more.
-- DMG: a new `dmg` Layer (`DmgLayer`, `DmgRecord`) reads UDIF images and sparse images as the disk they hold. UDIF chunks may be raw, zero, ADC, zlib, bzip2, LZFSE or LZMA. A UDIF is found by its `koly` trailer, which costs one more request in a scan of an unrecognised object. A walk enters a stored `.dmg` inside a zip or tar. Encrypted DMGs raise `InvalidArchive`.
+- DMG: a new `dmg` Layer (`DmgLayer`, `DmgRecord`) reads UDIF images and sparse images as the disk they hold. UDIF chunks may be raw, zero, ADC, zlib, bzip2, LZFSE or LZMA. A UDIF is found by its `koly` trailer, which costs one more request in a scan of a parent of known size. A walk enters a stored `.dmg` inside a zip or tar. Encrypted DMGs raise `InvalidArchive`.
 - The Apple Partition Map, read by the `part` Layer.
 
 ### Fixed
@@ -20,7 +20,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ### Changed
 - A differencing disk or VMDK extent list inside another format, such as an OVA, raises `InvalidArchive`, and `walk` lists it under `skipped`.
-- A VHD or VMDK split into numbered objects raises `InvalidArchive`. It read as one concatenated range before, which was never documented.
+- A VHD, VHDX or VMDK split into numbered objects raises `InvalidArchive`. It read as one concatenated range before, which was never documented.
 - A VHDX block size below 1 MiB, the spec's minimum, raises `InvalidArchive`.
 
 ## 1.4.2 - 2026-12-08
