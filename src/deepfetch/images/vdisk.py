@@ -707,6 +707,7 @@ class VdiskContainer:
             return self._map
 
     async def parent_of(self, disk: _Disk) -> _Disk | None:
+        """The parent of `disk`, mounted on first use; None for a disk with none."""
         if disk.parent is None and disk.parent_id is not None:
             async with self._lock:
                 await self._below(disk)
@@ -718,14 +719,20 @@ class VdiskContainer:
         if disk.parent is None and disk.parent_id is not None:
             if disk.depth == _MAX_PARENTS:
                 raise InvalidArchive(f"a virtual disk chain of more than {_MAX_PARENTS} parents")
-            src = await self._objs.take(disk.parent_name, "parent disk")
-            parent = await _open(src, disk.family, self._objs, True)
-            own = parent.own_id
-            if own is None or (own not in disk.parent_id if isinstance(disk.parent_id, set) else own != disk.parent_id):
-                raise InvalidArchive(f"parent disk {_where(src)} is not the one the {disk.family} child records "
-                                     f"as {await disk.parent_name()!r}")
-            parent.depth = disk.depth + 1
-            disk.parent = await self._mounted(parent)
+            used = self._objs.used
+            try:
+                src = await self._objs.take(disk.parent_name, "parent disk")
+                parent = await _open(src, disk.family, self._objs, True)
+                own = parent.own_id
+                ids = disk.parent_id if isinstance(disk.parent_id, set) else {disk.parent_id}
+                if own not in ids:
+                    raise InvalidArchive(f"parent disk {_where(src)} is not the one the {disk.family} child records "
+                                         f"as {await disk.parent_name()!r}")
+                parent.depth = disk.depth + 1
+                disk.parent = await self._mounted(parent)
+            except BaseException:
+                self._objs.used = used  # a failed mount is retried from the same object
+                raise
         return disk.parent
 
     async def _mounted(self, disk: _Disk) -> _Disk:
