@@ -9,9 +9,17 @@ link, with its full path ("Decide how an ext scan walks directories").
 trees of any depth (uninitialized extents read as zeros), the direct and indirect
 block maps of ext2 and ext3, holes, inline data and fast symbolic links.
 
-The journal is not replayed, so a scan sees the Filesystem as last written back.
-fscrypt-encrypted data is not decrypted, and checksums (metadata_csum) are not
-verified ("Decide the ext Layer and what it checks").
+When the superblock says the journal needs recovery, a scan replays it in
+memory (jbd2.py) and reads every block through the replayed copies; its records
+then say `journal`. A fetch replays only when its Layer says `journal`, so a
+pointer made without replay keeps the view it was scanned from ("Decide how 1.5
+reads disk chains, logs, journals and DMG").
+
+With metadata_csum, mounting checks the superblock checksum, and each group
+descriptor's checksum is checked when it is read; with gdt_csum only, the
+descriptors' CRC-16. A fetch also checks its inode's checksum and the tails of
+the extent tree blocks it reads. A scan does not check inodes, and nothing
+checks directory blocks or bitmaps. fscrypt-encrypted data is not decrypted.
 """
 
 from __future__ import annotations
@@ -28,14 +36,16 @@ from ..models import ExtLayer, ExtRecord, Seek
 from ..source import aclose, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import unix_time
+from . import jbd2
+from .jbd2 import chksum
 
 SB_OFFSET = 1024  # the superblock's first byte in the Filesystem
 MAGIC = 0xEF53  # at offset 0x38 of the superblock
 ROOT = 2  # the root directory's inode
 
-_COMPAT_SPARSE_SUPER2 = 0x200
-_INCOMPAT_COMPRESSION, _INCOMPAT_FILETYPE, _INCOMPAT_JOURNAL_DEV = 0x1, 0x2, 0x8
-_INCOMPAT_META_BG, _INCOMPAT_64BIT, _INCOMPAT_DIRDATA = 0x10, 0x80, 0x1000
+_COMPAT_HAS_JOURNAL, _COMPAT_SPARSE_SUPER2 = 0x4, 0x200
+_INCOMPAT_COMPRESSION, _INCOMPAT_FILETYPE, _INCOMPAT_RECOVER, _INCOMPAT_JOURNAL_DEV = 0x1, 0x2, 0x4, 0x8
+_INCOMPAT_META_BG, _INCOMPAT_64BIT, _INCOMPAT_DIRDATA, _INCOMPAT_CSUM_SEED = 0x10, 0x80, 0x1000, 0x2000
 _RO_SPARSE_SUPER, _RO_GDT_CSUM, _RO_METADATA_CSUM = 0x1, 0x10, 0x400
 _BG_INODE_UNINIT = 0x1
 _ENCRYPT_FL, _EXTENTS_FL, _INLINE_DATA_FL = 0x800, 0x80000, 0x10000000
@@ -86,6 +96,44 @@ class _Inode(NamedTuple):
     block: bytes  # i_block: extent root, block map or inline data, 60 bytes
     gen: int
     raw: bytes
+    seed: int | None = None  # the inode's checksum seed when a fetch checks its extent blocks
+
+
+def _crc16_table() -> list[int]:
+    out = []
+    for n in range(256):
+        for _ in range(8):
+            n = n >> 1 ^ 0xA001 if n & 1 else n >> 1
+        out.append(n)
+    return out
+
+
+_CRC16 = _crc16_table()
+
+
+def crc16(data: bytes, crc: int = 0xFFFF) -> int:
+    """The kernel's crc16 (CRC-16/ARC polynomial, no final inversion), as gdt_csum uses it."""
+    table = _CRC16
+    for b in data:
+        crc = crc >> 8 ^ table[(crc ^ b) & 0xFF]
+    return crc
+
+
+def inode_checksum(seed: int, number: int, raw: bytes) -> tuple[int, int, int]:
+    """(stored, computed, inode seed) for an inode under metadata_csum, `seed` the
+    Filesystem's checksum seed. The high 16 bits count only when i_extra_isize
+    covers i_checksum_hi; otherwise both values are cut to 16 bits."""
+    iseed = chksum(seed, struct.pack("<I", number) + raw[0x64:0x68])
+    stored, = struct.unpack_from("<H", raw, 0x7C)
+    hi = len(raw) > 128 and struct.unpack_from("<H", raw, 0x80)[0] >= 4
+    body = raw[:0x7C] + b"\0\0" + raw[0x7E:0x82]
+    body += b"\0\0" + raw[0x84:] if hi else raw[0x82:]
+    computed = chksum(iseed, body)
+    if hi:
+        stored |= struct.unpack_from("<H", raw, 0x82)[0] << 16
+    else:
+        computed &= 0xFFFF
+    return stored, computed, iseed
 
 
 def parse_inode(raw: bytes, number: int) -> _Inode:
@@ -235,8 +283,49 @@ class _Volume:
         self.backups = struct.unpack_from("<II", sb, 0x24C) if compat & _COMPAT_SPARSE_SUPER2 else None
         # With group descriptor checksums, unused inode table tails and uninit groups are skippable.
         self.csum = bool(ro & (_RO_GDT_CSUM | _RO_METADATA_CSUM))
+        self.metadata_csum = bool(ro & _RO_METADATA_CSUM)
+        self.uuid = sb[0x68:0x78]
+        if incompat & _INCOMPAT_CSUM_SEED:
+            self.seed, = struct.unpack_from("<I", sb, 0x270)
+        else:
+            self.seed = chksum(0xFFFFFFFF, self.uuid)
+        # The kernel checks inode checksums only on Filesystems Linux created.
+        self.inode_csum = self.metadata_csum and struct.unpack_from("<I", sb, 0x48)[0] == 0
         self.filetype = bool(incompat & _INCOMPAT_FILETYPE)
+        self.recover = bool(compat & _COMPAT_HAS_JOURNAL and incompat & _INCOMPAT_RECOVER)
+        self.journal_inum, = struct.unpack_from("<I", sb, 0xE0)
+        self.replayed = False  # set when mount_ext reads through a replayed journal
         self._descs: OrderedDict[int, bytes] = OrderedDict()
+
+    def check_super(self, sb: bytes) -> None:
+        """With metadata_csum, check the superblock's checksum type and checksum."""
+        if not self.metadata_csum:
+            return
+        if sb[0x175] != 1:
+            raise CorruptData(f"ext superblock checksum type {sb[0x175]} is not CRC-32C")
+        if chksum(0xFFFFFFFF, sb[:0x3FC]) != struct.unpack_from("<I", sb, 0x3FC)[0]:
+            raise CorruptData("ext superblock checksum does not match")
+
+    def _check_desc(self, desc: bytes, g: int) -> None:
+        """Check one group descriptor's 16-bit checksum: the low half of a CRC-32C
+        with metadata_csum, a CRC-16 with gdt_csum. CRC-32C covers the checksum
+        field as zeros; CRC-16 skips it."""
+        if self.metadata_csum:
+            got = chksum(self.seed, struct.pack("<I", g) + desc[:0x1E] + b"\0\0" + desc[0x20:]) & 0xFFFF
+        else:
+            got = crc16(self.uuid + struct.pack("<I", g) + desc[:0x1E] + desc[0x20:])
+        if got != struct.unpack_from("<H", desc, 0x1E)[0]:
+            raise CorruptData(f"ext group {g} descriptor checksum does not match")
+
+    def check_inode(self, ino: _Inode) -> _Inode:
+        """With metadata_csum, check an inode's checksum and return it with its seed
+        for extent block checks. An all-zero inode passes: it was never written."""
+        if not self.inode_csum:
+            return ino
+        stored, computed, iseed = inode_checksum(self.seed, ino.number, ino.raw)
+        if stored != computed and any(ino.raw):
+            raise CorruptData(f"ext inode {ino.number} checksum does not match")
+        return ino._replace(seed=iseed)
 
     def _has_super(self, g: int) -> bool:
         if g == 0:
@@ -262,7 +351,10 @@ class _Volume:
         return self.first_data + g * self.bpg + (1 if self._has_super(g) else 0)
 
     def _parse_desc(self, buf: bytes, off: int, g: int) -> tuple[int, int, int]:
-        """(inode table block, flags, unused inodes) of the descriptor at `off`."""
+        """(inode table block, flags, unused inodes) of the descriptor at `off`,
+        after checking its checksum when the Filesystem has one."""
+        if self.csum:
+            self._check_desc(buf[off : off + self.desc_size], g)
         table, = struct.unpack_from("<I", buf, off + 8)
         flags, = struct.unpack_from("<H", buf, off + 0x12)
         unused, = struct.unpack_from("<H", buf, off + 0x1C)
@@ -342,8 +434,10 @@ class _Volume:
         off = table * self.bs + i * self.isize
         return parse_inode(await _read_exact(self.parent, off, off + self.isize), number)
 
-    async def block(self, n: int, cache: OrderedDict[int, bytes]) -> bytes:
-        """Block `n` of the Filesystem, through a small per-file cache."""
+    async def block(self, n: int, cache: OrderedDict[int, bytes], seed: int | None = None) -> bytes:
+        """Block `n` of the Filesystem, through a small per-file cache. With an
+        inode's checksum `seed`, the block is an extent tree block whose tail
+        checksum is checked when it is read."""
         buf = cache.get(n)
         if buf is not None:
             cache.move_to_end(n)
@@ -351,6 +445,10 @@ class _Volume:
         if not 0 < n < self.blocks:
             raise CorruptData(f"ext metadata block {n} is outside the Filesystem")
         buf = await _read_exact(self.parent, n * self.bs, (n + 1) * self.bs)
+        if seed is not None:
+            tail = 12 + 12 * struct.unpack_from("<H", buf, 4)[0]
+            if tail + 4 > len(buf) or chksum(seed, buf[:tail]) != struct.unpack_from("<I", buf, tail)[0]:
+                raise CorruptData(f"ext extent block {n} checksum does not match")
         cache[n] = buf
         if len(cache) > _META_CACHE:
             cache.popitem(last=False)
@@ -360,11 +458,12 @@ class _Volume:
         if pblk + n > self.blocks:
             raise CorruptData(f"ext blocks {pblk} to {pblk + n} are outside the Filesystem")
 
-    async def _extents(self, node: bytes, depth: int | None, lo: int, hi: int,
-                       cache: OrderedDict[int, bytes]) -> AsyncIterator[tuple[int, int, int | None]]:
+    async def _extents(self, node: bytes, depth: int | None, lo: int, hi: int, cache: OrderedDict[int, bytes],
+                       seed: int | None = None) -> AsyncIterator[tuple[int, int, int | None]]:
         """(logical block, count, physical block or None when uninitialized) of each
         extent under `node` that overlaps logical blocks [lo, hi), clipped to them.
-        Reads only the index and leaf blocks whose ranges overlap."""
+        Reads only the index and leaf blocks whose ranges overlap, checking their
+        tails with the inode's checksum `seed` when given."""
         magic, entries, most, d = struct.unpack_from("<HHHH", node, 0)
         if (magic != _EXTENT_MAGIC or entries > most or 12 + 12 * most > len(node) or d > _MAX_DEPTH
                 or depth is not None and d != depth):
@@ -391,8 +490,8 @@ class _Volume:
                 continue
             if eb >= hi:
                 return
-            child = await self.block(leaf_lo | leaf_hi << 32, cache)
-            async for run in self._extents(child, d - 1, max(lo, eb), min(hi, nxt), cache):
+            child = await self.block(leaf_lo | leaf_hi << 32, cache, seed)
+            async for run in self._extents(child, d - 1, max(lo, eb), min(hi, nxt), cache, seed):
                 yield run
 
     async def _indirect(self, ptr: int, level: int, base: int, lo: int, hi: int,
@@ -447,7 +546,7 @@ class _Volume:
         bs = self.bs
         lo, hi = start // bs, -(-end // bs)
         if ino.flags & _EXTENTS_FL:
-            runs = self._extents(ino.block, None, lo, hi, cache)
+            runs = self._extents(ino.block, None, lo, hi, cache, ino.seed)
         else:
             runs = self._blockmap(ino.block, lo, hi, cache)
         pend_off: int | None = None
@@ -578,12 +677,81 @@ def _zeros(n: int) -> Iterator[bytes]:
         n -= k
 
 
-async def mount_ext(parent: ByteSource) -> _Volume:
-    """Read and check the superblock at byte 1024."""
+async def mount_ext(parent: ByteSource, journal: bool | None = False) -> _Volume:
+    """Read and check the superblock at byte 1024. `journal` None replays the
+    journal when it needs recovery (a scan), True replays it and raises CorruptData
+    when there is nothing to replay (a fetch whose Layer says `journal`), False
+    reads the Filesystem as written back. `replayed` on the result says which."""
     sb = await _read_exact(parent, SB_OFFSET, SB_OFFSET + 1024)
     if not is_ext(sb):
         raise InvalidArchive("not an ext Filesystem: no valid superblock at offset 1024")
-    return _Volume(parent, sb)
+    vol = _Volume(parent, sb)
+    vol.check_super(sb)
+    if journal is False:
+        return vol
+    overlay = await _replay(vol)
+    if overlay is None:
+        if journal:
+            raise CorruptData("the ext Layer says its journal was replayed, but the journal needs no recovery")
+        return vol
+    # Replay can rewrite the superblock and group descriptors: read them again.
+    sb = await _read_exact(overlay, SB_OFFSET, SB_OFFSET + 1024)
+    if not is_ext(sb):
+        raise CorruptData("ext superblock is not valid after journal replay")
+    vol = _Volume(overlay, sb)
+    vol.check_super(sb)
+    vol.replayed = True
+    return vol
+
+
+async def _replay(vol: _Volume) -> jbd2.Overlay | None:
+    """The replayed view of `vol`, or None when its journal needs no recovery or
+    its log holds no committed block. Reads the journal inode and the journal
+    superblock, then, when `s_start` is set, the log (jbd2.replay_map)."""
+    if not vol.recover:
+        return None
+    if not vol.journal_inum:
+        raise CorruptData("ext superblock says the journal needs recovery but names no journal inode")
+    jino = await vol.inode(vol.journal_inum)
+    if jino is None or not jino.mode or jino.flags & _INLINE_DATA_FL:
+        raise CorruptData(f"ext journal inode {vol.journal_inum} is not in use")
+    bs, cache = vol.bs, OrderedDict()
+    head = b"".join([c async for c in vol.data(jino, 0, 1024, cache)])
+    js = jbd2.parse_super(head, bs)
+    if not js.start:
+        return None
+    if js.maxlen * bs > jino.size:
+        raise CorruptData(f"ext journal of {jino.size} bytes is shorter than its {js.maxlen} blocks")
+    starts, offs = array("Q"), array("Q")  # journal byte offset and Filesystem byte offset of each run
+    at = 0
+    async for off, n in vol.pieces(jino, 0, js.maxlen * bs, cache):
+        if off is None:
+            raise CorruptData(f"ext journal inode {vol.journal_inum} has a hole")
+        starts.append(at)
+        offs.append(off)
+        at += n
+
+    def where(jb: int) -> tuple[int, int]:
+        """(Filesystem byte offset of journal block `jb`, bytes left in its run)."""
+        i = bisect_left(starts, jb * bs + 1) - 1
+        end = starts[i + 1] if i + 1 < len(starts) else at
+        return offs[i] + jb * bs - starts[i], end - jb * bs
+
+    async def read(lo: int, hi: int) -> bytes:
+        out = []
+        while lo < hi:
+            off, left = where(lo)
+            n = min(left, (hi - lo) * bs)
+            out.append(await _read_exact(vol.parent, off, off + n))
+            lo += n // bs
+        return b"".join(out)
+
+    blocks = await jbd2.replay_map(js, read, vol.blocks)
+    if not blocks:
+        return None
+    targets = array("Q", sorted(blocks))
+    sources = array("Q", (where(blocks[t] >> 1)[0] | blocks[t] & 1 for t in targets))
+    return jbd2.Overlay(vol.parent, bs, targets, sources)
 
 
 class _Facts:
@@ -619,8 +787,9 @@ async def scan_ext(parent: ByteSource, *, chunk_size: int = 8 << 20,
     directory reads are small, so latency, not bandwidth, bounds them.
     A file with several hard links is yielded once per name. Device nodes, pipes
     and sockets are not yielded, nor is the content of an encrypted directory,
-    whose names are encrypted."""
-    vol = await mount_ext(parent)
+    whose names are encrypted. When the journal needs recovery, the scan reads
+    the replayed Filesystem and every record says `journal`."""
+    vol = await mount_ext(parent, journal=None)
     stretch = min(chunk_size, _DIR_STRETCH)
     facts = _Facts()
     keep: dict[int, _Inode] = {}
@@ -681,7 +850,8 @@ async def scan_ext(parent: ByteSource, *, chunk_size: int = 8 << 20,
                     link = await _link_target(vol, keep[child])
                 yield ExtRecord(kind=kind, inode=child, gen=facts.gens[i], name=name,
                                 size=0 if kind == "dir" else facts.sizes[i], path=full,
-                                link=link, **_meta(facts.meta[i * _META_SIZE : (i + 1) * _META_SIZE], mode))
+                                link=link, journal=vol.replayed,
+                                **_meta(facts.meta[i * _META_SIZE : (i + 1) * _META_SIZE], mode))
     finally:
         tasks = [t for _, _, t in ahead if t is not None]
         for t in tasks:
@@ -714,18 +884,20 @@ async def _link_target(vol: _Volume, ino: _Inode) -> str | None:
 class ExtContainer:
     """A mounted ext2, ext3 or ext4 Filesystem (ADR 0007). The first read through
     any file reads the superblock once; group descriptor blocks are cached as
-    files need them."""
+    files need them. Files whose Layer says `journal` read a second, replayed
+    view, mounted on their first read: the two views never share a cache."""
 
     def __init__(self, parent: ByteSource):
         self._parent = parent
-        self._vol: _Volume | None = None
+        self._vols: dict[bool, _Volume] = {}
         self._lock = asyncio.Lock()
 
-    async def volume(self) -> _Volume:
+    async def volume(self, journal: bool = False) -> _Volume:
         async with self._lock:
-            if self._vol is None:
-                self._vol = await mount_ext(self._parent)
-            return self._vol
+            vol = self._vols.get(journal)
+            if vol is None:
+                vol = self._vols[journal] = await mount_ext(self._parent, journal=journal)
+            return vol
 
     def open(self, layer: ExtLayer) -> ExtFile:
         """A ByteSource over the file's data. An encrypted file raises
@@ -741,8 +913,8 @@ class ExtFile:
     """The bytes of one ext file or symbolic link (storage.base.ByteSource).
 
     The first read loads the inode (one parent read, plus one for its group
-    descriptor block when not cached) and checks that it is in use and that its
-    generation and size match the Layer. Each read then reads only the blocks
+    descriptor block when not cached) and checks its checksum, that it is in use
+    and that its generation and size match the Layer. Each read then reads only the blocks
     covering the range, plus the extent or indirect blocks that map them."""
 
     def __init__(self, container: ExtContainer, layer: ExtLayer, stored: bool):
@@ -757,6 +929,8 @@ class ExtFile:
     async def _load(self, vol: _Volume) -> _Inode:
         layer = self._layer
         ino = await vol.inode(layer.inode)
+        if ino is not None:
+            ino = vol.check_inode(ino)
         if ino is None or not ino.mode or not ino.links or _kind(ino.mode) is None:
             raise MemberMismatch(f"ext inode {layer.inode} is not an in-use file ({layer.name!r})")
         if ino.gen != layer.gen:
@@ -778,7 +952,7 @@ class ExtFile:
         are not used: a file's blocks are read directly."""
         if start < 0:
             raise ValueError(f"read start {start} is negative")
-        vol = await self._container.volume()
+        vol = await self._container.volume(self._layer.journal)
         if self._inode is None:
             self._inode = await self._load(vol)
         end = min(end, self.size)
