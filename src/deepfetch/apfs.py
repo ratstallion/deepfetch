@@ -84,7 +84,7 @@ _DESC_LIMIT = 32 << 20  # largest checkpoint descriptor area read
 _GAP = 256 << 10  # largest gap a scan reads through between two nodes
 _STRETCH = 8 << 20  # largest merged read of nodes
 _SMALL_LIMIT = 1 << 16  # largest symbolic link target or decmpfs attribute read from a data stream
-_INLINE_LIMIT = 64 << 20  # largest decoded size of a decmpfs file whose bytes are in its attribute
+_INLINE_LIMIT = 64 << 20  # largest decoded size of a decmpfs file whose bytes are in its attribute (type 5 streams zeros)
 _ZEROS = bytes(1 << 20)
 
 
@@ -1102,7 +1102,7 @@ class ApfsFile:
                 self.size = self._fork_size if self._fork is not None else len(self._attr)
             else:
                 decmpfs.check(self._info)
-                if not self._info.in_fork and self._info.size > _INLINE_LIMIT:
+                if not self._info.in_fork and self._info.type != 5 and self._info.size > _INLINE_LIMIT:
                     raise CorruptData(f"APFS decmpfs file {layer.name!r} claims {self._info.size} bytes in its "
                                       "attribute")
             return

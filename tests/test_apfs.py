@@ -15,7 +15,7 @@ import pytest
 
 import apfsfix as F
 from bytesource import BytesSource
-from deepfetch import Client, applelz
+from deepfetch import Client
 from deepfetch.apfs import CACHE_BYTES, ApfsContainer, fletcher64, is_apfs
 from deepfetch.errors import (CorruptData, DeepfetchError, EncryptedMember, InvalidArchive, MemberMismatch,
                               UnsupportedCompressionMethod)
@@ -185,24 +185,26 @@ def _lzfse(data: bytes) -> bytes:
     return b"bvx-" + struct.pack("<I", len(data)) + data + b"bvx$"
 
 
-async def test_lzvn_and_lzfse_files():
+async def test_lzvn_lzfse_and_lzbitmap_files():
+    """Types 7, 8, 11 and 12 from hand-built streams, 13 and 14 from the
+    LZBITMAP vectors of tests/fixtures/applelz, whose SHA-256 vectors.json holds."""
     plain = b"Apple LZ codecs in decmpfs " * 200
-    try:
-        applelz.lzvn_decompress(_lzvn(plain[:30]), 30)
-        applelz.lzfse_decompress(_lzfse(plain[:30]), 30)
-    except UnsupportedCompressionMethod:
-        pytest.skip("deepfetch.applelz has no LZVN or LZFSE decoder yet")
+    vectors = Path(__file__).parent / "fixtures" / "applelz"
+    zbm = (vectors / "zeros-64k.zbm").read_bytes()
     img = F.ApfsImage()
     v = img.volume("Data")
     v.compressed("t7", 7, 30, attr=_lzvn(plain[:30]))
     v.compressed("t8", 8, len(plain), fork=F.table_fork([_lzvn(plain)]), fork_inline=False)
     v.compressed("t11", 11, 30, attr=_lzfse(plain[:30]))
-    v.compressed("t12", 12, len(plain), fork=F.table_fork([_lzfse(plain)]))
+    v.compressed("t12", 12, len(plain), fork=F.table_fork([_lzfse(plain)]), fork_inline=False)
+    v.compressed("t13", 13, 65536, attr=zbm)
+    v.compressed("t14", 14, 2 * 65536, fork=F.table_fork([zbm, zbm]))
     c = ApfsContainer(BytesSource(img.build()))
     uuid = [v async for v in c.scan()][0].volume
     recs = await volume_records(c, uuid)
-    for name, want in (("t7", plain[:30]), ("t8", plain), ("t11", plain[:30]), ("t12", plain)):
-        assert await read(c, uuid, recs[name].layer()) == want
+    for name, want in (("t7", plain[:30]), ("t8", plain), ("t11", plain[:30]), ("t12", plain),
+                       ("t13", bytes(65536)), ("t14", bytes(2 * 65536))):
+        assert await read(c, uuid, recs[name].layer()) == want, name
 
 
 async def test_snapshots_read_older_mappings():
