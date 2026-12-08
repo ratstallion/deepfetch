@@ -100,7 +100,7 @@ async def chunk_entries(parts: Parts):
     out = []
     for t in facts.tables:
         table = await load_table(parts, t, facts.chunk)
-        out += list(zip(table.offsets, table.sizes))
+        out += [table.entry(k) for k in range(t.count)]
     return facts, out
 
 
