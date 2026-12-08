@@ -1,0 +1,90 @@
+{
+ "source": "https://raw.githubusercontent.com/log2timeline/dfvfs/4699b0cb7b5804e4176530b88b66af2e12b5f07f/test_data/apfs.raw",
+ "source_sha256": "e3e3adcbbf189403d892b013d6cba155f2e58e42ff5eb541ec681c37a91a3f29",
+ "volumes": [
+  {
+   "uuid": "458ed10d-8ac3-4af1-8dfd-3954d151a3f3",
+   "name": "apfs_test",
+   "entries": [
+    {
+     "path": ".fseventsd",
+     "kind": "dir",
+     "inode": 21,
+     "size": 0,
+     "created": 1642144781229835062
+    },
+    {
+     "path": ".fseventsd/000000001714941a",
+     "kind": "file",
+     "inode": 25,
+     "size": 164,
+     "created": 1642144781305358493,
+     "sha256": "5be616427d4b664e6b3e93f1b8ac6fb1df72c09c9e54551590082fd5d6878d87"
+    },
+    {
+     "path": ".fseventsd/000000001714941b",
+     "kind": "file",
+     "inode": 26,
+     "size": 72,
+     "created": 1642144781305908401,
+     "sha256": "f0e46637ed3f06116c086e12a08725bb150b90deb757951d9b0ce11d06c204da"
+    },
+    {
+     "path": ".fseventsd/fseventsd-uuid",
+     "kind": "file",
+     "inode": 22,
+     "size": 36,
+     "created": 1642144781230064830,
+     "sha256": "7aae48e2eb21a9a2dcbf82448bd3df97da64747d815e101e8c5fd02a098d97a6"
+    },
+    {
+     "path": "a_directory",
+     "kind": "dir",
+     "inode": 16,
+     "size": 0,
+     "created": 1642144781194958525
+    },
+    {
+     "path": "a_directory/a_file",
+     "kind": "file",
+     "inode": 17,
+     "size": 53,
+     "created": 1642144781197370938,
+     "sha256": "4a49638d0e1055fd9e4c17fef7fdf4d6ccf892b6d9c2f64164203c4bfb0ec92d"
+    },
+    {
+     "path": "a_directory/a_resourcefork",
+     "kind": "file",
+     "inode": 23,
+     "size": 0,
+     "created": 1642144781232339577,
+     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+     "path": "a_directory/another_file",
+     "kind": "file",
+     "inode": 19,
+     "size": 22,
+     "created": 1642144781217430182,
+     "sha256": "c7fbc0e821c0871805a99584c6a384533909f68a6bbe9a2a687d28d9f3b10c16"
+    },
+    {
+     "path": "a_link",
+     "kind": "link",
+     "inode": 20,
+     "size": 0,
+     "created": 1642144781228647341,
+     "link": "a_directory/another_file"
+    },
+    {
+     "path": "passwords.txt",
+     "kind": "file",
+     "inode": 18,
+     "size": 116,
+     "created": 1642144781213333494,
+     "sha256": "02a2a6af2f1ecf4720d7d49d640f0d0a269a7ec733e41973bdd34f09dad0e252"
+    }
+   ]
+  }
+ ]
+}
