@@ -611,13 +611,28 @@ class Client:
 
     async def _scan_vdisk(self, source, root, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
                           deleted: bool, password, snapshots: bool = False, keys: tuple = ()) -> Scan:
-        """A virtual disk: mount it, then scan the media it holds, as for an E01."""
+        """A virtual disk: mount it with every parent and extent it names, then scan
+        the media it holds, as for an E01. Those objects are found by name next to
+        the first and follow it in the pointer's source. Inside another format there
+        is no storage object to find, so a disk that needs one raises InvalidArchive."""
         from .images.vdisk import VdiskContainer
 
-        probe = VdiskContainer(parent, kind)
-        layer = VdiskLayer(kind=kind, size=(await probe.mapping()).size)
-        container = self._container_on(source, prefix, layer, parent, password)
-        container._map = probe._map  # the mount just read
+        found: list[SourceObject] = []
+
+        async def find(recorded: str, what: str) -> Parts:
+            found.append(await self._vdisk_object(source[0], recorded, what))
+            return Parts(self.reader, (found[-1],))
+
+        container = VdiskContainer(parent, kind, None if prefix else find)
+        layer = VdiskLayer(kind=kind, size=(await container.mapping(chain=True)).size)
+        if found:
+            source = (*source, *found)
+            root = make_series(source) or source
+            first_header = header
+
+            def header(container_type: str, **facts) -> ManifestHeader:
+                return first_header(container_type, src=source, **facts)
+        self._keep(_mount_key(root, prefix, layer, password), container)
         media = container.open(layer)
         layers = (*prefix, layer)
         scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
@@ -625,6 +640,21 @@ class Client:
         if scan is not None:
             return scan
         return Scan(header("vdisk"), _one(VdiskRecord(kind=kind, size=layer.size)))
+
+    async def _vdisk_object(self, first: SourceObject, recorded: str, what: str) -> SourceObject:
+        """The storage object a virtual disk names as its parent or extent: the last
+        component of the `recorded` path, under the key prefix of the disk's `first`
+        object, HEADed. InvalidArchive when storage has no such object."""
+        name = re.split(r"[\\/]", recorded)[-1]
+        key = first.key[: first.key.rfind("/") + 1] + name
+        if not name:
+            raise InvalidArchive(f"the virtual disk records its {what} as {recorded!r}, which names no file")
+        try:
+            return await self._head(first.bucket, key)
+        except Exception as e:
+            if not _not_found(e):
+                raise
+        raise InvalidArchive(f"the virtual disk's {what} {recorded!r} is not at s3://{first.bucket}/{key}")
 
     async def _scan_bde(self, root, parent: ByteSource, prefix: tuple[Layer, ...], chunk_size: int, header,
                         concurrency: int, deleted: bool, snapshots: bool, keys: tuple, password: bytes | None) -> Scan:
