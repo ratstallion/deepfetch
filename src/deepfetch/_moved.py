@@ -32,10 +32,14 @@ class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
     def create_module(self, spec):
         leaf = spec.name.partition(".")[2]
-        return importlib.import_module(f"deepfetch.{MOVED[leaf]}.{leaf}")
+        module = importlib.import_module(f"deepfetch.{MOVED[leaf]}.{leaf}")
+        spec.loader_state = module.__spec__  # the import system sets the alias's spec on it next
+        return module
 
     def exec_module(self, module) -> None:
-        pass  # the module ran when it was imported at its new path
+        # The module ran when it was imported at its new path. Give it back its own
+        # spec, which its relative imports resolve from.
+        module.__spec__ = module.__spec__.loader_state
 
 
 def install() -> None:
