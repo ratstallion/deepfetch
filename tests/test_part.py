@@ -75,3 +75,51 @@ async def test_entry_checked_once_and_mismatch_raises():
         await read_all(container.open(msgspec.structs.replace(logical, ecrc=logical.ecrc ^ 1)), 0, 10)
     with pytest.raises(MemberMismatch):
         await read_all(container.open(msgspec.structs.replace(logical, index=9)), 0, 10)
+
+
+def _apm(block: int, entries: list[tuple[int, int, bytes, bytes]]) -> bytes:
+    """A disk with an Apple Partition Map of `block`-byte blocks: the map itself,
+    then (start, count, name, type) per entry."""
+    rows = [(1, len(entries) + 1, b"Apple", b"Apple_partition_map"), *entries]
+    disk = bytearray(block * 64)
+    struct.pack_into(">2sHI", disk, 0, b"ER", block, 64)
+    for slot, (start, count, name, ptype) in enumerate(rows, 1):
+        struct.pack_into(">2s2xIII32s32s", disk, slot * block, b"PM", len(rows), start, count, name, ptype)
+    return bytes(disk)
+
+
+async def test_apm_matches_mmls_and_its_entry_is_checked():
+    """dfVFS apm.dmg: The Sleuth Kit's mmls lists Apple_HFS at sector 64 for 8112
+    sectors in slot 2 (slot 1 the map, slot 3 Apple_Free)."""
+    from test_dmg import image
+
+    disk = image("apm.dmg")
+    assert is_partition_table(disk[:512])
+    [rec] = [r async for r in scan_partitions(BytesSource(disk))]
+    assert (rec.index, rec.start, rec.size, rec.type, rec.name) == (2, 64 * 512, 8112 * 512, "Apple_HFS", "disk image")
+    container = PartitionContainer(BytesSource(disk))
+    assert await read_all(container.open(rec.layer()), 1024, 1026) == b"H+"
+    with pytest.raises(MemberMismatch):
+        await read_all(container.open(msgspec.structs.replace(rec.layer(), ecrc=rec.ecrc ^ 1)), 0, 10)
+
+
+async def test_apm_entries_count_blocks_of_the_descriptor_block_size():
+    disk = _apm(2048, [(4, 8, b"data", b"Apple_HFS"), (12, 52, b"", b"Apple_Free")])
+    [rec] = [r async for r in scan_partitions(BytesSource(disk))]
+    assert (rec.index, rec.start, rec.size, rec.type, rec.name) == (2, 4 * 2048, 8 * 2048, "Apple_HFS", "data")
+
+
+def test_is_apm_takes_a_sane_descriptor_and_the_pm_entry_when_it_is_in_reach():
+    disk = _apm(512, [(4, 8, b"", b"Apple_HFS")])
+    assert is_partition_table(disk[:512]) and is_partition_table(disk[:1024])
+    assert not is_partition_table(disk[:512] + b"XX" + disk[514:1024])  # no PM at block 1
+    assert not is_partition_table(b"ER\x03\x00" + disk[4:512])  # block size 768
+    assert not is_partition_table(b"ER\x02\x00" + bytes(508))  # no block count
+
+
+async def test_an_mbr_wins_over_a_driver_descriptor():
+    """An isohybrid image starts with `ER` and also holds a valid MBR."""
+    disk = bytearray(fixture("mbr.raw"))
+    disk[:8] = b"ER\x08\x00\x00\x00\x10\x00"
+    recs = [r async for r in scan_partitions(BytesSource(bytes(disk)))]
+    assert [r.type for r in recs] == [p["type"] for p in expected("mbr")]
