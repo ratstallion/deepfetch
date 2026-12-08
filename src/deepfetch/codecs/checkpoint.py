@@ -1,7 +1,8 @@
 """Seek checkpoints inside Deflate and gzip streams (ADR 0009).
 
-A scan builds checkpoints with CheckpointDecoder, which decodes through the system
-libz with Z_BLOCK and keeps byte-aligned block boundaries. Each window goes to the
+A scan builds checkpoints with CheckpointDecoder, which decodes through a zlib
+library (`libz`: the system libz, or on Windows the zlib1.dll that python.org
+CPython 3.12+ ships) with Z_BLOCK and keeps byte-aligned block boundaries. Each window goes to the
 sidecar index through IndexWriter. A fetch reads an entry back with read_window
 and decodes from the checkpoint with restore_decoder, which needs only stdlib zlib.
 """
@@ -10,6 +11,8 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import os
+import sys
 import zlib
 from typing import Awaitable, Callable, NamedTuple
 
@@ -43,23 +46,43 @@ class _ZStream(ctypes.Structure):
 
 _lib: list = []  # [libz or None] once loaded
 
+# Names a zlib library to load in place of the search below, on any platform.
+ENV = "DEEPFETCH_ZLIB"
+
 
 def libz():
-    """The system libz through ctypes with signatures declared, or None when none
-    loads (Windows CPython ships none). Loaded once per process."""
+    """A zlib library through ctypes with signatures declared, or None when none
+    loads. Loaded once per process: see `candidates` for where it looks."""
     if not _lib:
         _lib.append(_load())
     return _lib[0]
 
 
+def candidates() -> list[str]:
+    """Where libz() looks, in order. The path in DEEPFETCH_ZLIB, when set, and
+    nothing else. Otherwise the system libz, then on Windows the zlib1.dll that
+    python.org CPython 3.12 and later install with Tcl/Tk, by full path so the DLL
+    search order plays no part."""
+    override = os.environ.get(ENV)
+    if override:
+        return [override]
+    names = [ctypes.util.find_library("z"), "libz.so.1", "libz.dylib"]
+    if sys.platform == "win32":
+        names.append(os.path.join(sys.base_prefix, "DLLs", "zlib1.dll"))
+    return [n for n in names if n]
+
+
 def _load():
-    for name in (ctypes.util.find_library("z"), "libz.so.1", "libz.dylib"):
-        if not name:
-            continue
+    for name in candidates():
         try:
             lib = ctypes.CDLL(name)
             lib.zlibVersion.restype = ctypes.c_char_p
             lib.zlibVersion.argtypes = []
+            lib.zlibCompileFlags.restype = ctypes.c_ulong
+            lib.zlibCompileFlags.argtypes = []
+            # Bits 2 and 3 give sizeof(uLong) as 2 << n: _ZStream assumes c_ulong.
+            if 2 << (lib.zlibCompileFlags() >> 2 & 3) != ctypes.sizeof(ctypes.c_ulong):
+                continue
             stream = ctypes.POINTER(_ZStream)
             lib.inflateInit2_.argtypes = [stream, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
             lib.inflate.argtypes = [stream, ctypes.c_int]

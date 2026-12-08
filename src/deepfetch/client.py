@@ -380,7 +380,9 @@ class Client:
         from .codecs import checkpoint
 
         if checkpoint.libz() is None:
-            raise ValueError("building seek checkpoints needs a loadable libz (Linux or macOS)")
+            raise ValueError("building seek checkpoints needs a zlib library: the system libz on Linux and macOS, "
+                             "zlib1.dll from python.org Python 3.12 or later on Windows, or a path in "
+                             f"{checkpoint.ENV}; none of {checkpoint.candidates()} loads")
 
     async def _head(self, bucket: str, key: str, version_id: str | None = None) -> SourceObject:
         info = await self.reader.head(bucket, key, version_id)
