@@ -1,6 +1,6 @@
 # deepfetch
 
-deepfetch reads single files out of large archives (zip, 7z, tar, gzip) and forensic disk images (E01, Ex01, L01, Lx01, VHD, VHDX, VMDK, raw; NTFS with its shadow copies, ext, FAT, exFAT) in S3 or S3-compatible storage, without downloading them. One caller scans an object into a manifest of member pointers, with each file's metadata. Other callers fetch any one file from its pointer alone, usually with one ranged GET.
+deepfetch reads single files out of large archives (zip, 7z, tar, gzip) and forensic disk images (E01, Ex01, L01, Lx01, VHD, VHDX, VMDK, raw; NTFS with its shadow copies, APFS with its snapshots, HFS+, ext, FAT, exFAT) in S3 or S3-compatible storage, without downloading them. One caller scans an object into a manifest of member pointers, with each file's metadata. Other callers fetch any one file from its pointer alone, usually with one ranged GET.
 
 Python 3.11+. Depends on `msgspec`, `isal` and `obstore`. MIT license. Extras: `deepfetch[aes]` (encrypted zip and 7z), `deepfetch[brotli]`, `deepfetch[deflate64]` (through LGPL `inflate64`) and `deepfetch[zstd]` (Zstandard below Python 3.14).
 
@@ -64,12 +64,13 @@ deepfetch check-store s3://bucket/prefix
 - 7z: solid and non-solid, LZMA, LZMA2, BZip2, Deflate, Deflate64, Copy, Delta, the BCJ, ARM, ARMT, PPC, SPARC and IA64 filters, and 7zAES with an encrypted header (`scan(..., password=...)`, `deepfetch[aes]`). A 7z can sit inside any other format, and any format inside a 7z. PPMd, BCJ2, ARM64 and RISC-V raise `UnsupportedCompressionMethod`.
 - ext2, ext3 and ext4 Filesystems, raw, in a partition (MBR type 83 or GPT Linux data) or in an E01: every file, directory and symbolic link with its path. Extents, block maps, holes, uninitialized extents and inline data read. The journal is not replayed and fscrypt data is not decrypted.
 - FAT12, FAT16, FAT32 and exFAT Filesystems, on a raw volume, in a partition or inside an E01: files and directories with long and Unicode names.
+- APFS containers and HFS+ and HFSX volumes, raw, in a GPT partition or in an E01. An APFS scan lists the container's volumes, and `scan_member` of a volume lists its files; `snapshots=True` lists a volume's snapshots. Files compressed by macOS (decmpfs: zlib, LZVN, LZFSE, LZBITMAP) decode, a range read decoding only the 64 KiB chunks it covers. Encrypted (FileVault) and sealed System volumes are listed and not read. DMG files are not read yet.
 - Deleted files that NTFS, FAT and exFAT still record, with `deleted=True`.
-- Volume Shadow Copies of an NTFS volume, with `snapshots=True`: each snapshot lists and fetches its files as they were when it was taken.
+- Volume Shadow Copies of an NTFS volume and snapshots of an APFS volume, with `snapshots=True`: each snapshot lists and fetches its files as they were when it was taken.
 - EnCase logical evidence files (L01 and Lx01): every collected file and directory with its path, times and stored hashes. A fetch reads only that file's bytes and checks its MD5.
 - BitLocker volumes (Windows 7 and later, and To Go), unlocked with `keys=[VolumeKey.recovery(...)]`, a password, a startup key file or the FVEK. A fetch decrypts only that file's sectors. Needs `deepfetch[aes]`.
 - Encrypted zip members, ZipCrypto and WinZip AES, decrypt with `password=` on `fetch`, `stream` and `scan_member`. AES needs `deepfetch[aes]`. A wrong password raises `WrongPassword`.
-- File metadata from every format: NTFS `$STANDARD_INFORMATION` and `$FILE_NAME` times to 100 ns, ext times to the nanosecond with creation time, FAT and exFAT times with their zones, zip NTFS and Unix extra fields, PAX times, 7z times and attributes.
+- File metadata from every format: NTFS `$STANDARD_INFORMATION` and `$FILE_NAME` times to 100 ns, ext and APFS times to the nanosecond with creation time, HFS+ times to the second, FAT and exFAT times with their zones, zip NTFS and Unix extra fields, PAX times, 7z times and attributes.
 - An E01 or Ex01 scan's `header.image` holds the media MD5 and SHA-1 the imager stored, and the case number, examiner, acquisition date and other acquisition fields.
 - Every read is pinned to the archive's ETag. A replaced archive raises `ObjectChanged`.
 

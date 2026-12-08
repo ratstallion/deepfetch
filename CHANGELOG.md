@@ -4,6 +4,14 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-08
+
+### Added
+- APFS: a scan of an APFS container, raw, in a GPT partition or in an Image, lists its volumes, and `scan_member` of a volume lists its files. `snapshots=True` lists a volume's snapshots, and each lists and fetches its files as they were. Encrypted and sealed volumes are listed and raise when scanned. Every file matches libfsapfs, and every snapshot dissect.apfs, byte for byte. See [ADR 0021](docs/adr/0021-an-apfs-volume-is-a-layer-over-its-container.md).
+- HFS+ and HFSX: a scan lists every file, folder and symbolic link, and a fetch costs one catalog node read plus the file's data. Every file matches libfshfs. See [ADR 0022](docs/adr/0022-an-hfs-file-is-addressed-by-its-catalog-leaf-node.md).
+- macOS file compression (decmpfs) on both, with pure-Python LZVN, LZFSE and LZBITMAP decoders. A range read decodes only the 64 KiB chunks it covers.
+- `detect_format` names `apfs` and `hfs`, so `walk` enters an APFS or HFS+ volume stored as a file.
+
 ## 1.3.0 - 2026-12-07
 
 ### Added

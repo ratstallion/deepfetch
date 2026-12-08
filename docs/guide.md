@@ -102,7 +102,11 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 
 - Virtual disks (VHD, VHDX, VMDK, also inside an OVA) read like an E01: a scan lists their partitions.
 - Name the first segment (`.E01` or `.Ex01`). deepfetch finds the rest (`.E02` … `.E99`, `.EAA` …) next to it. A raw Image split into `disk.dd.001`, `disk.dd.002` … (as FTK Imager writes it) is found the same way from its first object; so is a byte-split zip.
-- A scan of a disk Image lists its partitions (`kind == "container"`), not their files. `client.scan_member(scan.pointer(partition))` lists a partition's files with their paths, and `walk` does both. An Image of a single volume, with no partition table, lists its files directly. NTFS, ext2/3/4, FAT12/16/32 and exFAT are read.
+- A scan of a disk Image lists its partitions (`kind == "container"`), not their files. `client.scan_member(scan.pointer(partition))` lists a partition's files with their paths, and `walk` does both. An Image of a single volume, with no partition table, lists its files directly. NTFS, APFS, HFS+, HFSX, ext2/3/4, FAT12/16/32 and exFAT are read.
+- APFS: a scan of a container lists its volumes (`kind == "container"`, with `name`, `role` such as Data or System, and `encrypted`), as a partition table lists partitions. `scan_member` of a volume lists its files; `walk` does both. A hard link is listed under each of its names. Encrypted volumes raise `EncryptedMember` and sealed System volumes `InvalidArchive` when scanned, and `walk` lists them without entering them. See [ADR 0021](adr/0021-an-apfs-volume-is-a-layer-over-its-container.md).
+- APFS snapshots: `snapshots=True` on `scan_member` of a volume lists its snapshots, one `container` record each, named `@` and the snapshot name. `scan_member` of a snapshot lists the files as they were then, and `walk(..., snapshots=True)` lists them after the live files.
+- HFS+ and HFSX: every file, folder and symbolic link. A file hard link is listed at its own path and fetches the file it links to. The journal is not replayed. See [ADR 0022](adr/0022-an-hfs-file-is-addressed-by-its-catalog-leaf-node.md).
+- macOS compressed files (decmpfs) on APFS and HFS+ decode on fetch, with their decoded size in the scan. `fetch(..., raw=True)` returns the resource fork that holds the compressed chunks, or for a small file the `com.apple.decmpfs` attribute value.
 - `scan.header.image` holds what the imager stored: the media MD5 and SHA-1, and acquisition fields such as `case_number`, `examiner`, `acquired`, `model` and `serial_number`, as stored.
 - Volume Shadow Copies: pass `snapshots=True` to `scan` or `scan_member` of an NTFS volume (`deepfetch ls --snapshots`) to list its snapshots instead of its files, one `container` record each, named `@GMT-YYYY.MM.DD-HH.MM.SS` from its creation time. `scan_member` of a snapshot lists the files as they were then. `walk(..., snapshots=True)` lists the live files, then each snapshot's. A snapshot's pointer names its store GUID, so it still fetches after older snapshots are deleted; a fetch after the store itself is gone raises `MemberMismatch`.
 - Logical evidence files (EnCase L01 and Lx01) scan like an Archive: one `file` or `dir` record per entry, with paths below the collection's root, `name:stream` for an NTFS named stream, and `deleted` set for an entry EnCase marked deleted. `record.md5` and `record.sha1` are the hashes EnCase stored; a fetch of the whole file checks the MD5 and raises `CorruptData` on a mismatch. A fetch reads only the file's bytes, never the file list. Name the first segment (`.L01` or `.Lx01`).
@@ -174,6 +178,8 @@ A FAT access time is a date, `2024-05-17`. Which fields each format fills:
 | --- | --- | --- | --- |
 | NTFS | all four, plus `fn_` times, to 100 ns | none | yes |
 | ext2/3/4 | all four (`btime` needs ext4-size inodes), to 1 ns | `mode`, `uid`, `gid` | none |
+| APFS | all four, to 1 ns | `mode`, `uid`, `gid` | none (`flags` holds the BSD flags) |
+| HFS+, HFSX | all four, to 1 s | `mode`, `uid`, `gid` | none (`flags` holds the BSD flags) |
 | FAT | `mtime` (2 s), `btime` (10 ms), `atime` (date) | none | yes |
 | exFAT | `mtime`, `btime`, `atime` (10 ms) | none | yes |
 | zip | `mtime`; `atime` and `btime` when an NTFS or extended timestamp field holds them | `mode` (Unix), `uid`, `gid` (0x7875 field) | DOS and Windows writers |
