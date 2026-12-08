@@ -492,6 +492,8 @@ class Client:
                 return Scan(header("tar", layers=(*prefix, gz_layer)), records)
             return Scan(header("gzip"), _one(gzip_record(head)))
         method = stream_method(head)
+        if method is not None and await _koly_at_end(parent):
+            method = None  # a UDIF whose first chunk is bzip2 or LZMA: the koly check below takes it
         if method is not None:
             layer = StreamLayer(method=method)
             decoded = self._container_on(source, prefix, layer, parent, password).open(layer)
@@ -1047,6 +1049,13 @@ def _not_found(e: BaseException) -> bool:
     error = getattr(e, "response", None)
     code = error.get("Error", {}).get("Code") if isinstance(error, dict) else None
     return code in ("404", "NoSuchKey", "NotFound")
+
+
+async def _koly_at_end(parent: ByteSource) -> bool:
+    """Whether a seekable parent of known size ends in a UDIF koly trailer."""
+    if not parent.seekable or parent.size is None or parent.size < 512:
+        return False
+    return (await read_all(parent, parent.size - 512, parent.size - 508)) == b"koly"
 
 
 async def _is_ext_or_hfs_at(parent: ByteSource) -> bool:

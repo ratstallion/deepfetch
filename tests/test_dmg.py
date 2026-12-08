@@ -130,6 +130,16 @@ async def test_a_raw_udif_whose_head_is_a_disk_scans_as_that_disk():
         assert scan.header.container_type == "part" and scan.header.prefix == ()
 
 
+@pytest.mark.parametrize("kind", [dmgfix.BZIP2, dmgfix.LZMA])
+async def test_a_udif_starting_with_a_bzip2_or_xz_chunk_is_a_dmg_not_a_stream(kind):
+    data, media = dmgfix.udif([(kind, b"no volume here".ljust(4096, b"."))])
+    reader = MemoryReader()
+    reader.put(data, key="x.dmg")
+    async with Client(reader) as client:
+        [record] = [r async for r in await client.scan("b", "x.dmg")]
+    assert record == DmgRecord(kind="udif", size=4096)
+
+
 @pytest.mark.parametrize("wrap", ["zip", "tar"])
 async def test_a_dmg_stored_in_a_zip_or_tar_is_walked_through(wrap):
     out = io.BytesIO()
