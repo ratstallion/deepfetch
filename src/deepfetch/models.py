@@ -181,7 +181,8 @@ class EwfLayer(_Layer, tag="ewf", tag_field="format", **_STRUCT):
 
 class PartitionLayer(_Layer, tag="part", tag_field="format", **_STRUCT):
     """One partition: table entry `index`, `start` and `size` in bytes, and `ecrc`,
-    the CRC-32 of its 16-byte MBR or 128-byte GPT entry, the wrong-target check."""
+    the CRC-32 of its 16-byte MBR or 128-byte GPT entry or of the first 136 bytes of
+    its Apple Partition Map entry, the wrong-target check."""
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("start",)
 
@@ -678,7 +679,8 @@ class DmgRecord(_Record, **_STRUCT):
 
 class PartitionRecord(_Record, **_STRUCT):
     """One partition. `type` is the MBR type byte as two hex digits or the GPT type
-    GUID, `name` the GPT partition name. `kind` is "container"."""
+    GUID or the Apple Partition Map type string, `name` the GPT or APM partition
+    name. `kind` is "container"."""
 
     kind: str
     index: int

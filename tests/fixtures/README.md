@@ -16,13 +16,16 @@ Each folder here reads as one bucket through `LocalReader("tests/fixtures")`: `w
 | Ex01 holding NTFS | `ex01/deflate.Ex01.xz`, `.Ex02` | Zeroed chunks, as `e01/disk`. `tests/test_ex01.py` puts them back. |
 | L01, Lx01 | `l01/ntfs.L01.xz`, `l01/ntfs.Lx01.xz` | Decompress first. |
 | VHD, VHDX, VMDK, raw | `vdisk/disk.vhdx.xz`, `vdisk/dynamic.vhd.xz`, `vdisk/sparse.vmdk.xz`, `vdisk/disk.raw.xz` | Each holds a partition table and files; `files.sha256` lists them. |
+| Differencing VHD, VHDX and VMDK, VMDK extents | `vdisk/fat-differential.vhd.xz` with `fat-parent.vhd.xz`, `vdisk/ntfs-differential.vhdx.xz` with `ntfs-parent.vhdx.xz`, `vdisk/ext2-differential.vmdk.xz` with `ext2.vmdk.xz`, `vdisk/snap2.vmdk.xz` on `snap.vmdk.xz` and `sparse.vmdk.xz`, `vdisk/split.vmdk` with `split-s001.vmdk.xz` | Decompress every object into one folder first: a scan finds parents and extents by name. dfVFS samples, Apache-2.0. |
 | MBR and GPT | `images/mbr.raw.xz`, `images/gpt.raw.xz` | Partitions with no Filesystem. |
+| DMG, Apple Partition Map | `dmg/hfsplus_zlib.dmg.xz`, `dmg/hfsplus.sparseimage.xz`, `dmg/apm.dmg.xz` | Decompress a UDIF first: it is found by its trailer. dfVFS samples, Apache-2.0 (`dmg/NOTICE`). |
 | BitLocker | `bde/bde_aes128.vol.xz` | `keys=[VolumeKey.password("KeRaMiCs")]`. `bdetogo.vol.xz` takes `bde-TEST`. |
 | NTFS | `ntfs/ntfs.img.gz` | Named streams, sparse, compressed and fragmented files. |
 | NTFS with WOF compression | `wof/wof.img.gz` | |
 | Volume Shadow Copies | `vss/vss.raw.xz` | Pass `snapshots=True`. |
 | FAT12, FAT16, FAT32, exFAT | `fat/fat32.img.xz`, `fat/exfat.img.xz` | |
 | ext2, ext3, ext4 | `ext/ext4.img.xz` | |
+| ext with a dirty journal | `ext/ext4j.img.xz`, `ext/ext3j.img.xz` | Built by `ext/make_journal.sh`. A scan replays the journal. |
 | APFS | `apfs/apfs.raw.xz` | |
 | HFS+ | `hfs/hfsplus.raw.xz` | |
 
