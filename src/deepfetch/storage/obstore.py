@@ -20,7 +20,7 @@ class ObstoreReader:
     """Keeps one S3Store per bucket. `store_factory(bucket)` builds it when given,
     else `S3Store(bucket, **store_kwargs)`, which also reads the AWS_* environment
     variables (explicit kwargs win). Errors other than a failed pin are obstore's
-    own: NotFoundError (a FileNotFoundError), PermissionDeniedError, GenericError."""
+    own: FileNotFoundError for a missing object, else obstore.exceptions."""
 
     def __init__(self, *, store_factory: Callable[[str], S3Store] | None = None, **store_kwargs) -> None:
         self._factory = store_factory or (lambda bucket: S3Store(bucket, **store_kwargs))

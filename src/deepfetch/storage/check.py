@@ -153,7 +153,7 @@ async def _abort_check(reader: ObjectReader, writer: ObjectWriter, bucket: str, 
 
 
 def _is_not_found(e: Exception) -> bool:
-    """obstore's NotFoundError and LocalReader's error are FileNotFoundError; botocore has a 404 status."""
+    """obstore and LocalReader raise FileNotFoundError; botocore has a 404 status."""
     if isinstance(e, FileNotFoundError):
         return True
     status, _ = _error_status(e)
