@@ -910,7 +910,7 @@ class HfsFile:
             return _View(rsize, lambda s, e: vol.fork_bytes(rsrc, s, e))
         decmpfs.check(info)
         if not info.in_fork:
-            if info.size > _ATTR_LIMIT:
+            if info.type != 5 and info.size > _ATTR_LIMIT:  # type 5 streams zeros
                 raise CorruptData(f"HFS+ decmpfs file {layer.name!r} claims {info.size} bytes in its attribute")
             return _View(info.size, lambda s, e: decmpfs.decmpfs_read(info, None, 0, s, e))
 

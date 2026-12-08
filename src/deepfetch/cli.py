@@ -50,7 +50,7 @@ def _parser() -> argparse.ArgumentParser:
     ls.add_argument("--flat", action="store_true", help="do not look inside files, only inside partitions")
     ls.add_argument("--deleted", action="store_true", help="also list deleted NTFS and FAT files, marked deleted")
     ls.add_argument("--snapshots", action="store_true",
-                    help="also list each NTFS volume's Volume Shadow Copy snapshots and their files")
+                    help="also list the snapshots of each NTFS and APFS volume, and their files")
     ls.set_defaults(run=_ls)
 
     f = sub.add_parser("fetch", help="fetch one Member's bytes from a pointer")

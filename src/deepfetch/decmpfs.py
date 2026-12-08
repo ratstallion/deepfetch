@@ -38,7 +38,9 @@ UF_COMPRESSED = 0x20  # the BSD flag of a compressed file
 _MAGIC = 0x636D7066  # "cmpf", little-endian
 _CHUNK = 1 << 16
 _BATCH = 1 << 20  # decoded bytes per read of the chunk table and the chunks
-_DATALESS = (0x80000001, 0x80000002)  # the bytes live off the disk, in iCloud or a file provider
+_DATALESS = (0x80000001, 0x80000002)
+_ZLIB_BASE = 0x100  # where Apple puts a zlib resource fork's data
+_AHEAD = 1 << 16  # the most a zlib fork's first read takes to cover its table entries  # the bytes live off the disk, in iCloud or a file provider
 
 _IN_FORK = {4: "zlib", 8: "LZVN", 10: "none", 12: "LZFSE", 14: "LZBITMAP"}
 _IN_ATTR = {1: "none", 3: "zlib", 5: "zeros", 7: "LZVN", 9: "none", 11: "LZFSE", 13: "LZBITMAP"}
@@ -150,7 +152,9 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
     """Yield [start, end) of a decmpfs file, 0 <= start < end <= info.size. For a
     resource fork type, `fork(s, e)` yields bytes [s, e) of the resource fork,
     which holds `fork_size` bytes. Each batch of chunks, up to 1 MiB decoded, costs
-    one read of its table entries and one read of its chunks."""
+    one read of its table entries and one read of its chunks. A zlib fork's header
+    and chunk count come in the first batch's table read when the data sits where
+    Apple puts it."""
     check(info)
     if info.type == 5:  # all zeros, perhaps far more than fit in memory at once
         for s in range(start, end, _BATCH):
@@ -163,21 +167,28 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         raise InvalidArchive(f"decmpfs type {info.type} file has no resource fork")
     kind = _IN_FORK[info.type]
     count = -(-info.size // _CHUNK)
+    per = max(1, _BATCH // _CHUNK)
+    i, last = start // _CHUNK, (end - 1) // _CHUNK
+    ahead = b""  # bytes [0, len(ahead)) of the fork, read once for a zlib fork
+
+    async def table(a: int, b: int) -> bytes:
+        return ahead[a:b] if b <= len(ahead) else await _gather(fork, a, b)
+
     if info.type == 4:
         # A resource fork header (big-endian data offset), then at that offset a
         # 4-byte length, a chunk count, and (offset, size) pairs counted from after
-        # the length.
+        # the length. Apple puts the data at 0x100, so one read from 0 usually
+        # holds the header, the count and this call's first table entries.
         if fork_size < 16:
             raise CorruptData(f"decmpfs zlib resource fork of {fork_size} bytes is shorter than its header")
-        head = await _gather(fork, 0, 16)
-        base = struct.unpack_from(">I", head)[0] + 4
+        want = _ZLIB_BASE + 8 + 8 * min(last + 1, i + per)
+        ahead = await _gather(fork, 0, min(fork_size, want if want <= _AHEAD else 16))
+        base = struct.unpack_from(">I", ahead)[0] + 4
         if base + 4 > fork_size:
             raise CorruptData(f"decmpfs zlib resource fork data at {base} is past its {fork_size} bytes")
-        stored = struct.unpack("<I", await _gather(fork, base, base + 4))[0]
+        stored = struct.unpack("<I", await table(base, base + 4))[0]
         if stored != count:
             raise CorruptData(f"decmpfs zlib resource fork lists {stored} chunks for {info.size} bytes")
-    per = max(1, _BATCH // _CHUNK)
-    i, last = start // _CHUNK, (end - 1) // _CHUNK
     while i <= last:
         j = min(last + 1, i + per)  # this batch decodes chunks [i, j)
         # The table entries this batch needs must lie inside the fork.
@@ -185,7 +196,7 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         if table_end > fork_size:
             raise CorruptData(f"decmpfs chunk table ends at {table_end}, past its {fork_size}-byte resource fork")
         if info.type == 4:
-            raw = await _gather(fork, base + 4 + 8 * i, base + 4 + 8 * j)
+            raw = await table(base + 4 + 8 * i, base + 4 + 8 * j)
             pairs = struct.unpack(f"<{2 * (j - i)}I", raw)
             spans = [(base + pairs[2 * k], base + pairs[2 * k] + pairs[2 * k + 1]) for k in range(j - i)]
         else:
