@@ -24,6 +24,7 @@ from .errors import InvalidPointer
 from .models import (
     ApfsVolumeLayer,
     BdeLayer,
+    DmgLayer,
     EwfLayer,
     ExtLayer,
     FatLayer,
@@ -130,6 +131,7 @@ FORMATS: tuple[Format, ...] = (
     Format("ewf", _named("ewf", lambda h: h[:8] in EWF_SIGNATURES), EwfLayer, _container("images.ewf.EwfContainer")),
     Format("l01", _named("l01", lambda h: h[:8] in EWF_LOGICAL), L01Layer, _container("archives.l01.L01Container")),
     Format("vdisk", vdisk_kind, VdiskLayer, _container("images.vdisk.VdiskContainer", kind=True)),
+    Format("dmg", None, DmgLayer, _container("images.dmg.DmgContainer", kind=True)),
     Format("bde", _named("bde", lambda h: is_bde(h[:512])), BdeLayer, _bde),
     Format("ntfs", _named("ntfs", lambda h: h[3:11] == b"NTFS    "), NtfsLayer,
            _container("filesystems.ntfs.NtfsContainer")),

@@ -158,6 +158,17 @@ class VdiskLayer(_Layer, tag="vdisk", tag_field="format", **_STRUCT):
     size: int
 
 
+class DmgLayer(_Layer, tag="dmg", tag_field="format", **_STRUCT):
+    """The media of an Apple disk image: `kind` is `udif` (a .dmg with a koly
+    trailer) or `sparse` (a .sparseimage), `size` the media size in bytes, checked
+    against the image's own header at the first read."""
+
+    ADDRESS: ClassVar[tuple[str, ...]] = ("kind",)
+
+    kind: str
+    size: int
+
+
 class EwfLayer(_Layer, tag="ewf", tag_field="format", **_STRUCT):
     """The media of an EWF (E01) Image: every segment's chunks in order. `size` is
     the media size in bytes, `chunk` the bytes per chunk."""
@@ -286,7 +297,9 @@ SEVENZIP_AES = 0x06F10701  # the 7z method ID of 7zAES
 class ExtLayer(_Layer, tag="ext", tag_field="format", **_STRUCT):
     """One file in an ext2, ext3 or ext4 Filesystem: `inode` number and its
     generation `gen`, which with the data `size` detect a reused inode. `name` is
-    the file's name, for messages: an inode does not store its name."""
+    the file's name, for messages: an inode does not store its name. `journal`
+    says the scan replayed a journal that needed recovery, so a fetch replays it
+    too; it is left out of a pointer when False."""
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("inode", "gen")
 
@@ -294,6 +307,7 @@ class ExtLayer(_Layer, tag="ext", tag_field="format", **_STRUCT):
     gen: int
     name: str
     size: int
+    journal: bool = False
 
 
 class FatLayer(_Layer, tag="fat", tag_field="format", **_STRUCT):
@@ -371,7 +385,7 @@ class HfsLayer(_Layer, tag="hfs", tag_field="format", **_STRUCT):
 
 # The tagged union of every Layer type.
 Layer = Union[ZipLayer, TarLayer, GzipLayer, EwfLayer, PartitionLayer, VssLayer, NtfsLayer, SevenZipLayer, ExtLayer, FatLayer,
-              StreamLayer, VdiskLayer, L01Layer, BdeLayer, ApfsVolumeLayer, ApfsLayer, HfsLayer]
+              StreamLayer, VdiskLayer, L01Layer, BdeLayer, ApfsVolumeLayer, ApfsLayer, HfsLayer, DmgLayer]
 
 
 class MemberPointer(msgspec.Struct, **_STRUCT):
@@ -647,6 +661,21 @@ class VdiskRecord(_Record, **_STRUCT):
         return ""
 
 
+class DmgRecord(_Record, **_STRUCT):
+    """The one record of a DMG whose media holds no partition table or Filesystem
+    deepfetch reads: the media bytes. Its `kind` field is the image format; as a
+    record it is always a file."""
+
+    LAYER: ClassVar[type] = DmgLayer
+
+    kind: str
+    size: int
+
+    @property
+    def path(self) -> str:
+        return ""
+
+
 class PartitionRecord(_Record, **_STRUCT):
     """One partition. `type` is the MBR type byte as two hex digits or the GPT type
     GUID, `name` the GPT partition name. `kind` is "container"."""
@@ -781,6 +810,7 @@ class ExtRecord(FileMeta, **_STRUCT):
     size: int
     path: str
     link: str | None = None
+    journal: bool = False
 
     LAYER: ClassVar[type] = ExtLayer
 
@@ -876,7 +906,7 @@ class HfsRecord(FileMeta, **_STRUCT):
 # Every record has `kind`, `path` (its location inside its parent, `/`-joined) and
 # `size` (None when unknown), and every record that names a file has the FileMeta fields.
 Record = Union[ZipRecord, TarRecord, GzipRecord, EwfRecord, PartitionRecord, VssRecord, NtfsRecord, SevenZipRecord, ExtRecord,
-               FatRecord, StreamRecord, VdiskRecord, L01Record, ApfsVolumeRecord, ApfsRecord, HfsRecord]
+               FatRecord, StreamRecord, VdiskRecord, L01Record, ApfsVolumeRecord, ApfsRecord, HfsRecord, DmgRecord]
 
 
 def pointer_for(header: ManifestHeader, record: Record) -> MemberPointer:
@@ -891,6 +921,7 @@ _record_decoders = {
     "gzip": msgspec.json.Decoder(GzipRecord),
     "stream": msgspec.json.Decoder(StreamRecord),
     "vdisk": msgspec.json.Decoder(VdiskRecord),
+    "dmg": msgspec.json.Decoder(DmgRecord),
     "ewf": msgspec.json.Decoder(EwfRecord),
     "part": msgspec.json.Decoder(PartitionRecord),
     "vss": msgspec.json.Decoder(VssRecord),

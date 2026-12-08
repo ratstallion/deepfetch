@@ -17,6 +17,7 @@ import uuid
 import zlib
 from typing import AsyncIterator
 
+from ..codecs.crc32c import crc32c
 from ..errors import CorruptData, InvalidArchive, MemberMismatch
 from ..models import Seek, VdiskLayer
 from ..source import read_exact
@@ -89,24 +90,9 @@ _DISK_SIZE = uuid.UUID("2FA54224-CD1B-4876-B211-5DBED83BF4B8")
 _SECTOR_SIZE = uuid.UUID("8141BF1D-A96F-4709-BA47-F233A8FAAB5F")
 
 
-def _crc32c(data: bytes) -> int:
-    crc = 0xFFFFFFFF
-    for b in data:
-        crc = _CRC32C[(crc ^ b) & 0xFF] ^ crc >> 8
-    return crc ^ 0xFFFFFFFF
-
-
-_CRC32C = []
-for _n in range(256):
-    _c = _n
-    for _ in range(8):
-        _c = _c >> 1 ^ 0x82F63B78 if _c & 1 else _c >> 1
-    _CRC32C.append(_c)
-
-
 def _checked(raw: bytes, sig: bytes, what: str) -> bool:
     """Whether `raw` starts with `sig` and its CRC-32C at offset 4 holds."""
-    return raw[:4] == sig and _crc32c(raw[:4] + bytes(4) + raw[8:]) == struct.unpack_from("<I", raw, 4)[0]
+    return raw[:4] == sig and crc32c(raw[:4] + bytes(4) + raw[8:]) == struct.unpack_from("<I", raw, 4)[0]
 
 
 async def _vhdx(parent: ByteSource) -> _Map:
