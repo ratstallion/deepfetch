@@ -22,11 +22,11 @@ import bisect
 import struct
 from typing import AsyncIterator, NamedTuple
 
-from ..errors import (CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead,
+from ..errors import (CorruptData, EncryptedMember, InvalidArchive, MemberMismatch,
                      UnsupportedCompressionMethod)
 from ..models import NtfsLayer, NtfsRecord, Seek
 from ..times import filetime
-from ..source import aclose, read_exact
+from ..source import aclose, read_exact, short_read
 from ..storage.base import ByteSource
 from .wof import WOF_STREAM, wof_algorithm, wof_read
 
@@ -404,7 +404,7 @@ class _Volume:
                 finally:
                     await _close(stream)
                 if got != n:
-                    raise ShortRead(f"NTFS: wanted {n} bytes at offset {off}, got {got}")
+                    raise short_read(self.parent, off, off + n, got, "NTFS")
             else:
                 buf = await _read_all(self.parent, off, hi)
                 for poff, pn in pieces[i:j]:

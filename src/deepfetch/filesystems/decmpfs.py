@@ -30,7 +30,7 @@ import zlib
 from typing import AsyncIterator, Callable, NamedTuple
 
 from ..codecs import applelz
-from ..errors import CorruptData, InvalidArchive, ShortRead, UnsupportedCompressionMethod
+from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
 XATTR = "com.apple.decmpfs"
 RESOURCE_FORK = "com.apple.ResourceFork"
@@ -143,7 +143,7 @@ async def _gather(read: Callable[[int, int], AsyncIterator[bytes]], start: int, 
     async for chunk in read(start, end):
         buf += chunk
     if len(buf) != end - start:
-        raise ShortRead(f"decmpfs: wanted {end - start} bytes of the resource fork at {start}, got {len(buf)}")
+        raise InvalidArchive(f"decmpfs: the resource fork ends at {start + len(buf)}, before the {end} its size names")
     return bytes(buf)
 
 

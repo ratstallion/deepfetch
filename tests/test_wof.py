@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from deepfetch.errors import CorruptData, ShortRead, UnsupportedCompressionMethod
+from deepfetch.errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 from deepfetch.models import NtfsLayer
 from deepfetch.filesystems.ntfs import NtfsContainer, _data, scan_ntfs
 from deepfetch.filesystems.wof import lzx_decompress, wof_read, xpress_huffman_decompress
@@ -173,7 +173,7 @@ async def test_wof_read_hostile_tables_raise(algorithm, size, packed, error, mat
 
 
 async def test_wof_read_short_stream_raises():
-    with pytest.raises(ShortRead):
+    with pytest.raises(InvalidArchive, match="ends at"):
         await wof(0, 4096, bytes(4096), short=True)
 
 

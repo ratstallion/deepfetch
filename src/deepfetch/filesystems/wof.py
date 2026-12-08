@@ -18,7 +18,7 @@ import struct
 from array import array
 from typing import AsyncIterator, Callable
 
-from ..errors import CorruptData, ShortRead, UnsupportedCompressionMethod
+from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
 WOF_TAG = 0x80000017
 WOF_STREAM = "WofCompressedData"
@@ -45,7 +45,7 @@ async def _gather(read: Callable[[int, int], AsyncIterator[bytes]], start: int, 
     async for chunk in read(start, end):
         buf += chunk
     if len(buf) != end - start:
-        raise ShortRead(f"WOF: wanted {end - start} bytes of {WOF_STREAM} at {start}, got {len(buf)}")
+        raise InvalidArchive(f"WOF: {WOF_STREAM} ends at {start + len(buf)}, before the {end} its chunk table names")
     return bytes(buf)
 
 

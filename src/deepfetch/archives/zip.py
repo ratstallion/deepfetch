@@ -24,10 +24,10 @@ import msgspec
 
 from ..codecs.crypto import AesSource, ZipCryptoSource
 from ..codecs.decode import AES, DecoderFactory, require_extra, resolve_decoder
-from ..errors import EncryptedMember, InvalidArchive, MemberMismatch, NotAnArchive, ShortRead
+from ..errors import DeepfetchError, EncryptedMember, InvalidArchive, MemberMismatch, NotAnArchive
 from ..models import SourceObject, ZipLayer, ZipRecord
 from ..parts import Parts
-from ..source import DecodedSource, Restore, read_all
+from ..source import DecodedSource, Restore, read_all, short_read
 from ..source import aclose as _close
 from ..storage.base import ByteSource, ObjectReader
 from ..times import dos_time, filetime, unix_time
@@ -87,7 +87,7 @@ class _View:
     async def get(self, start: int, end: int) -> bytes:
         data = await read_all(self.src, start, end)
         if len(data) < end - start:
-            raise ShortRead(f"Member: wanted {end - start} bytes at {start}, got {len(data)}")
+            raise short_read(self.src, start, end, len(data), "Member")
         return data[: end - start]
 
 
@@ -573,10 +573,11 @@ class ZipMemberSource:
         finally:
             await _close(stream)
         if got < want:
-            raise self._short(got, want)
+            raise self._short(self._data + start, self._data + end, got)
 
-    def _short(self, got: int, want: int) -> ShortRead:
-        return ShortRead(f"Member {self._layer.name!r}: wanted {want} stored bytes, got {got}")
+    def _short(self, start: int, end: int, got: int) -> DeepfetchError:
+        """The error for stored bytes [start, end) of the Parts that came back as `got`."""
+        return short_read(self._parts, start, end, got, f"Member {self._layer.name!r}")
 
     def _check_header(self, buf: bytearray) -> int | None:
         """The data offset once `buf` (bytes from lho) holds the local header up to the
@@ -641,7 +642,7 @@ class ZipMemberSource:
                 self._data = data
                 return
             if tail_get or (data is None and len(buf) < 30):
-                raise self._short(sent, end)
+                raise self._short(lho, pos if data is None else data + end, pos - lho)
             # The header ran longer than 30 + hint + SLACK: read what is left in one GET.
             if data is None:
                 n, m = struct.unpack_from("<HH", buf, 26)

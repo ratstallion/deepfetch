@@ -44,9 +44,9 @@ from itertools import accumulate
 from typing import AsyncIterator, Callable, Iterator, NamedTuple
 
 from . import decmpfs
-from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead
+from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch
 from ..models import ApfsLayer, ApfsRecord, ApfsVolumeLayer, ApfsVolumeRecord, Seek
-from ..source import aclose, read_exact
+from ..source import aclose, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import unix_time
 
@@ -633,7 +633,7 @@ class ApfsVolume:
             finally:
                 await aclose(chunks)
             if got != n:
-                raise ShortRead(f"APFS: wanted {n} bytes at offset {off}, got {got}")
+                raise short_read(parent, off, off + n, got, "APFS")
 
     async def _small_stream(self, m: _Mounted, stream: int, size: int) -> bytes:
         if size > _SMALL_LIMIT:

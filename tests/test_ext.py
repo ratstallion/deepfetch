@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from deepfetch import Client, DeepfetchError, MemberPointer
-from deepfetch.errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from deepfetch.errors import CorruptData, InvalidArchive, MemberMismatch
 from deepfetch.filesystems.ext import ExtContainer, mount_ext, scan_ext
 from deepfetch.models import ExtLayer
 
@@ -209,7 +209,7 @@ async def test_superblock_checks():
         await scan(patched(data, 1024 + 0x18, struct.pack("<I", 7)))  # 128 KiB blocks
     with pytest.raises(InvalidArchive, match="features"):
         await scan(patched(data, 1024 + 0x60, struct.pack("<I", 0x1002)))  # dirdata
-    with pytest.raises(ShortRead):
+    with pytest.raises(InvalidArchive, match="past the end"):
         await scan(data[: 1 << 20])  # the inode tables run past 1 MiB
 
 

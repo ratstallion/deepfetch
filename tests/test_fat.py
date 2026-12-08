@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from deepfetch import Client, CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from deepfetch import Client, CorruptData, InvalidArchive, MemberMismatch
 from deepfetch.filesystems.fat import FatContainer, is_fat, mount_fat, scan_fat
 from deepfetch.models import FatLayer, MemberPointer, SourceObject
 
@@ -342,11 +342,11 @@ async def test_a_fat16_volume_past_65524_clusters_raises_before_reading_its_fat(
 
 
 @pytest.mark.parametrize("name", NAMES)
-async def test_a_truncated_volume_raises_short_read(name):
+async def test_a_file_past_the_end_of_the_volume_is_invalid(name):
     data = image(name)
     r = (await scan(data))["big.txt"]
     cut = BytesSource(data[: r.entry + 64])
-    with pytest.raises(ShortRead):
+    with pytest.raises(InvalidArchive, match="past the end"):
         await fetch(FatContainer(cut), r.layer())
 
 
