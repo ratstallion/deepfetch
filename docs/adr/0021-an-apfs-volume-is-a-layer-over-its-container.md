@@ -15,5 +15,5 @@ A scan of a container lists one `container` record per volume, as a scan of a pa
 
 - A pointer to a file in an APFS container on a GPT disk is `[part, apfsvol, apfs]`. One in a snapshot differs only in the `apfsvol` Layer's `snapshot`.
 - The `apfsvol` Layer passes bytes through, so `fetch` of a volume record returns the container's bytes. This is the one Layer whose bytes are not its own.
-- The mount cache holds the container once, under the `apfsvol` Layer, and each volume once, under its `apfs` Layer. Every volume and snapshot shares the container's checkpoint and object map.
+- The mount cache holds the container once, under the `apfsvol` Layer. The container holds its volumes and snapshots and the B-tree nodes they share, and counts those nodes, so the cache's byte limit covers them and a fetch from any volume keeps the container in the cache.
 - An encrypted volume is listed with `encrypted` set and raises `EncryptedMember` when scanned. A sealed System volume raises `InvalidArchive`. Neither stops the scan of the volumes next to it.

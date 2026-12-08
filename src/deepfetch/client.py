@@ -60,6 +60,7 @@ from .models import (
     make_series,
     pointer_for,
 )
+from .apfs import is_apfs
 from .source import UNBOUNDED, DecodedSource, read_all
 
 SB_OFFSET = 1024  # where HFS+ keeps its volume header and ext its superblock
@@ -451,6 +452,12 @@ class Client:
 
         if head is None:
             head = await read_all(parent, 0, 512)
+        root = series if series is not None else (make_series(source) or source)  # what a pointer's fetch reads
+        if is_apfs(head):
+            # An APFS container starts with a checksum, which can look like any magic
+            # below; its own magic at byte 32 decides first.
+            return await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency,
+                                          deleted, snapshots, keys, password)
         if head[:6] == _7Z_SIGNATURE:
             from .sevenzip import read_header, records as sevenzip_records
 
@@ -476,7 +483,6 @@ class Client:
             if discover and len(source) == 1:
                 source = await self._ewf_segments(source[0], head[:8])
             return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots, keys)
-        root = series if series is not None else (make_series(source) or source)  # what a pointer's fetch reads
         kind = vdisk_kind(head)
         if kind is not None:
             return await self._scan_vdisk(source, root, prefix, parent, kind, chunk_size, header, deleted, password,
@@ -810,6 +816,12 @@ class Client:
     def _container(self, source: tuple[SourceObject, ...] | SourceSeries, above: tuple[Layer, ...], layer: Layer,
                    password: bytes | None = None, keys: tuple = ()):
         """The mounted Container that `layer` reads from, built on the Layers above it."""
+        if isinstance(layer, ApfsLayer):
+            # A volume lives in its container's mount, which holds the node cache and
+            # counts it, so only the container takes a place in the mount cache.
+            if not above or not isinstance(above[-1], ApfsVolumeLayer):
+                raise InvalidPointer("an apfs Layer must follow an apfsvol Layer")
+            return self._container(source, above[:-1], above[-1], password, keys).volume(above[-1])
         key = _mount_key(source, above, layer, password, keys)
         container = self._mounted.get(key)
         if container is not None:
@@ -872,12 +884,6 @@ class Client:
             from .apfs import ApfsContainer
 
             container = ApfsContainer(parent)
-        elif isinstance(layer, ApfsLayer):
-            # A volume Layer passes its container's bytes through, so `parent` is the
-            # container's parent too, and the volume comes from the container's mount.
-            if not above or not isinstance(above[-1], ApfsVolumeLayer):
-                raise InvalidPointer("an apfs Layer must follow an apfsvol Layer")
-            container = self._mount_on(source, above[:-1], above[-1], parent, password, keys).volume(above[-1])
         elif isinstance(layer, HfsLayer):
             from .hfs import HfsContainer
 
@@ -890,8 +896,12 @@ class Client:
     def _mount_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None = None,
                   keys: tuple = ()):
         """The cached Container for `layer` below `above`, or one mounted on `parent`."""
-        container = self._mounted.get(_mount_key(source, above, layer, password, keys))
-        return container if container is not None else self._container_on(source, above, layer, parent, password, keys)
+        key = _mount_key(source, above, layer, password, keys)
+        container = self._mounted.get(key)
+        if container is None:
+            return self._container_on(source, above, layer, parent, password, keys)
+        self._mounted.move_to_end(key)
+        return container
 
     def _apfs_volume(self, root, prefix: tuple[Layer, ...], parent: ByteSource, password: bytes | None, keys: tuple):
         """The mounted volume that `prefix`, ending in an ApfsVolumeLayer, names."""
@@ -1057,6 +1067,8 @@ def detect_format(head: bytes) -> str | None:
     from .hfs import is_hfs
     from .part import is_partition_table
 
+    if is_apfs(head):  # first: a container starts with a checksum, which can look like any magic below
+        return "apfs"
     if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
         return "zip"
     if head[:6] == _7Z_SIGNATURE:
@@ -1079,8 +1091,6 @@ def detect_format(head: bytes) -> str | None:
         return "fat"
     if _is_tar(head[:512]):
         return "tar"
-    if is_apfs(head):
-        return "apfs"
     if is_partition_table(head[:512]):
         return "part"
     if is_hfs(head[SB_OFFSET : SB_OFFSET + 1024]):

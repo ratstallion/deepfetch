@@ -15,7 +15,7 @@ import pytest
 
 import apfsfix as F
 from bytesource import BytesSource
-from deepfetch import Client
+from deepfetch import Client, detect_format
 from deepfetch.apfs import CACHE_BYTES, ApfsContainer, fletcher64, is_apfs
 from deepfetch.errors import (CorruptData, DeepfetchError, EncryptedMember, InvalidArchive, MemberMismatch,
                               UnsupportedCompressionMethod)
@@ -359,6 +359,18 @@ async def test_client_scans_walks_and_fetches():
         assert [type(layer).__name__ for layer in pointer.layers] == ["ApfsVolumeLayer", "ApfsLayer"]
         assert await client.fetch(pointer) == want["docs/many.bin"]
         assert await client.fetch(inner.pointer(files["z4"])) == TEXT
+        # Review 1: a raw fetch returns the whole stored form, longer than the decoded size.
+        assert await client.fetch(inner.pointer(files["z4"]), raw=True) == F.zlib_fork(TEXT)
+        assert await client.fetch(inner.pointer(files["s9"]), raw=True) == (
+            b"fpmc\x09\0\0\0\x05" + bytes(7) + b"\xccabcde")
+        assert await client.fetch(inner.pointer(files["docs/many.bin"]), raw=True) == want["docs/many.bin"]
+        # Review 2: volumes live in their container's mount, so the mount cache holds
+        # only the container, which counts the node cache every volume shares.
+        other = await client.scan_member(scan.pointer(next(v for n, v in vols.items() if n not in ("Data", "Locked"))))
+        async for r in other:
+            if r.kind == "file":
+                await client.fetch(other.pointer(r))
+        assert [type(c).__name__ for c in client._mounted.values()] == ["ApfsContainer"]
         walked = {p: r async for p, r, _ in client.walk("b", "mac.img", snapshots=True, nested=False)}
         assert "Data/docs/after.txt" in walked and "Data/@first/zero" in walked
         assert "Data/@first/docs/after.txt" not in walked and "Locked" in walked and "Locked/x" not in walked
@@ -369,3 +381,28 @@ async def test_client_scans_walks_and_fetches():
             inode=layer.inode, created=layer.created + 1, name=layer.name, size=layer.size)), pointer.series)
         with pytest.raises(MemberMismatch):
             await client.fetch(moved)
+
+
+async def test_a_container_whose_checksum_looks_like_gzip_is_still_apfs():
+    """Review 3: block 0 starts with its checksum, which once in 65,536 containers
+    starts 1f 8b. NXSB at byte 32 decides before the gzip magic does."""
+    img = F.ApfsImage()
+    img.volume("Data").file("a.txt", b"hello")
+    data = bytearray(img.build())
+    struct.pack_into("<I", data, 4000, 61066)  # padding past nx_superblock_t, found by search
+    struct.pack_into("<Q", data, 0, fletcher64(bytes(data[:4096])))
+    assert data[:2] == b"\x1f\x8b"
+    assert detect_format(bytes(data[:2048])) == "apfs"
+    reader = MemoryReader()
+    reader.put(bytes(data), key="m.img")
+    async with Client(reader) as client:
+        scan = await client.scan("b", "m.img")
+        assert [r.name async for r in scan] == ["Data"]
+
+
+def test_times_before_1970_read_as_signed():
+    """Review 6: macOS stores 1960-01-01 as a negative nanosecond count."""
+    from deepfetch.apfs import _ns
+
+    assert _ns((-315619200 * 10**9 + 5) % (1 << 64)) == unix_time(-315619200, 5)
+    assert _ns(10**9) == unix_time(1, 0)

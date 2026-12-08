@@ -174,6 +174,19 @@ async def test_decmpfs_ranges_stored_and_dataless():
         await fetch(container, got["dataless"].layer())
 
 
+
+async def test_a_large_all_zeros_file_reads():
+    """Review 4: type 5 holds no bytes and streams zeros, so the attribute size cap
+    does not apply to it, as on APFS."""
+    v = Volume()
+    v.compressed("zeros5", b"", 5, value=decmpfs_header(5, 100 << 20))
+    data = v.build()
+    got = await scan(data)
+    assert got["zeros5"].size == 100 << 20
+    container = HfsContainer(BytesSource(data))
+    assert await fetch(container, got["zeros5"].layer(), (100 << 20) - 16) == bytes(16)
+
+
 async def test_small_nodes_map_node_and_overflow_extents():
     data = small()
     got = await scan(data, chunk_size=4096)

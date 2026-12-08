@@ -792,7 +792,11 @@ def _text(raw: bytes) -> str:
 
 
 def _ns(t: int) -> str | None:
-    """An APFS time: nanoseconds since 1970, UTC."""
+    """An APFS time: nanoseconds since 1970, UTC. Apple's reference stores it
+    unsigned, but macOS writes a date before 1970 as a negative value, so it is
+    read as signed: unsigned, those dates would fall after the year 2262."""
+    if t >= 1 << 63:
+        t -= 1 << 64
     return unix_time(t // 1_000_000_000, t % 1_000_000_000)
 
 
@@ -1061,7 +1065,9 @@ class ApfsFile:
         self._attr: bytes | None = None  # the decmpfs attribute value
         self._fork: bytes | list[_Extent] | None = None  # inline bytes or extents
         self._fork_size = 0
-        self.size = layer.size
+        # A stored read of a decmpfs file is longer than the decoded size the Layer
+        # holds, so its size is unknown until the first read loads the file.
+        self.size: int | None = None if stored else layer.size
         self.seekable = volume._c._parent.seekable
 
     async def _load(self) -> None:
@@ -1106,6 +1112,7 @@ class ApfsFile:
                     raise CorruptData(f"APFS decmpfs file {layer.name!r} claims {self._info.size} bytes in its "
                                       "attribute")
             return
+        self.size = layer.size
         own = records if inode.private_id == ino else None
         self._extents = await vol._extents(m, inode.private_id, own)
 

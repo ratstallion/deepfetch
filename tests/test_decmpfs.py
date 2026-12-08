@@ -137,7 +137,7 @@ async def test_fork_types_whole_and_ranges(kind):
     assert info.in_fork
     out, reads = await read(info, FORKS[kind])
     assert out == PLAIN3
-    assert len(reads) == (4 if kind == 4 else 2)  # type 4 reads its header and count first
+    assert len(reads) == 2  # review 5: a zlib fork reads its header, count and table entries in one read
     # A range that starts and ends mid-chunk, inside one chunk, and the last byte.
     for s, e in [(K64 - 10, 2 * K64 + 5), (100, 200), (K64 + 1, 2 * K64 - 1), (len(PLAIN3) - 1, len(PLAIN3))]:
         assert (await read(info, FORKS[kind], s, e))[0] == PLAIN3[s:e]
