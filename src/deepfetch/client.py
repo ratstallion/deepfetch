@@ -14,7 +14,6 @@ import bisect
 import contextlib
 import hashlib
 import itertools
-import tarfile
 from collections import OrderedDict, deque
 from typing import TYPE_CHECKING, AsyncIterator, BinaryIO, Mapping, Sequence
 
@@ -25,8 +24,8 @@ from . import manifest as _manifest
 from .codecs.decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
 from .errors import DeepfetchError, InvalidArchive, InvalidPointer, NotAnArchive, ObjectChanged
 from .archives.gzip import MAGIC as GZIP_MAGIC
-from .archives.gzip import GzipContainer, gzip_record
-from .archives.stream import StreamContainer, stream_method, stream_record
+from .archives.gzip import gzip_record
+from .archives.stream import stream_method, stream_record
 from .images.vdisk import vdisk_kind
 from .models import (
     ApfsLayer,
@@ -34,25 +33,19 @@ from .models import (
     MANIFEST_FORMAT_VERSION,
     BdeLayer,
     EwfLayer,
-    L01Layer,
     EwfRecord,
-    ExtLayer,
-    FatLayer,
-    PartitionLayer,
     GzipLayer,
     HfsLayer,
     ImageFacts,
     Layer,
     ManifestHeader,
     MemberPointer,
-    NtfsLayer,
     Record,
     Seek,
     SevenZipLayer,
     SourceObject,
     SourceSeries,
     StreamLayer,
-    TarLayer,
     VdiskLayer,
     VdiskRecord,
     VssLayer,
@@ -61,15 +54,17 @@ from .models import (
     pointer_for,
 )
 from .filesystems.apfs import is_apfs
+from .formats import EWF_LOGICAL, EWF_SIGNATURES, SB_OFFSET, SEVENZIP_SIGNATURE, detect_format, other_format
+from .formats import is_ext_head as _is_ext_head
+from .formats import is_tar as _is_tar
+from .formats import mount as _mount
 from .source import UNBOUNDED, DecodedSource, read_all
-
-SB_OFFSET = 1024  # where HFS+ keeps its volume header and ext its superblock
 
 if TYPE_CHECKING:
     from .images.bde import VolumeKey
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
-from .archives.tar import TarContainer, scan_tar
-from .archives.zip import NotZip, ZipContainer, scan_zip
+from .archives.tar import scan_tar
+from .archives.zip import NotZip, scan_zip
 from .parts import Parts
 
 # The default most bytes one fetch may decode and discard to reach its start
@@ -87,12 +82,6 @@ class _Default:
 
 
 DEFAULT = _Default()
-
-
-_EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
-_7Z_SIGNATURE = b"7z\xbc\xaf\x27\x1c"
-_EWF2_SIGNATURE = b"EVF2\r\n\x81\x00"  # Ex01 (ADR 0014)
-_EWF_LOGICAL = (b"LVF\x09\x0d\x0a\xff\x00", b"LEF2\r\n\x81\x00")  # L01 and Lx01
 
 
 class Scan:
@@ -458,7 +447,7 @@ class Client:
             ext_ahead = no_zip = False
             sb_ahead = None
         try:
-            if ewf_key or no_zip or head is not None and (_other_format(head) or ext_ahead):
+            if ewf_key or no_zip or head is not None and (other_format(head) or ext_ahead):
                 raise NotZip("the first bytes name another format")
             facts, records = await scan_zip(
                 self.reader, source, find_parts=find_parts if discover else None,
@@ -474,7 +463,7 @@ class Client:
                 head = facts.head or await read_all(parent, 0, 512)
             # A zip stored in an ext or HFS+ Filesystem starts on a block boundary past its header.
             in_fs = facts.delta >= 2048 and facts.delta % 1024 == 0 and await _is_ext_or_hfs_at(parent)
-            if not facts.delta or not (_other_format(head) or in_fs):
+            if not facts.delta or not (other_format(head) or in_fs):
                 return Scan(header("zip", src=facts.source, member_count=facts.member_count, zip64=facts.zip64,
                                    comment=facts.comment), records)
             await records.aclose()
@@ -487,7 +476,7 @@ class Client:
             # below; its own magic at byte 32 decides first.
             return await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency,
                                           deleted, snapshots, keys, password)
-        if head[:6] == _7Z_SIGNATURE:
+        if head[:6] == SEVENZIP_SIGNATURE:
             from .archives.sevenzip import read_header, records as sevenzip_records
 
             sz = await read_header(parent, password)
@@ -508,7 +497,7 @@ class Client:
             return Scan(header("stream"), _one(stream_record(method)))
         if _is_tar(head):
             return Scan(header("tar"), self._tar_records(parent, chunk_size, checkpoints))
-        if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL) and not prefix:
+        if head[:8] in (*EWF_SIGNATURES, *EWF_LOGICAL) and not prefix:
             if discover and len(source) == 1:
                 source = await self._ewf_segments(source[0], head[:8])
             return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots, keys)
@@ -516,7 +505,7 @@ class Client:
         if kind is not None:
             return await self._scan_vdisk(source, root, prefix, parent, kind, chunk_size, header, deleted, password,
                                           snapshots, keys)
-        if head[:8] in _EWF_LOGICAL:
+        if head[:8] in EWF_LOGICAL:
             raise InvalidArchive("a logical evidence file (L01 or Lx01) inside another container, which deepfetch "
                                  "does not read")
         # A compressed parent's 2 KiB head already holds the bytes at 1024 that name HFS+ and ext.
@@ -682,8 +671,8 @@ class Client:
         storage does not have raises its storage error."""
         from .models import series_keys
 
-        v2 = signature in (_EWF2_SIGNATURE, _EWF_LOGICAL[1])
-        size, naming = (64, "ewf2") if v2 else (76, "l01" if signature == _EWF_LOGICAL[0] else "ewf")
+        v2 = signature in (EWF_SIGNATURES[1], EWF_LOGICAL[1])
+        size, naming = (64, "ewf2") if v2 else (76, "l01" if signature == EWF_LOGICAL[0] else "ewf")
         segments = [first]
         kind = await self._segment_end(first, size, v2)
         window = 4
@@ -864,62 +853,7 @@ class Client:
                       keys: tuple = ()):
         """Mount the Container for `layer` on `parent` and cache it."""
         key = _mount_key(source, above, layer, password, keys)
-        if isinstance(layer, ZipLayer):
-            container = ZipContainer(parent, decoders=self._decoders, restore=self._restore_deflate)
-        elif isinstance(layer, TarLayer):
-            container = TarContainer(parent)
-        elif isinstance(layer, NtfsLayer):
-            from .filesystems.ntfs import NtfsContainer
-
-            container = NtfsContainer(parent)
-        elif isinstance(layer, EwfLayer):
-            from .images.ewf import EwfContainer
-
-            container = EwfContainer(parent)
-        elif isinstance(layer, PartitionLayer):
-            from .images.part import PartitionContainer
-
-            container = PartitionContainer(parent)
-        elif isinstance(layer, SevenZipLayer):
-            from .archives.sevenzip import SevenZipContainer
-
-            container = SevenZipContainer(parent)
-        elif isinstance(layer, ExtLayer):
-            from .filesystems.ext import ExtContainer
-
-            container = ExtContainer(parent)
-        elif isinstance(layer, FatLayer):
-            from .filesystems.fat import FatContainer
-
-            container = FatContainer(parent)
-        elif isinstance(layer, StreamLayer):
-            container = StreamContainer(parent)
-        elif isinstance(layer, VssLayer):
-            from .images.vss import VssContainer
-
-            container = VssContainer(parent)
-        elif isinstance(layer, L01Layer):
-            from .archives.l01 import L01Container
-
-            container = L01Container(parent)
-        elif isinstance(layer, BdeLayer):
-            from .images.bde import BdeContainer
-
-            container = BdeContainer(parent, keys)
-        elif isinstance(layer, VdiskLayer):
-            from .images.vdisk import VdiskContainer
-
-            container = VdiskContainer(parent, layer.kind)
-        elif isinstance(layer, ApfsVolumeLayer):
-            from .filesystems.apfs import ApfsContainer
-
-            container = ApfsContainer(parent)
-        elif isinstance(layer, HfsLayer):
-            from .filesystems.hfs import HfsContainer
-
-            container = HfsContainer(parent)
-        else:
-            container = GzipContainer(parent, restore=self._restore_gzip)
+        container = _mount(layer, parent, self, keys)
         self._keep(key, container)
         return container
 
@@ -1084,66 +1018,6 @@ def _not_found(e: BaseException) -> bool:
     return code in ("404", "NoSuchKey", "NotFound")
 
 
-def detect_format(head: bytes) -> str | None:
-    """The format the first bytes of a file name, for the formats a scan reads: zip,
-    7z, gzip, tar, ewf, l01 (an L01 or Lx01), bde (a BitLocker volume), ntfs, fat,
-    apfs (an APFS container), part (a partition table), hfs (HFS+ or HFSX) or ext.
-    None for none. Pass at least the first 2 KiB: HFS+ and ext are known by their
-    headers at byte 1024. A name is a guess from a few bytes: a scan can still
-    raise NotAnArchive."""
-    from .filesystems.apfs import is_apfs
-    from .images.bde import is_bde
-    from .filesystems.fat import is_fat
-    from .filesystems.hfs import is_hfs
-    from .images.part import is_partition_table
-
-    if is_apfs(head):  # first: a container starts with a checksum, which can look like any magic below
-        return "apfs"
-    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
-        return "zip"
-    if head[:6] == _7Z_SIGNATURE:
-        return "7z"
-    if head[:2] == GZIP_MAGIC:
-        return "gzip"
-    if stream_method(head) is not None:
-        return stream_method(head)
-    if head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE):
-        return "ewf"
-    if head[:8] in _EWF_LOGICAL:
-        return "l01"
-    if vdisk_kind(head) is not None:
-        return vdisk_kind(head)
-    if is_bde(head[:512]):  # before FAT: a To Go volume starts like a FAT boot sector
-        return "bde"
-    if head[3:11] == b"NTFS    ":
-        return "ntfs"
-    if is_fat(head[:512]):
-        return "fat"
-    if _is_tar(head[:512]):
-        return "tar"
-    if is_partition_table(head[:512]):
-        return "part"
-    if is_hfs(head[SB_OFFSET : SB_OFFSET + 1024]):
-        return "hfs"
-    if _is_ext_head(head):
-        return "ext"
-    return None
-
-
-def _other_format(head: bytes) -> bool:
-    """Whether the first bytes name a format other than zip."""
-    from .filesystems.apfs import is_apfs
-    from .images.bde import is_bde
-    from .filesystems.fat import is_fat
-    from .images.part import is_partition_table
-
-    return (is_bde(head[:512]) or is_fat(head[:512]) or head[:2] == GZIP_MAGIC or stream_method(head) is not None
-            or vdisk_kind(head) is not None
-            or head[:8] in (_EWF_SIGNATURE, _EWF2_SIGNATURE, *_EWF_LOGICAL)
-            or head[:6] == _7Z_SIGNATURE or _is_tar(head)
-            or head[3:11] == b"NTFS    " or is_partition_table(head[:512]) or is_apfs(head))
-
-
 async def _is_ext_or_hfs_at(parent: ByteSource) -> bool:
     """Whether an ext superblock or an HFS+ volume header sits at byte 1024 of
     `parent`: one 1 KiB read, past the 512-byte head the other formats are detected by."""
@@ -1154,13 +1028,6 @@ async def _is_ext_or_hfs_at(parent: ByteSource) -> bool:
         return False
     sb = await read_all(parent, SB_OFFSET, SB_OFFSET + 1024)
     return is_ext(sb) or is_hfs(sb)
-
-
-def _is_ext_head(ahead: bytes) -> bool:
-    """Whether the first 2 KiB of a parent hold an ext superblock at byte 1024."""
-    from .filesystems.ext import is_ext
-
-    return len(ahead) >= SB_OFFSET + 1024 and is_ext(ahead[SB_OFFSET : SB_OFFSET + 1024])
 
 
 def _decoded_name(parent: str) -> str:
@@ -1175,17 +1042,6 @@ def _decoded_name(parent: str) -> str:
         if lower.endswith(suffix) and len(name) > len(suffix):
             return name[: -len(suffix)]
     return name
-
-
-def _is_tar(block: bytes) -> bool:
-    """Whether `block` is a valid tar header: 512 bytes with a good checksum."""
-    if len(block) < 512:
-        return False
-    try:
-        tarfile.TarInfo.frombuf(block[:512], "utf-8", "surrogateescape")
-    except tarfile.HeaderError:
-        return False
-    return True
 
 
 async def _one(record: Record) -> AsyncIterator[Record]:
