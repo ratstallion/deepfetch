@@ -1,6 +1,6 @@
 # deepfetch guide
 
-How to use deepfetch, from install to running it across many workers. The [README](../README.md) has the short version. The design records are in [adr/](adr/), and what each release changed is in [spec/](spec/).
+How to use deepfetch, from install to running it across many workers. The [README](../README.md) has the short version, [formats.md](formats.md) lists what each format reads and does not, and [AGENTS.md](../AGENTS.md) is the API on one page. The design records are in [adr/](adr/), and what each release changed is in [spec/](spec/).
 
 ## Install
 
@@ -21,14 +21,35 @@ A Member whose method needs a missing extra raises `UnsupportedCompressionMethod
 
 ## Four ideas
 
-- **Archive or Image.** One object in storage: a zip, 7z, tar or gzip Archive, or a disk Image (E01, Ex01, or raw bytes). An E01 in many segment files counts as one Image. deepfetch finds the format from the bytes, not the name.
+Capitalized words such as Archive, Member and Layer are terms with one meaning each, defined here and in the [glossary](../GLOSSARY.md).
+
+- **Archive or Image.** One object in storage: a zip, 7z, tar or gzip Archive, or a disk Image (E01, Ex01, a virtual disk, or raw bytes). An E01 in many segment files counts as one Image. An Image holds partitions, and a partition holds a Filesystem (NTFS, APFS, ext and others). deepfetch finds the format from the bytes, not the name.
 - **Scan.** Reading an object's index and listing what it holds, as one record per file, directory or partition. A scan reads only the index: the zip central directory, the NTFS MFT, the tar headers.
-- **Member pointer.** A string, `dfp1.…`, that says exactly where one file's bytes are, through every layer (E01 → partition → NTFS → zip → file). A worker fetches the file from the pointer alone, with no scan and usually one ranged GET. A pointer pins the object's ETag, so it never returns bytes from a replaced object.
+- **Member pointer.** A Member is one file inside an Archive, Image or Filesystem. Its pointer, a `MemberPointer` whose `str()` is `dfp1.…`, says exactly where its bytes are, through every Layer: E01, then partition, then NTFS, then zip, then the file. A worker fetches the file from the pointer alone, with no scan and usually one ranged GET. A pointer pins the object's ETag, so it never returns bytes from a replaced object.
 - **Member key.** `pointer.key()`, a `dfk1.…` string that names the file, not its location details. Use it as a database key: it is the same for every pointer to the same file, including every hard-linked name of one file.
 
 A **Manifest** is a scan written to JSON Lines, so the scan runs once and its pointers can be dispatched later.
 
 ## Recipes
+
+### Try it on local files
+
+`LocalReader(root)` reads the object `bucket/key` from the file `root/bucket/key`, so no S3 is needed to try deepfetch:
+
+```python
+import deepfetch
+
+# data/evidence/laptop.E01 is bucket "evidence", key "laptop.E01"
+with deepfetch.SyncClient(deepfetch.LocalReader("data")) as client:
+    files = {}
+    for path, record, pointer in client.walk("evidence", "laptop.E01"):
+        print(path, record.kind, record.size)
+        if record.kind == "file":
+            files[path] = pointer
+    data = client.fetch(files["partition1/Windows/notepad.exe"])   # decoded and checked
+```
+
+The CLI does the same with `--local`: `deepfetch --local data ls s3://evidence/laptop.E01`. In a clone of the repository, `tests/fixtures` holds small samples of every format; `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files once decompressed.
 
 ### Scan, then fetch in a worker
 
@@ -59,7 +80,7 @@ for record in client.scan("evidence", "dump.zip"):
 data = client.fetch(pointer)
 ```
 
-It runs one event loop on a private thread, and decodes in a thread pool, so the threads of one process decode in parallel. One SyncClient per process is faster than one per thread, and keeps one cache of mounted Images.
+It runs one event loop on a private thread, and decodes in a thread pool, so the threads of one process decode in parallel. One SyncClient per process is faster than one per thread, and keeps one cache of mounted Images. It takes the same arguments as `Client`, `reader=` included, and `close()` or `with` releases it.
 
 ### List everything, at every depth
 
@@ -69,7 +90,21 @@ async for path, record, pointer in client.walk("evidence", "laptop.E01"):
 # partition3/Users/ann/Downloads/photos.zip/IMG_0001.jpg file 2483021
 ```
 
-`walk` scans partitions, then the Filesystem in each, then every file whose first 2 KiB name a format deepfetch reads (`nested=True`, the default), so a zip inside a zip inside an E01 is found whatever its name. Each file costs one small GET to check its first bytes, 16 at a time (`concurrency=`). A file that cannot be opened (encrypted with no password, corrupt, an unsupported method) is listed as a file and not entered. Walks stop 32 layers deep, so an Archive that contains itself ends. `deepfetch ls s3://evidence/laptop.E01` prints the same list.
+`walk` scans partitions, then the Filesystem in each, then every file whose first 2 KiB name a format deepfetch reads (`nested=True`, the default), so a zip inside a zip inside an E01 is found whatever its name. Each file costs one small GET to check its first bytes, 16 at a time (`concurrency=`). Walks stop 32 layers deep, so an Archive that contains itself ends. `deepfetch ls s3://evidence/laptop.E01` prints the same list.
+
+`pointer` is a `MemberPointer`: `str(pointer)` is the string to queue or store, and `pointer.key()` the Member key. A bare compressed stream stores no name, so a walk lists `logs/a.txt.gz` and then its decoded bytes at `logs/a.txt.gz/a.txt`.
+
+A record that `walk` cannot open is listed and not entered: an encrypted Archive with no password, a partition with no Filesystem deepfetch reads, an encrypted volume, an unsupported method. Pass a list to find out which:
+
+```python
+skipped = []
+async for path, record, pointer in client.walk("evidence", "laptop.E01", skipped=skipped):
+    ...
+for path, error in skipped:            # walk appends (path, error) for each
+    print(path, type(error).__name__, error)
+```
+
+`deepfetch ls` prints these to stderr as `not entered` lines.
 
 ### Fan out across workers
 
@@ -102,7 +137,7 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 
 - Virtual disks (VHD, VHDX, VMDK, also inside an OVA) read like an E01: a scan lists their partitions.
 - Name the first segment (`.E01` or `.Ex01`). deepfetch finds the rest (`.E02` … `.E99`, `.EAA` …) next to it. A raw Image split into `disk.dd.001`, `disk.dd.002` … (as FTK Imager writes it) is found the same way from its first object; so is a byte-split zip.
-- A scan of a disk Image lists its partitions (`kind == "container"`), not their files. `client.scan_member(scan.pointer(partition))` lists a partition's files with their paths, and `walk` does both. An Image of a single volume, with no partition table, lists its files directly. NTFS, APFS, HFS+, HFSX, ext2/3/4, FAT12/16/32 and exFAT are read.
+- A scan of a disk Image lists its partitions (`kind == "container"`), not their files. `client.scan_member(scan.pointer(partition))` lists a partition's files with their paths, and `walk` does both. An Image of a single Filesystem, with no partition table, lists its files directly, except APFS, which lists its volumes first. NTFS, APFS, HFS+, HFSX, ext2/3/4, FAT12/16/32 and exFAT are read; [formats.md](formats.md) lists the limits of each, and that DMG and the Apple Partition Map are not read yet.
 - APFS: a scan of a container lists its volumes (`kind == "container"`, with `name`, `role` such as Data or System, and `encrypted`), as a partition table lists partitions. `scan_member` of a volume lists its files; `walk` does both. A hard link is listed under each of its names. Encrypted volumes raise `EncryptedMember` and sealed System volumes `InvalidArchive` when scanned, and `walk` lists them without entering them. See [ADR 0021](adr/0021-an-apfs-volume-is-a-layer-over-its-container.md).
 - APFS snapshots: `snapshots=True` on `scan_member` of a volume lists its snapshots, one `container` record each, named `@` and the snapshot name. `scan_member` of a snapshot lists the files as they were then, and `walk(..., snapshots=True)` lists them after the live files.
 - HFS+ and HFSX: every file, folder and symbolic link. A file hard link is listed at its own path and fetches the file it links to. The journal is not replayed. See [ADR 0022](adr/0022-an-hfs-file-is-addressed-by-its-catalog-leaf-node.md).
@@ -116,7 +151,9 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 
 ### Passwords and volume keys
 
-Pass `password=` (a str is UTF-8) to `fetch`, `stream`, `scan_member` and `walk` for encrypted zip Members, and to `scan` for a 7z whose header is encrypted. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
+Pass `password=` (a str is UTF-8) to `fetch`, `stream`, `scan_member` and `walk` for encrypted zip and 7z Members. A 7z whose header is encrypted also needs it on `scan`. `ZipRecord.encrypted` and `SevenZipRecord.encrypted` say which files need one. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
+
+`EncryptedMember.password_helps` is False for encryption deepfetch does not open: PKWARE strong encryption, EFS, fscrypt, FileVault and EnCase. `EncryptedMember.extra` is `"aes"` when a BitLocker volume needs `deepfetch[aes]` installed first.
 
 Pass `keys=` to `scan`, `scan_member`, `walk`, `fetch` and `stream` for BitLocker volumes (ADR 0020):
 
@@ -131,7 +168,7 @@ Every key is tried on every locked volume. A pointer never holds a key, so a wor
 
 ### Storage
 
-With no arguments, `Client()` reads AWS credentials and settings from the `AWS_*` environment variables. Other endpoints take obstore options:
+With no arguments, `Client()` reads its settings from the environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` or `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`, `AWS_ALLOW_HTTP` and `AWS_VIRTUAL_HOSTED_STYLE_REQUEST`. Keyword arguments win over the environment, and go to obstore's [S3Store](https://developmentseed.org/obstore/latest/api/store/aws/), one per bucket. For MinIO or another S3-compatible server:
 
 ```python
 client = deepfetch.Client(endpoint="http://minio:9000", access_key_id="...", secret_access_key="...",
@@ -139,7 +176,25 @@ client = deepfetch.Client(endpoint="http://minio:9000", access_key_id="...", sec
                           client_options={"allow_http": True})
 ```
 
-If you already have a configured boto3 client, pass `reader=deepfetch.Boto3Reader(s3)`. For files on disk, `reader=deepfetch.LocalReader(root)` reads `root/bucket/key` (the CLI's `--local ROOT`). `deepfetch check-store s3://bucket/prefix` checks that an endpoint supports every call deepfetch makes.
+The CLI reads the same environment variables: `AWS_ENDPOINT_URL=http://minio:9000 AWS_ALLOW_HTTP=true AWS_VIRTUAL_HOSTED_STYLE_REQUEST=false deepfetch ls s3://bucket/key`.
+
+obstore retries 5xx errors, timeouts and dropped connections up to 10 times, for up to 3 minutes, before it raises. `retry_config={"max_retries": 3, "retry_timeout": timedelta(seconds=30)}` shortens that for a worker that retries on its own.
+
+If you already have a configured boto3 client, pass `reader=deepfetch.Boto3Reader(s3)`. For files on disk, `reader=deepfetch.LocalReader(root)` reads `root/bucket/key`. `deepfetch check-store s3://bucket/prefix` checks that an endpoint supports every call deepfetch makes.
+
+### Command line
+
+```
+deepfetch ls s3://bucket/disk.E01 [--flat] [--deleted] [--snapshots]
+deepfetch manifest s3://bucket/dump.zip -o dump.jsonl [--gzip]
+deepfetch manifest pointers dump.jsonl
+deepfetch fetch dfp1.… -o out.bin [--first N] [--raw]
+deepfetch pointer decode dfp1.…
+deepfetch pointer key dfp1.…
+deepfetch check-store s3://bucket/prefix
+```
+
+`ls` prints every file at every depth, tab-separated: path, kind, size and pointer. `ls`, `manifest`, `fetch` and `check-store` take `--local ROOT`, `--password` and `--key KIND:VALUE` (repeatable: `recovery:DIGITS`, `password:TEXT`, `startup-key:FILE.BEK`, `fvek:HEX`), before or after the command name. `DEEPFETCH_PASSWORD` stands in for `--password` and keeps the password out of the shell history.
 
 ## Records and metadata
 
@@ -164,7 +219,7 @@ Every record has `kind`, `path` and `size`:
 | `uid`, `gid`, `uname`, `gname` | Owner ids and names |
 | `attrib` | Windows or DOS attribute flags |
 
-Times are ISO 8601 strings with exactly the stored precision, and a suffix that says what the format knows about the zone:
+Times are ISO 8601 strings, to the precision the format stores, with trailing zeros of the fraction dropped: an NTFS time can read `…45.4968585Z` and its neighbour `…45.498862Z`. A time the format left unset, such as a zero in the zip NTFS field, is left out. The suffix says what the format knows about the zone:
 
 | Suffix | Meaning | Formats |
 | --- | --- | --- |
@@ -192,20 +247,54 @@ A hard-linked file is one record per name, with the same Member key. Each format
 
 ## Errors and retries
 
-Every deepfetch error derives from `DeepfetchError`. Storage errors (not found, access denied, throttling, network) reach you as your storage client's own exceptions; the client already retries throttling and dropped connections.
+Every deepfetch error derives from `DeepfetchError`, in this tree:
+
+```
+DeepfetchError
+├── InvalidPointer
+│   ├── UnsupportedPointerVersion
+│   └── UnsupportedFormat
+├── InvalidManifest
+├── ObjectChanged
+├── InvalidArchive
+│   └── NotAnArchive
+├── MemberMismatch
+├── IntegrityError
+│   ├── ShortRead
+│   ├── CRCMismatch
+│   ├── SizeMismatch
+│   └── CorruptData
+├── UnsupportedCompressionMethod
+├── EncryptedMember
+│   └── WrongPassword
+├── DiscardLimitExceeded
+└── UnsupportedNesting          (no longer raised)
+```
 
 | Error | Means | Do |
 | --- | --- | --- |
+| `ShortRead` | Storage returned fewer bytes than asked | Retry once; then treat as damaged. Catch it before `IntegrityError` |
 | `ObjectChanged` | The object was replaced since the scan | Do not retry. Scan it again |
-| `NotAnArchive` | `scan` or `scan_member` found no format | Treat it as a plain file |
-| `InvalidArchive` | A format deepfetch cannot read, or a damaged one | Record it; retrying does not help |
 | `MemberMismatch` | The bytes at the pointer's address belong to another file | The pointer does not fit the object: scan again |
-| `ShortRead` | Storage returned fewer bytes than asked | Retry once; then treat as damaged |
+| `NotAnArchive` | `scan` or `scan_member` found no format | Treat it as a plain file. Catch it before `InvalidArchive` |
+| `InvalidArchive` | A format deepfetch cannot read, or a damaged one | Record it; retrying does not help |
 | `CRCMismatch`, `SizeMismatch`, `CorruptData` | The bytes fail their checks | Record it; the stored data is damaged |
-| `EncryptedMember`, `WrongPassword` | A password is needed, or wrong | Fetch with `password=`, or `raw=True` |
-| `UnsupportedCompressionMethod` | No decoder; `e.extra` names the extra | Install the extra |
+| `WrongPassword` | The password or keys do not fit | Fetch with the right ones |
+| `EncryptedMember` | Encrypted. `password_helps` says whether a password or key can open it; `extra` names an extra to install first | If `extra`, install it. Else if `password_helps`, pass `password=` or `keys=`. Else record it; `raw=True` still returns the stored bytes |
+| `UnsupportedCompressionMethod` | No decoder; `extra` names the extra that adds one, if any | Install the extra, or record it |
 | `DiscardLimitExceeded` | The file sits deep in a compressed stream | Raise `discard_limit`, or scan with checkpoints (below) |
-| `InvalidPointer`, `UnsupportedFormat` | A pointer this deepfetch cannot read | Upgrade the worker |
+| `InvalidPointer`, `UnsupportedPointerVersion`, `UnsupportedFormat` | A pointer this deepfetch cannot read | Upgrade the worker |
+| `InvalidManifest` | A Manifest that does not decode, or is from a newer deepfetch | Upgrade, or write the Manifest again |
+
+Storage errors are not `DeepfetchError`s. They reach you as the reader's own exceptions, after the reader's own retries:
+
+| Reader | Not found | Denied | Other |
+| --- | --- | --- | --- |
+| `ObstoreReader` (default) | `FileNotFoundError` | an exception from `obstore.exceptions` | exceptions from `obstore.exceptions`, after obstore's retries |
+| `Boto3Reader` | `botocore.exceptions.ClientError` with a 404 code | `ClientError` with a 403 code | botocore's exceptions, after its retries |
+| `LocalReader` | `FileNotFoundError` | `PermissionError` | `OSError` |
+
+Not found and denied do not get better with retries. Other storage errors are worth a later retry. `ValueError` and `TypeError` mean a call was wrong, such as a bad `s3://` URL or `snapshots=True` on a format that has none. `RuntimeError` means a Scan was iterated twice.
 
 ## Cost and tuning
 
