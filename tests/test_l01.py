@@ -13,7 +13,7 @@ import pytest
 from deepfetch import Client
 from deepfetch.client import detect_format
 from deepfetch.errors import CorruptData, InvalidArchive
-from deepfetch.l01 import L01Container, _Parser
+from deepfetch.archives.l01 import L01Container, _Parser
 from deepfetch.models import L01Layer, series_keys
 from deepfetch.storage.local import LocalReader
 from deepfetch.times import unix_time

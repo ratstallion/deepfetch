@@ -23,11 +23,11 @@ from bisect import bisect_left
 from collections import OrderedDict, deque
 from typing import AsyncIterator, Iterator, NamedTuple
 
-from .errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead
-from .models import ExtLayer, ExtRecord, Seek
-from .source import aclose, read_exact
-from .storage.base import ByteSource
-from .times import unix_time
+from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead
+from ..models import ExtLayer, ExtRecord, Seek
+from ..source import aclose, read_exact
+from ..storage.base import ByteSource
+from ..times import unix_time
 
 SB_OFFSET = 1024  # the superblock's first byte in the Filesystem
 MAGIC = 0xEF53  # at offset 0x38 of the superblock

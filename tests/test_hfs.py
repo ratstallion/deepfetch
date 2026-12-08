@@ -17,7 +17,7 @@ import pytest
 
 from deepfetch import Client, DeepfetchError, MemberPointer
 from deepfetch.errors import CorruptData, InvalidArchive, MemberMismatch, UnsupportedCompressionMethod
-from deepfetch.hfs import HfsContainer, is_hfs, mount_hfs
+from deepfetch.filesystems.hfs import HfsContainer, is_hfs, mount_hfs
 from deepfetch.models import HfsLayer
 from deepfetch.times import hfs_time
 

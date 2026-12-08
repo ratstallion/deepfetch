@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator, Awaitable, Callable
 
-from .decode import CheckedDecoder, Decoder, DecoderFactory
+from .codecs.decode import CheckedDecoder, Decoder, DecoderFactory
 from .errors import DiscardLimitExceeded, ShortRead
 from .models import Seek
 from .storage.base import ByteSource

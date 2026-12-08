@@ -35,11 +35,11 @@ from collections import OrderedDict, deque
 from typing import AsyncIterator, Callable, NamedTuple
 
 from . import decmpfs
-from .errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
-from .models import HfsLayer, HfsRecord, Seek
-from .source import aclose, read_exact
-from .storage.base import ByteSource
-from .times import hfs_time
+from ..errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from ..models import HfsLayer, HfsRecord, Seek
+from ..source import aclose, read_exact
+from ..storage.base import ByteSource
+from ..times import hfs_time
 
 VH_OFFSET = 1024  # where the volume header starts
 ROOT = 2  # the root folder's CNID

@@ -17,10 +17,10 @@ import uuid
 import zlib
 from typing import AsyncIterator
 
-from .errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
-from .models import PartitionLayer, PartitionRecord, Seek
-from .source import read_exact
-from .storage.base import ByteSource
+from ..errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from ..models import PartitionLayer, PartitionRecord, Seek
+from ..source import read_exact
+from ..storage.base import ByteSource
 
 SECTOR = 512
 EXTENDED = (0x05, 0x0F, 0x85)

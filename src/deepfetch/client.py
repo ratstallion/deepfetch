@@ -22,12 +22,12 @@ import msgspec
 
 from . import __version__
 from . import manifest as _manifest
-from .decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
+from .codecs.decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
 from .errors import DeepfetchError, InvalidArchive, InvalidPointer, NotAnArchive, ObjectChanged
-from .gzip import MAGIC as GZIP_MAGIC
-from .gzip import GzipContainer, gzip_record
-from .stream import StreamContainer, stream_method, stream_record
-from .vdisk import vdisk_kind
+from .archives.gzip import MAGIC as GZIP_MAGIC
+from .archives.gzip import GzipContainer, gzip_record
+from .archives.stream import StreamContainer, stream_method, stream_record
+from .images.vdisk import vdisk_kind
 from .models import (
     ApfsLayer,
     ApfsVolumeLayer,
@@ -60,16 +60,17 @@ from .models import (
     make_series,
     pointer_for,
 )
-from .apfs import is_apfs
+from .filesystems.apfs import is_apfs
 from .source import UNBOUNDED, DecodedSource, read_all
 
 SB_OFFSET = 1024  # where HFS+ keeps its volume header and ext its superblock
 
 if TYPE_CHECKING:
-    from .bde import VolumeKey
+    from .images.bde import VolumeKey
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
-from .tar import TarContainer, scan_tar
-from .zip import NotZip, Parts, ZipContainer, scan_zip
+from .archives.tar import TarContainer, scan_tar
+from .archives.zip import NotZip, ZipContainer, scan_zip
+from .parts import Parts
 
 # The default most bytes one fetch may decode and discard to reach its start
 # ("Decide what a read inside compressed bytes may cost").
@@ -373,7 +374,7 @@ class Client:
             volume = self._apfs_volume(root, header.prefix, parent, password, keys)
             return Scan(msgspec.structs.replace(header, container_type="apfsvol", prefix=header.prefix[:-1]),
                         volume.snapshots())
-        from .vss import scan_vss
+        from .images.vss import scan_vss
 
         return Scan(msgspec.structs.replace(header, container_type="vss"), scan_vss(parent))
 
@@ -384,7 +385,7 @@ class Client:
         parse_s3_url(checkpoints)
         if self.writer is None:
             raise TypeError("this reader cannot upload a checkpoint index; pass writer= to Client")
-        from . import checkpoint
+        from .codecs import checkpoint
 
         if checkpoint.libz() is None:
             raise ValueError("building seek checkpoints needs a loadable libz (Linux or macOS)")
@@ -487,7 +488,7 @@ class Client:
             return await self._scan_media(root, parent, head, prefix, chunk_size, header, sb_ahead, concurrency,
                                           deleted, snapshots, keys, password)
         if head[:6] == _7Z_SIGNATURE:
-            from .sevenzip import read_header, records as sevenzip_records
+            from .archives.sevenzip import read_header, records as sevenzip_records
 
             sz = await read_header(parent, password)
             return Scan(header("7z", member_count=sz.member_count), _each(sevenzip_records(sz)))
@@ -539,46 +540,46 @@ class Client:
         the one that opened the Layers in `prefix`, part of a mount's cache key. `snapshots`
         turns an NTFS Scan into the `vss` Scan of its snapshots. `sb` is bytes [1024, 2048)
         of `parent` when the caller already has them, where HFS+ and ext keep their headers."""
-        from .bde import is_bde
+        from .images.bde import is_bde
 
         if is_bde(head):
             return await self._scan_bde(root, parent, prefix, chunk_size, header, concurrency, deleted, snapshots,
                                         keys, password)
         if head[3:11] == b"NTFS    ":
-            from .ntfs import scan_ntfs
+            from .filesystems.ntfs import scan_ntfs
 
             if snapshots:
-                from .vss import scan_vss
+                from .images.vss import scan_vss
 
                 if any(isinstance(layer, VssLayer) for layer in prefix):
                     raise ValueError("snapshots=True: this volume is already a snapshot")
                 return Scan(header("vss", layers=prefix), scan_vss(parent))
 
             return Scan(header("ntfs", layers=prefix), scan_ntfs(parent, chunk_size=chunk_size, deleted=deleted))
-        from .fat import is_fat, scan_fat
+        from .filesystems.fat import is_fat, scan_fat
 
         if is_fat(head):
             return Scan(header("fat", layers=prefix), scan_fat(parent, chunk_size=chunk_size, deleted=deleted))
-        from .apfs import is_apfs
+        from .filesystems.apfs import is_apfs
 
         if is_apfs(head):
             if snapshots:
                 raise ValueError("snapshots= lists the snapshots of one APFS volume; scan_member a volume of this container")
             container = self._mount_on(root, prefix, _APFS_VOLUME, parent, password, keys)
             return Scan(header("apfsvol", layers=prefix), container.scan())
-        from .part import is_partition_table, scan_partitions
+        from .images.part import is_partition_table, scan_partitions
 
         if is_partition_table(head):
             return Scan(header("part", layers=prefix), scan_partitions(parent))
         if sb is None:
             sb = b"" if parent.size is not None and parent.size < SB_OFFSET + 1024 else await read_all(
                 parent, SB_OFFSET, SB_OFFSET + 1024)
-        from .hfs import is_hfs
+        from .filesystems.hfs import is_hfs
 
         if is_hfs(sb):
             container = self._mount_on(root, prefix, _HFS_FILE, parent, password, keys)
             return Scan(header("hfs", layers=prefix), container.scan(chunk_size=chunk_size, concurrency=concurrency))
-        from .ext import is_ext, scan_ext
+        from .filesystems.ext import is_ext, scan_ext
 
         if len(sb) == 1024 and is_ext(sb):
 
@@ -589,7 +590,7 @@ class Client:
                         deleted: bool = False, snapshots: bool = False, keys: tuple = ()) -> Scan:
         """An EWF Image: mount its segments, then scan the media it holds, the way a
         gzip scan descends into its tar ("Decide the Image Layers and what they check")."""
-        from .ewf import EwfContainer
+        from .images.ewf import EwfContainer
 
         container = EwfContainer(self._parts(series if series is not None else source))
         facts = await container.facts()
@@ -605,7 +606,7 @@ class Client:
             return header(container_type, src=source, layers=layers, image=image, **more)
 
         if facts.ltree is not None:  # a logical evidence file: its media is the files end to end
-            from .l01 import scan_l01
+            from .archives.l01 import scan_l01
 
             if snapshots:
                 raise ValueError("snapshots=True: a logical evidence file holds no volume")
@@ -620,7 +621,7 @@ class Client:
     async def _scan_vdisk(self, source, root, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
                           deleted: bool, password, snapshots: bool = False, keys: tuple = ()) -> Scan:
         """A virtual disk: mount it, then scan the media it holds, as for an E01."""
-        from .vdisk import VdiskContainer
+        from .images.vdisk import VdiskContainer
 
         probe = VdiskContainer(parent, kind)
         layer = VdiskLayer(kind=kind, size=(await probe.mapping()).size)
@@ -638,7 +639,7 @@ class Client:
                         concurrency: int, deleted: bool, snapshots: bool, keys: tuple, password: bytes | None) -> Scan:
         """A BitLocker volume: unlock it with `keys`, then scan the volume inside
         through a BdeLayer named by its volume GUID (ADR 0020)."""
-        from .bde import read_info
+        from .images.bde import read_info
 
         info = await read_info(parent)
         layer = BdeLayer(volume=info.volume, size=info.size)
@@ -725,7 +726,7 @@ class Client:
         kind = {13: b"next", 15: b"done"}.get(int.from_bytes(tail[:4], "little")) if v2 else tail[:16].rstrip(b"\0")
         if kind not in (b"next", b"done") and not v2:
             # Some writers append bytes after `done`; walk the section chain instead.
-            from .ewf import last_section
+            from .images.ewf import last_section
 
             kind = await last_section(Parts(self.reader, (obj,)), obj.size)
         if kind not in (b"next", b"done"):
@@ -740,7 +741,7 @@ class Client:
             async for record in scan_tar(parent, chunk_size=chunk_size):
                 yield record
             return
-        from . import checkpoint
+        from .codecs import checkpoint
 
         bucket, key = parse_s3_url(checkpoints)  # scan and scan_member checked the rest
         sink = await self.writer.open_upload(bucket, key)
@@ -868,53 +869,53 @@ class Client:
         elif isinstance(layer, TarLayer):
             container = TarContainer(parent)
         elif isinstance(layer, NtfsLayer):
-            from .ntfs import NtfsContainer
+            from .filesystems.ntfs import NtfsContainer
 
             container = NtfsContainer(parent)
         elif isinstance(layer, EwfLayer):
-            from .ewf import EwfContainer
+            from .images.ewf import EwfContainer
 
             container = EwfContainer(parent)
         elif isinstance(layer, PartitionLayer):
-            from .part import PartitionContainer
+            from .images.part import PartitionContainer
 
             container = PartitionContainer(parent)
         elif isinstance(layer, SevenZipLayer):
-            from .sevenzip import SevenZipContainer
+            from .archives.sevenzip import SevenZipContainer
 
             container = SevenZipContainer(parent)
         elif isinstance(layer, ExtLayer):
-            from .ext import ExtContainer
+            from .filesystems.ext import ExtContainer
 
             container = ExtContainer(parent)
         elif isinstance(layer, FatLayer):
-            from .fat import FatContainer
+            from .filesystems.fat import FatContainer
 
             container = FatContainer(parent)
         elif isinstance(layer, StreamLayer):
             container = StreamContainer(parent)
         elif isinstance(layer, VssLayer):
-            from .vss import VssContainer
+            from .images.vss import VssContainer
 
             container = VssContainer(parent)
         elif isinstance(layer, L01Layer):
-            from .l01 import L01Container
+            from .archives.l01 import L01Container
 
             container = L01Container(parent)
         elif isinstance(layer, BdeLayer):
-            from .bde import BdeContainer
+            from .images.bde import BdeContainer
 
             container = BdeContainer(parent, keys)
         elif isinstance(layer, VdiskLayer):
-            from .vdisk import VdiskContainer
+            from .images.vdisk import VdiskContainer
 
             container = VdiskContainer(parent, layer.kind)
         elif isinstance(layer, ApfsVolumeLayer):
-            from .apfs import ApfsContainer
+            from .filesystems.apfs import ApfsContainer
 
             container = ApfsContainer(parent)
         elif isinstance(layer, HfsLayer):
-            from .hfs import HfsContainer
+            from .filesystems.hfs import HfsContainer
 
             container = HfsContainer(parent)
         else:
@@ -956,7 +957,7 @@ class Client:
     async def _restore(self, seek: Seek, gzip: bool) -> Decoder:
         """A decoder that starts at a seek checkpoint: one GET of the index entry, CRC
         checked (ADR 0009)."""
-        from .checkpoint import read_window, restore_decoder
+        from .codecs.checkpoint import read_window, restore_decoder
 
         index = Parts(self.reader, (SourceObject(bucket=seek.bucket, key=seek.key, etag=UNPINNED),))
         entry = await index.get(seek.at, seek.at + seek.n)
@@ -990,8 +991,8 @@ class _Indexing:
         return self._seeks[i] if i >= 0 and self._seeks[i].uout > 0 else None
 
     async def read(self, start: int, end: int, *, seek=None, discard_limit=None) -> AsyncIterator[bytes]:
-        from . import checkpoint
-        from .checkpoint import CheckpointDecoder
+        from .codecs import checkpoint
+        from .codecs.checkpoint import CheckpointDecoder
 
         if start != 0:
             raise ValueError("an indexing scan reads from the start")
@@ -1047,7 +1048,7 @@ def _keys(keys: Sequence[VolumeKey]) -> tuple:
     keys = tuple(keys or ())
     if not keys:
         return keys
-    from .bde import VolumeKey
+    from .images.bde import VolumeKey
 
     if not all(isinstance(k, VolumeKey) for k in keys):
         raise TypeError("keys= takes VolumeKey values, such as VolumeKey.recovery(...)")
@@ -1090,11 +1091,11 @@ def detect_format(head: bytes) -> str | None:
     None for none. Pass at least the first 2 KiB: HFS+ and ext are known by their
     headers at byte 1024. A name is a guess from a few bytes: a scan can still
     raise NotAnArchive."""
-    from .apfs import is_apfs
-    from .bde import is_bde
-    from .fat import is_fat
-    from .hfs import is_hfs
-    from .part import is_partition_table
+    from .filesystems.apfs import is_apfs
+    from .images.bde import is_bde
+    from .filesystems.fat import is_fat
+    from .filesystems.hfs import is_hfs
+    from .images.part import is_partition_table
 
     if is_apfs(head):  # first: a container starts with a checksum, which can look like any magic below
         return "apfs"
@@ -1131,10 +1132,10 @@ def detect_format(head: bytes) -> str | None:
 
 def _other_format(head: bytes) -> bool:
     """Whether the first bytes name a format other than zip."""
-    from .apfs import is_apfs
-    from .bde import is_bde
-    from .fat import is_fat
-    from .part import is_partition_table
+    from .filesystems.apfs import is_apfs
+    from .images.bde import is_bde
+    from .filesystems.fat import is_fat
+    from .images.part import is_partition_table
 
     return (is_bde(head[:512]) or is_fat(head[:512]) or head[:2] == GZIP_MAGIC or stream_method(head) is not None
             or vdisk_kind(head) is not None
@@ -1146,8 +1147,8 @@ def _other_format(head: bytes) -> bool:
 async def _is_ext_or_hfs_at(parent: ByteSource) -> bool:
     """Whether an ext superblock or an HFS+ volume header sits at byte 1024 of
     `parent`: one 1 KiB read, past the 512-byte head the other formats are detected by."""
-    from .ext import is_ext
-    from .hfs import is_hfs
+    from .filesystems.ext import is_ext
+    from .filesystems.hfs import is_hfs
 
     if parent.size is not None and parent.size < SB_OFFSET + 1024:
         return False
@@ -1157,7 +1158,7 @@ async def _is_ext_or_hfs_at(parent: ByteSource) -> bool:
 
 def _is_ext_head(ahead: bytes) -> bool:
     """Whether the first 2 KiB of a parent hold an ext superblock at byte 1024."""
-    from .ext import is_ext
+    from .filesystems.ext import is_ext
 
     return len(ahead) >= SB_OFFSET + 1024 and is_ext(ahead[SB_OFFSET : SB_OFFSET + 1024])
 

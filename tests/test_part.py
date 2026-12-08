@@ -8,9 +8,9 @@ import msgspec
 import pytest
 
 from deepfetch.errors import MemberMismatch
-from deepfetch.ewf import EwfContainer
+from deepfetch.images.ewf import EwfContainer
 from deepfetch.models import EwfLayer
-from deepfetch.part import PartitionContainer, is_partition_table, scan_partitions
+from deepfetch.images.part import PartitionContainer, is_partition_table, scan_partitions
 from deepfetch.source import read_all
 from test_ewf import IMAGES, fixture, mount
 from bytesource import BytesSource

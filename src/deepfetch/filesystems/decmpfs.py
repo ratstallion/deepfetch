@@ -29,8 +29,8 @@ import struct
 import zlib
 from typing import AsyncIterator, Callable, NamedTuple
 
-from . import applelz
-from .errors import CorruptData, InvalidArchive, ShortRead, UnsupportedCompressionMethod
+from ..codecs import applelz
+from ..errors import CorruptData, InvalidArchive, ShortRead, UnsupportedCompressionMethod
 
 XATTR = "com.apple.decmpfs"
 RESOURCE_FORK = "com.apple.ResourceFork"

@@ -14,10 +14,10 @@ import zlib
 import pytest
 
 from deepfetch import Client, CorruptData, EncryptedMember, InvalidArchive, MemberPointer
-from deepfetch.ewf import EwfContainer, decode_chunk, load_table, scan_ewf
+from deepfetch.images.ewf import EwfContainer, decode_chunk, load_table, scan_ewf
 from deepfetch.models import EwfLayer, SourceObject, make_series, series_keys
 from deepfetch.source import read_all
-from deepfetch.zip import Parts
+from deepfetch.archives.zip import Parts
 from ewf2fix import KEYS, MD5, build, pattern, raw_chunk
 from memory import MemoryReader
 

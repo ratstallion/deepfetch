@@ -15,7 +15,7 @@ import pytest
 
 from deepfetch import Client, DeepfetchError, MemberPointer
 from deepfetch.errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
-from deepfetch.ext import ExtContainer, mount_ext, scan_ext
+from deepfetch.filesystems.ext import ExtContainer, mount_ext, scan_ext
 from deepfetch.models import ExtLayer
 
 from memory import MemoryReader

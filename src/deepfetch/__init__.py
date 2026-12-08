@@ -9,11 +9,15 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 
-from .bde import VolumeKey
+from . import _moved
+
+_moved.install()  # old module paths such as deepfetch.ewf keep working
+
+from .images.bde import VolumeKey
 from .client import Client, Scan, detect_format
-from .decode import Decoder, DecoderFactory
+from .codecs.decode import Decoder, DecoderFactory
 from .errors import (
     CorruptData,
     CRCMismatch,

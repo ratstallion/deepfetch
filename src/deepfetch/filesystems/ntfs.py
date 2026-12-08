@@ -22,12 +22,12 @@ import bisect
 import struct
 from typing import AsyncIterator, NamedTuple
 
-from .errors import (CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead,
+from ..errors import (CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead,
                      UnsupportedCompressionMethod)
-from .models import NtfsLayer, NtfsRecord, Seek
-from .times import filetime
-from .source import aclose, read_exact
-from .storage.base import ByteSource
+from ..models import NtfsLayer, NtfsRecord, Seek
+from ..times import filetime
+from ..source import aclose, read_exact
+from ..storage.base import ByteSource
 from .wof import WOF_STREAM, wof_algorithm, wof_read
 
 SIGNATURE = b"NTFS    "  # at offset 3 of the boot sector

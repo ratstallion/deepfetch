@@ -16,8 +16,8 @@ import inflate64
 import pytest
 
 from deepfetch import Client, CorruptData, SizeMismatch, UnsupportedCompressionMethod
-from deepfetch import decode
-from deepfetch.decode import OUTPUT_WINDOW, Brotli, CheckedDecoder, Deflate64, ZipLZMA, resolve_decoder
+from deepfetch.codecs import decode
+from deepfetch.codecs.decode import OUTPUT_WINDOW, Brotli, CheckedDecoder, Deflate64, ZipLZMA, resolve_decoder
 
 import zipfix
 from memory import MemoryReader

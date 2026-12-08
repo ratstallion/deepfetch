@@ -9,10 +9,10 @@ import random
 import pytest
 
 from deepfetch.errors import CorruptData, MemberMismatch
-from deepfetch.ewf import EwfContainer, load_table, scan_ewf
+from deepfetch.images.ewf import EwfContainer, load_table, scan_ewf
 from deepfetch.models import EwfLayer
 from deepfetch.source import read_all
-from deepfetch.zip import Parts
+from deepfetch.archives.zip import Parts
 from memory import MemoryReader
 
 IMAGES = pathlib.Path(__file__).parent / "fixtures" / "images"

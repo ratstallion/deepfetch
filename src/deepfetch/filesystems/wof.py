@@ -18,7 +18,7 @@ import struct
 from array import array
 from typing import AsyncIterator, Callable
 
-from .errors import CorruptData, ShortRead, UnsupportedCompressionMethod
+from ..errors import CorruptData, ShortRead, UnsupportedCompressionMethod
 
 WOF_TAG = 0x80000017
 WOF_STREAM = "WofCompressedData"

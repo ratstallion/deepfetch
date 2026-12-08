@@ -9,7 +9,7 @@ import msgspec
 import pytest
 
 from deepfetch.errors import InvalidArchive, MemberMismatch, ShortRead
-from deepfetch.zip import Parts, ZipContainer, scan_zip
+from deepfetch.archives.zip import Parts, ZipContainer, scan_zip
 from memory import MemoryReader
 from zipfix import grow_local_extra, join, make, split, zip64_extra
 
@@ -286,7 +286,7 @@ async def test_a_large_range_reads_in_parallel_pieces_and_a_small_one_in_one_get
     import asyncio
 
     from deepfetch import Client
-    from deepfetch.zip import PARALLEL_MIN, PIECE
+    from deepfetch.parts import PARALLEL_MIN, PIECE
 
     big = os.urandom(PARALLEL_MIN + 3 * PIECE + 5)
     reader = MemoryReader(chunk=1 << 20)

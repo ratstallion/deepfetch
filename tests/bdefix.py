@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 
-from deepfetch.bde import BDE_ID, SIGNATURE, TOGO_SIGNATURE, USED_SPACE_ID, _stretch_future
+from deepfetch.images.bde import BDE_ID, SIGNATURE, TOGO_SIGNATURE, USED_SPACE_ID, _stretch_future
 
 
 def stretch(initial: bytes, salt: bytes) -> bytes:

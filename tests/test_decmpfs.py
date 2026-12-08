@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from deepfetch import applelz
-from deepfetch.decmpfs import Decmpfs, check, decmpfs_read, parse, read_inline
+from deepfetch.codecs import applelz
+from deepfetch.filesystems.decmpfs import Decmpfs, check, decmpfs_read, parse, read_inline
 from deepfetch.errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
 FIXTURE = Path(__file__).parent / "fixtures" / "applelz"

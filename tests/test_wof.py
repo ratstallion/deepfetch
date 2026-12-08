@@ -14,8 +14,8 @@ import pytest
 
 from deepfetch.errors import CorruptData, ShortRead, UnsupportedCompressionMethod
 from deepfetch.models import NtfsLayer
-from deepfetch.ntfs import NtfsContainer, _data, scan_ntfs
-from deepfetch.wof import lzx_decompress, wof_read, xpress_huffman_decompress
+from deepfetch.filesystems.ntfs import NtfsContainer, _data, scan_ntfs
+from deepfetch.filesystems.wof import lzx_decompress, wof_read, xpress_huffman_decompress
 from bytesource import BytesSource
 
 FIXTURE = Path(__file__).parent / "fixtures" / "wof"

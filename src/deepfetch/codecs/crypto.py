@@ -17,8 +17,8 @@ import sys
 from array import array
 from typing import AsyncIterator
 
-from .errors import CorruptData, DiscardLimitExceeded, EncryptedMember, InvalidArchive, WrongPassword
-from .source import read_all
+from ..errors import CorruptData, DiscardLimitExceeded, EncryptedMember, InvalidArchive, WrongPassword
+from ..source import read_all
 
 # Plaintext pieces are at most this long, so one large stored chunk never makes a
 # large keystream or a large integer.

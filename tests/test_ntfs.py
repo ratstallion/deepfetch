@@ -13,7 +13,7 @@ import pytest
 
 from deepfetch.errors import CorruptData, MemberMismatch
 from deepfetch.models import NtfsLayer
-from deepfetch.ntfs import NtfsContainer, mount_ntfs, scan_ntfs
+from deepfetch.filesystems.ntfs import NtfsContainer, mount_ntfs, scan_ntfs
 from bytesource import BytesSource
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ntfs"
@@ -138,7 +138,7 @@ def _chunk(body: bytes, compressed: bool = True) -> bytes:
 
 
 def test_lznt1_literals_and_back_references():
-    from deepfetch.ntfs import lznt1_decompress
+    from deepfetch.filesystems.ntfs import lznt1_decompress
 
     # Flags 0b1000: three literals, then a back reference 3 bytes back, 10 long.
     first = _chunk(bytes([0b1000]) + b"abc" + ((3 - 1) << 12 | 10 - 3).to_bytes(2, "little"))
@@ -160,7 +160,7 @@ def test_lznt1_literals_and_back_references():
     (_chunk(bytes(4096), compressed=False), 1024, "decodes past"),     # more than a small unit holds
 ])
 def test_lznt1_hostile_streams_raise(stream, limit, match):
-    from deepfetch.ntfs import lznt1_decompress
+    from deepfetch.filesystems.ntfs import lznt1_decompress
 
     with pytest.raises(CorruptData, match=match):
         lznt1_decompress(stream, limit)
@@ -262,7 +262,7 @@ async def test_name_with_a_lone_surrogate_fits_in_a_pointer():
 
 async def test_compressed_reads_merge_into_bounded_stretches():
     """Pieces under 64 KiB apart merge, but a stretch never passes 2 x the batch."""
-    from deepfetch.ntfs import _UNIT_BATCH, _read_stretches
+    from deepfetch.filesystems.ntfs import _UNIT_BATCH, _read_stretches
 
     src = BytesSource(bytes(64 << 20))
     pieces = [(k * (60 << 10), 512) for k in range(1000)]  # about 60 MiB apart in all
