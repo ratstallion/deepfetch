@@ -3,7 +3,7 @@ import zlib
 
 import pytest
 
-from deepfetch.decode import (
+from deepfetch.codecs.decode import (
     BUILTIN_DECODERS,
     OUTPUT_WINDOW,
     CheckedDecoder,
@@ -164,7 +164,7 @@ def test_overrun_caught_when_size_is_a_window_multiple():
     # filled the size and extra output stayed hidden inside the decoder.
     import zlib
 
-    from deepfetch.decode import CheckedDecoder, OUTPUT_WINDOW, crc32, deflate_decoder
+    from deepfetch.codecs.decode import CheckedDecoder, OUTPUT_WINDOW, crc32, deflate_decoder
     from deepfetch.errors import SizeMismatch
 
     good = b"A" * (2 * OUTPUT_WINDOW)

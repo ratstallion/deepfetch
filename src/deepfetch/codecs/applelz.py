@@ -75,7 +75,7 @@ from __future__ import annotations
 import struct
 from operator import itemgetter
 
-from .errors import CorruptData
+from ..errors import CorruptData
 
 _MASKS = [(1 << n) - 1 for n in range(65)]
 

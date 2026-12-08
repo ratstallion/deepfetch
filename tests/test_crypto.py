@@ -16,10 +16,10 @@ from deepfetch import (
     Client, CorruptData, CRCMismatch, DiscardLimitExceeded, EncryptedMember, SyncClient,
     UnsupportedCompressionMethod, WrongPassword,
 )
-from deepfetch import decode
-from deepfetch.decode import OUTPUT_WINDOW
+from deepfetch.codecs import decode
+from deepfetch.codecs.decode import OUTPUT_WINDOW
 from deepfetch.source import read_all
-from deepfetch.zip import Parts, ZipContainer
+from deepfetch.archives.zip import Parts, ZipContainer
 
 import zipfix
 from memory import MemoryReader
@@ -238,7 +238,7 @@ def test_cut_short_aes_extra_is_invalid():
     import struct as _struct
 
     from deepfetch import InvalidArchive
-    from deepfetch.crypto import _aes_extra
+    from deepfetch.codecs.crypto import _aes_extra
 
     header = bytearray(30) + b"n" + b"\x01\x99\x07\x00AE"
     _struct.pack_into("<HH", header, 26, 1, 6)

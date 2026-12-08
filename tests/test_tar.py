@@ -8,7 +8,7 @@ import pytest
 
 from deepfetch.errors import InvalidArchive, MemberMismatch, ShortRead
 from deepfetch.models import Seek, TarLayer
-from deepfetch.tar import TarContainer, scan_tar
+from deepfetch.archives.tar import TarContainer, scan_tar
 from deepfetch.times import unix_time
 from bytesource import BytesSource as _BytesSource
 
@@ -136,7 +136,7 @@ async def test_scan_reads_through_small_gaps_and_hops_over_large_ones(monkeypatc
     """Data up to _SKIP is read through from the windows read ahead, so the next
     header needs no GET of its own. Larger data is hopped over with a GET at the
     next header."""
-    from deepfetch.tar import _Window
+    from deepfetch.archives.tar import _Window
     monkeypatch.setattr(_Window, "_WINDOW", 64 << 10)
     monkeypatch.setattr(_Window, "_AHEAD", 4)
     monkeypatch.setattr(_Window, "_SKIP", 256 << 10)
@@ -263,7 +263,7 @@ async def test_names_that_are_not_utf8_fit_in_a_pointer():
 def _frombuf(block: bytes):
     """tarfile's reading of one header block, as the fields _header returns, or the
     error class it raises."""
-    from deepfetch.tar import _Header
+    from deepfetch.archives.tar import _Header
     try:
         i = tarfile.TarInfo.frombuf(block, "utf-8", "backslashreplace")
     except tarfile.HeaderError as e:
@@ -272,7 +272,7 @@ def _frombuf(block: bytes):
 
 
 def _fast(block: bytes):
-    from deepfetch.tar import _header
+    from deepfetch.archives.tar import _header
     try:
         return _header(block)
     except tarfile.HeaderError as e:

@@ -14,7 +14,7 @@ import zlib
 from typing import Awaitable, Callable, NamedTuple
 
 from .decode import Decoder, ZlibDeflate, gzip_decoder
-from .errors import CorruptData
+from ..errors import CorruptData
 
 # Deflate's largest back-reference distance: the output a restore needs as zdict.
 WINDOW = 32 << 10

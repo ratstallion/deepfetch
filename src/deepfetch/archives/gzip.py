@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import struct
 
-from .decode import gzip_decoder
-from .models import GzipLayer, GzipRecord
-from .source import DecodedSource, Restore
-from .storage.base import ByteSource
-from .times import unix_time
+from ..codecs.decode import gzip_decoder
+from ..models import GzipLayer, GzipRecord
+from ..source import DecodedSource, Restore
+from ..storage.base import ByteSource
+from ..times import unix_time
 
 MAGIC = b"\x1f\x8b"
 _FEXTRA, _FNAME = 4, 8

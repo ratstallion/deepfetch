@@ -23,11 +23,11 @@ from bisect import bisect_right
 from collections import OrderedDict
 from typing import AsyncIterator, NamedTuple
 
-from .errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
-from .models import FatLayer, FatRecord, Seek
-from .source import aclose, read_exact
-from .storage.base import ByteSource
-from .times import dos_date, dos_time, utc_offset
+from ..errors import CorruptData, InvalidArchive, MemberMismatch, ShortRead
+from ..models import FatLayer, FatRecord, Seek
+from ..source import aclose, read_exact
+from ..storage.base import ByteSource
+from ..times import dos_date, dos_time, utc_offset
 
 EXFAT_SIGNATURE = b"EXFAT   "  # at offset 3 of the boot sector
 ENTRY = 32  # bytes per directory entry in every FAT family

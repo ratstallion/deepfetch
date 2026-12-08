@@ -38,10 +38,10 @@ from array import array
 from dataclasses import dataclass
 from typing import AsyncIterator, NamedTuple
 
-from .errors import EncryptedMember, InvalidArchive, MemberMismatch, WrongPassword
-from .models import BdeLayer, Seek
-from .source import read_exact
-from .storage.base import ByteSource
+from ..errors import EncryptedMember, InvalidArchive, MemberMismatch, WrongPassword
+from ..models import BdeLayer, Seek
+from ..source import read_exact
+from ..storage.base import ByteSource
 
 SIGNATURE = b"-FVE-FS-"
 TOGO_SIGNATURE = b"MSWIN4.1"

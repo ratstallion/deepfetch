@@ -359,7 +359,7 @@ def _compress(method: str, data: bytes) -> bytes:
     if method == "bzip2":
         half = len(data) // 2  # two streams back to back, as pbzip2 writes
         return bz2.compress(data[:half]) + bz2.compress(data[half:])
-    from deepfetch.decode import _zstd_module
+    from deepfetch.codecs.decode import _zstd_module
 
     zstd = _zstd_module()
     return zstd.compress(data[:1000]) + zstd.compress(data[1000:])  # two frames

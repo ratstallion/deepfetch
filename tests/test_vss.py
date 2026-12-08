@@ -19,7 +19,7 @@ from deepfetch.errors import InvalidArchive, MemberMismatch
 from deepfetch.models import VssLayer
 from deepfetch.storage.local import LocalReader
 from deepfetch.times import filetime
-from deepfetch.vss import BLOCK, VSS_ID, VssContainer, read_catalog, scan_vss
+from deepfetch.images.vss import BLOCK, VSS_ID, VssContainer, read_catalog, scan_vss
 from bytesource import BytesSource
 
 FIXTURE = Path(__file__).parent / "fixtures" / "vss"

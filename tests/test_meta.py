@@ -8,13 +8,13 @@ import zipfile
 from bytesource import BytesSource
 from ntfsfix import CL, MFT_LCN, RS, nonres, record, resident, runs, volume
 
-from deepfetch.ext import _meta as ext_meta
-from deepfetch.ext import _meta_bytes
-from deepfetch.fat import _exfat_meta, _fat_meta
+from deepfetch.filesystems.ext import _meta as ext_meta
+from deepfetch.filesystems.ext import _meta_bytes
+from deepfetch.filesystems.fat import _exfat_meta, _fat_meta
 from deepfetch.models import TarRecord, decode_record
-from deepfetch.ntfs import scan_ntfs
-from deepfetch.tar import scan_tar
-from deepfetch.zip import scan_zip
+from deepfetch.filesystems.ntfs import scan_ntfs
+from deepfetch.archives.tar import scan_tar
+from deepfetch.archives.zip import scan_zip
 from memory import MemoryReader
 from zipfix import make
 

@@ -18,11 +18,11 @@ import pytest
 
 import bdefix
 from bytesource import BytesSource
-from deepfetch.bde import BdeContainer, VolumeKey, is_bde, read_info
+from deepfetch.images.bde import BdeContainer, VolumeKey, is_bde, read_info
 from deepfetch.errors import EncryptedMember, InvalidArchive, MemberMismatch, WrongPassword
-from deepfetch.fat import FatContainer, scan_fat
+from deepfetch.filesystems.fat import FatContainer, scan_fat
 from deepfetch.models import BdeLayer
-from deepfetch.ntfs import NtfsContainer, scan_ntfs
+from deepfetch.filesystems.ntfs import NtfsContainer, scan_ntfs
 from deepfetch.source import read_all
 
 FIXTURE = Path(__file__).parent / "fixtures" / "bde"
@@ -337,7 +337,7 @@ def _with_protectors(s: bdefix.Synth, n: int) -> bytes:
 
 
 async def test_too_many_salts_raise_before_any_stretch(monkeypatch):
-    from deepfetch import bde
+    from deepfetch.images import bde
 
     s, lay = await _clear(protectors=("password",))
     monkeypatch.setattr(bde, "_stretch", lambda *a: pytest.fail("stretched"))
@@ -346,7 +346,7 @@ async def test_too_many_salts_raise_before_any_stretch(monkeypatch):
 
 
 async def test_a_cancelled_mount_leaves_its_stretch_to_the_next(monkeypatch):
-    from deepfetch import bde
+    from deepfetch.images import bde
 
     s, lay = await _clear(protectors=("password",))
     real, runs = bde._stretch, []

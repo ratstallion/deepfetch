@@ -15,7 +15,7 @@ import json
 import os
 import sys
 
-from .bde import VolumeKey
+from .images.bde import VolumeKey
 from .client import Client, parse_s3_url
 from .errors import DeepfetchError
 from .models import MemberPointer

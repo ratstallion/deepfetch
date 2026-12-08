@@ -25,14 +25,14 @@ import zlib
 from collections import OrderedDict
 from typing import AsyncIterator, Iterator
 
-from .decode import MAX_WINDOW, Decoder, DecoderFactory, _lzma1_filter, deflate64_decoder, deflate_decoder
-from .decode import require_extra, zstd_decoder
-from .errors import CorruptData, CRCMismatch, EncryptedMember, InvalidArchive, ShortRead, SizeMismatch, WrongPassword
-from .errors import InvalidPointer, UnsupportedCompressionMethod
-from .models import SEVENZIP_AES, SevenZipCoder, SevenZipLayer, SevenZipRecord
-from .source import DecodedSource, read_all, read_exact
-from .storage.base import ByteSource
-from .times import filetime
+from ..codecs.decode import MAX_WINDOW, Decoder, DecoderFactory, _lzma1_filter, deflate64_decoder, deflate_decoder
+from ..codecs.decode import require_extra, zstd_decoder
+from ..errors import CorruptData, CRCMismatch, EncryptedMember, InvalidArchive, ShortRead, SizeMismatch, WrongPassword
+from ..errors import InvalidPointer, UnsupportedCompressionMethod
+from ..models import SEVENZIP_AES, SevenZipCoder, SevenZipLayer, SevenZipRecord
+from ..source import DecodedSource, read_all, read_exact
+from ..storage.base import ByteSource
+from ..times import filetime
 
 SIGNATURE = b"7z\xbc\xaf\x27\x1c"
 HEADER_LIMIT = 256 << 20  # the largest end header, packed or decoded, a scan holds in memory

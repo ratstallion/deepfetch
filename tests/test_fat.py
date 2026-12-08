@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from deepfetch import Client, CorruptData, InvalidArchive, MemberMismatch, ShortRead
-from deepfetch.fat import FatContainer, is_fat, mount_fat, scan_fat
+from deepfetch.filesystems.fat import FatContainer, is_fat, mount_fat, scan_fat
 from deepfetch.models import FatLayer, MemberPointer, SourceObject
 
 from memory import MemoryReader
@@ -195,7 +195,7 @@ async def test_a_bad_long_name_checksum_falls_back_to_the_short_name():
 
 
 def test_long_name_outside_the_bmp_decodes():
-    from deepfetch.fat import _fat_dir, _lfn_checksum
+    from deepfetch.filesystems.fat import _fat_dir, _lfn_checksum
 
     short = b"EMOJI~1 TXT"
     units = "a\U0001F600".encode("utf-16-le") + b"\0\0" + b"\xff" * 20
@@ -308,7 +308,7 @@ async def test_exfat_directory_over_the_size_limit_raises():
     struct.pack_into("<Q", img, r.entry + 24, 1 << 40)
     head = r.entry - 32
     entry_set = [bytes(img[head + 32 * k : head + 32 * k + 32]) for k in range(img[head + 1] + 1)]
-    from deepfetch.fat import _exfat_checksum
+    from deepfetch.filesystems.fat import _exfat_checksum
 
     struct.pack_into("<H", img, head + 2, _exfat_checksum(entry_set))
     with pytest.raises(CorruptData, match="limit"):
@@ -351,7 +351,7 @@ async def test_a_truncated_volume_raises_short_read(name):
 
 
 def test_detection():
-    from deepfetch.part import is_partition_table
+    from deepfetch.images.part import is_partition_table
 
     for name in NAMES:
         boot = image(name)[:512]

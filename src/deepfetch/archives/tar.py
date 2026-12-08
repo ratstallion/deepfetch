@@ -19,11 +19,11 @@ import tarfile
 import zlib
 from typing import AsyncIterator, Callable, NamedTuple
 
-from .errors import InvalidArchive, MemberMismatch, ShortRead
-from .models import Seek, TarLayer, TarRecord
-from .source import aclose as _close
-from .storage.base import ByteSource
-from .times import decimal_time, unix_time
+from ..errors import InvalidArchive, MemberMismatch, ShortRead
+from ..models import Seek, TarLayer, TarRecord
+from ..source import aclose as _close
+from ..storage.base import ByteSource
+from ..times import decimal_time, unix_time
 
 BLOCK = 512
 EXT_LIMIT = 1 << 20  # largest GNU long name or PAX block the scan holds in memory

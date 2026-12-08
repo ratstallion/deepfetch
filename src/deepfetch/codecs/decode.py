@@ -16,7 +16,7 @@ import struct
 import zlib
 from typing import Callable, Iterator, Mapping, Protocol
 
-from .errors import CorruptData, CRCMismatch, EncryptedMember, SizeMismatch, UnsupportedCompressionMethod
+from ..errors import CorruptData, CRCMismatch, EncryptedMember, SizeMismatch, UnsupportedCompressionMethod
 
 try:
     from isal import igzip_lib as _igzip

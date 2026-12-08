@@ -8,10 +8,10 @@ record. Concatenated streams (pbzip2, pixz, multi-frame Zstandard) decode in ord
 
 from __future__ import annotations
 
-from .decode import BUILTIN_DECODERS, require_extra
-from .models import StreamLayer, StreamRecord
-from .source import DecodedSource
-from .storage.base import ByteSource
+from ..codecs.decode import BUILTIN_DECODERS, require_extra
+from ..models import StreamLayer, StreamRecord
+from ..source import DecodedSource
+from ..storage.base import ByteSource
 
 # Each method: its zip method code (for the decoder and the extra it needs) and magic.
 METHODS = {"xz": (95, b"\xfd7zXZ\x00"), "bzip2": (12, b"BZh"), "zstd": (93, b"\x28\xb5\x2f\xfd")}

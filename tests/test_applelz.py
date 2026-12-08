@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from deepfetch.applelz import lzbitmap_decompress, lzfse_decompress, lzvn_decompress
+from deepfetch.codecs.applelz import lzbitmap_decompress, lzfse_decompress, lzvn_decompress
 from deepfetch.errors import CorruptData
 
 FIXTURE = Path(__file__).parent / "fixtures" / "applelz"

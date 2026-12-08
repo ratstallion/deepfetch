@@ -23,12 +23,12 @@ import hashlib
 import zlib
 from typing import AsyncIterator, Iterator
 
-from .errors import CorruptData, InvalidArchive, ShortRead
-from .ewf import Ltree
-from .models import L01Layer, L01Record, Seek
-from .storage.base import ByteSource
-from .times import unix_time
-from .zip import Parts
+from ..errors import CorruptData, InvalidArchive, ShortRead
+from ..images.ewf import Ltree
+from ..models import L01Layer, L01Record, Seek
+from ..storage.base import ByteSource
+from ..times import unix_time
+from ..parts import Parts
 
 _FIRST_READ = 64 << 10  # the first file list request: enough for `rec` in one GET
 _MOST_READ = 8 << 20  # file list requests double up to this

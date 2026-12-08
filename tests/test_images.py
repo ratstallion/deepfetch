@@ -134,7 +134,7 @@ def test_ewf_chunk_inflation_is_bounded():
     import zlib
 
     from deepfetch import CorruptData
-    from deepfetch.ewf import decode_chunk
+    from deepfetch.images.ewf import decode_chunk
 
     with pytest.raises(CorruptData, match="32768"):
         decode_chunk(zlib.compress(bytes(64 << 20)), True, 32768, 0)

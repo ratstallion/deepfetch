@@ -17,10 +17,10 @@ import uuid
 import zlib
 from typing import AsyncIterator
 
-from .errors import CorruptData, InvalidArchive, MemberMismatch
-from .models import Seek, VdiskLayer
-from .source import read_exact
-from .storage.base import ByteSource
+from ..errors import CorruptData, InvalidArchive, MemberMismatch
+from ..models import Seek, VdiskLayer
+from ..source import read_exact
+from ..storage.base import ByteSource
 
 VHD_COOKIE, VHDX_SIG, VMDK_MAGIC = b"conectix", b"vhdxfile", b"KDMV"
 _ZEROS = bytes(1 << 20)

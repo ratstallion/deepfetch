@@ -34,10 +34,10 @@ import pybde
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from bytesource import BytesSource  # noqa: E402
 from deepfetch import Client  # noqa: E402
-from deepfetch.bde import BdeContainer, VolumeKey, read_info  # noqa: E402
-from deepfetch.fat import FatContainer, scan_fat  # noqa: E402
+from deepfetch.images.bde import BdeContainer, VolumeKey, read_info  # noqa: E402
+from deepfetch.filesystems.fat import FatContainer, scan_fat  # noqa: E402
 from deepfetch.models import BdeLayer  # noqa: E402
-from deepfetch.ntfs import NtfsContainer, scan_ntfs  # noqa: E402
+from deepfetch.filesystems.ntfs import NtfsContainer, scan_ntfs  # noqa: E402
 from deepfetch.source import read_all  # noqa: E402
 from deepfetch.storage.local import LocalReader  # noqa: E402
 

@@ -15,7 +15,7 @@ from deepfetch import (
     Client, CRCMismatch, DeepfetchError, DiscardLimitExceeded, EncryptedMember, InvalidArchive, MemberPointer,
     SevenZipLayer, SevenZipRecord, UnsupportedCompressionMethod, WrongPassword, read_manifest,
 )
-from deepfetch import sevenzip
+from deepfetch.archives import sevenzip
 from deepfetch.models import SevenZipCoder
 
 from memory import MemoryReader

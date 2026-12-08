@@ -6,7 +6,7 @@ import zlib
 
 import pytest
 
-from deepfetch.checkpoint import WINDOW, CheckpointDecoder, IndexWriter, libz, read_window, restore_decoder
+from deepfetch.codecs.checkpoint import WINDOW, CheckpointDecoder, IndexWriter, libz, read_window, restore_decoder
 from deepfetch.errors import CorruptData
 
 needs_libz = pytest.mark.skipif(libz() is None, reason="no loadable libz")

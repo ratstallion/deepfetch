@@ -16,7 +16,7 @@ import pytest
 import apfsfix as F
 from bytesource import BytesSource
 from deepfetch import Client, detect_format
-from deepfetch.apfs import CACHE_BYTES, ApfsContainer, fletcher64, is_apfs
+from deepfetch.filesystems.apfs import CACHE_BYTES, ApfsContainer, fletcher64, is_apfs
 from deepfetch.errors import (CorruptData, DeepfetchError, EncryptedMember, InvalidArchive, MemberMismatch,
                               UnsupportedCompressionMethod)
 from deepfetch.models import ApfsLayer, ApfsVolumeLayer
@@ -403,7 +403,7 @@ async def test_a_container_whose_checksum_looks_like_gzip_is_still_apfs():
 
 def test_times_before_1970_read_as_signed():
     """Review 6: macOS stores 1960-01-01 as a negative nanosecond count."""
-    from deepfetch.apfs import _ns
+    from deepfetch.filesystems.apfs import _ns
 
     assert _ns((-315619200 * 10**9 + 5) % (1 << 64)) == unix_time(-315619200, 5)
     assert _ns(10**9) == unix_time(1, 0)

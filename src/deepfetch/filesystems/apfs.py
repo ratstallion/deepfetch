@@ -44,11 +44,11 @@ from itertools import accumulate
 from typing import AsyncIterator, Callable, Iterator, NamedTuple
 
 from . import decmpfs
-from .errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead
-from .models import ApfsLayer, ApfsRecord, ApfsVolumeLayer, ApfsVolumeRecord, Seek
-from .source import aclose, read_exact
-from .storage.base import ByteSource
-from .times import unix_time
+from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch, ShortRead
+from ..models import ApfsLayer, ApfsRecord, ApfsVolumeLayer, ApfsVolumeRecord, Seek
+from ..source import aclose, read_exact
+from ..storage.base import ByteSource
+from ..times import unix_time
 
 NX_MAGIC = b"NXSB"  # at offset 32 of block 0, after the object header
 APSB_MAGIC = b"APSB"

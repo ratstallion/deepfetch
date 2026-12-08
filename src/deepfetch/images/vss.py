@@ -21,11 +21,11 @@ import struct
 import uuid
 from typing import AsyncIterator, NamedTuple
 
-from .errors import InvalidArchive, MemberMismatch, ShortRead
-from .models import Seek, VssLayer, VssRecord
-from .source import read_all, read_exact
-from .storage.base import ByteSource
-from .times import filetime
+from ..errors import InvalidArchive, MemberMismatch, ShortRead
+from ..models import Seek, VssLayer, VssRecord
+from ..source import read_all, read_exact
+from ..storage.base import ByteSource
+from ..times import filetime
 
 VSS_ID = uuid.UUID("3808876b-c176-4e48-b7ae-04046e6cc752").bytes_le
 BLOCK = 0x4000  # VSS reads and copies in 16 KiB blocks

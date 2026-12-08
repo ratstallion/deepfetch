@@ -42,9 +42,9 @@ from typing import AsyncIterator
 
 from isal import isal_zlib
 
-from .errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch
-from .models import EwfLayer, Seek
-from .zip import Parts
+from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch
+from ..models import EwfLayer, Seek
+from ..parts import Parts
 
 SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
 HEADER = 13  # signature, fields start, segment number (u16), fields end
@@ -443,7 +443,7 @@ async def scan_ewf(parts: Parts) -> EwfFacts:
         found = [r["ltree"] for r in results if r["ltree"] is not None]
         if len(found) != 1:
             raise InvalidArchive(f"logical evidence file has {len(found)} file lists, not 1")
-        from .l01 import media_size
+        from ..archives.l01 import media_size
 
         ltree = found[0]
         volume = {**volume, "chunk_count": first, "size": await media_size(parts, ltree)}

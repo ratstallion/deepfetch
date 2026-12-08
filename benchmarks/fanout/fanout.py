@@ -30,8 +30,8 @@ from collections import deque
 from pathlib import Path
 
 import deepfetch
-from deepfetch import decode as _decode
-from deepfetch import ewf as _ewf
+from deepfetch.codecs import decode as _decode
+from deepfetch.images import ewf as _ewf
 from simstore import SimReader, measure, minus, shared_clock, union
 
 ROOT = Path(os.environ.get("FANOUT_DATA", "/data"))
@@ -161,7 +161,7 @@ def cmd_pointers(args) -> None:
     key, kwargs = FORMATS[args.format]
     kwargs = dict(kwargs)
     if "spacing" in kwargs:
-        from deepfetch import checkpoint
+        from deepfetch.codecs import checkpoint
 
         checkpoint.SPACING = kwargs.pop("spacing")
     out = pointer_file(args)

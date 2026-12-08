@@ -22,7 +22,7 @@ from deepfetch import (
     UnsupportedCompressionMethod,
     read_manifest_sync,
 )
-from deepfetch.decode import OUTPUT_WINDOW
+from deepfetch.codecs.decode import OUTPUT_WINDOW
 
 import zipfix
 
