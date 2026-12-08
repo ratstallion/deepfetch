@@ -32,6 +32,8 @@ from .models import (
     ApfsVolumeLayer,
     MANIFEST_FORMAT_VERSION,
     BdeLayer,
+    DmgLayer,
+    DmgRecord,
     EwfLayer,
     EwfRecord,
     GzipLayer,
@@ -274,7 +276,8 @@ class Client:
                     raise
                 except DeepfetchError:  # a file whose bytes cannot be read is listed as a file, not reported
                     return None
-                if detect_format(head) is None:
+                # A UDIF DMG is known by its trailer only: a file named .dmg is scanned to find it.
+                if detect_format(head) is None and not record.path.lower().endswith(".dmg"):
                     return None
             elif record.kind != "container":
                 return None
@@ -515,10 +518,21 @@ class Client:
                                        snapshots, keys, password)
         if media is not None:
             return media
+        # A UDIF DMG starts with whatever its first chunk holds and is known by its
+        # trailer, which a seekable parent of known size reads in one more request.
+        from .images.dmg import TRAILER, dmg_kind, is_dmg_head
+
+        tail = b""
+        if not is_dmg_head(head) and parent.seekable and parent.size is not None and parent.size >= TRAILER:
+            tail = await read_all(parent, parent.size - TRAILER, parent.size)
+        kind = dmg_kind(head, tail)
+        if kind is not None:
+            return await self._scan_dmg(root, prefix, parent, kind, chunk_size, header, concurrency, deleted,
+                                        snapshots, keys, password)
         if zip_error is not None and not isinstance(zip_error, NotZip):
             raise zip_error
         raise NotAnArchive("no format deepfetch reads: not an archive (zip, 7z, tar, gzip, xz, bzip2, zstd, L01), "
-                           "an Image (E01, Ex01, VHD, VHDX, VMDK, partition table), BitLocker, or a "
+                           "an Image (E01, Ex01, VHD, VHDX, VMDK, DMG, partition table), BitLocker, or a "
                            "Filesystem (NTFS, APFS, HFS+, ext, FAT, exFAT)")
 
     async def _scan_media(self, root, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
@@ -642,6 +656,23 @@ class Client:
         if scan is None:
             raise NotAnArchive(f"BitLocker volume {info.volume} holds no filesystem deepfetch reads")
         return scan
+
+    async def _scan_dmg(self, root, prefix: tuple[Layer, ...], parent: ByteSource, kind: str, chunk_size: int,
+                        header, concurrency: int, deleted: bool, snapshots: bool, keys: tuple,
+                        password: bytes | None) -> Scan:
+        """A DMG: mount it, then scan the media it holds, as for a virtual disk. A DMG
+        whose media holds nothing deepfetch reads is one DmgRecord."""
+        # The mount cache keys on the format tag, so the size is learned from the cached mount.
+        container = self._container_on(root, prefix, DmgLayer(kind=kind, size=0), parent, password, keys)
+        layer = DmgLayer(kind=kind, size=(await container.mapping()).size)
+        media = container.open(layer)
+        layers = (*prefix, layer)
+        scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
+                                      concurrency=concurrency, deleted=deleted, snapshots=snapshots, keys=keys,
+                                      password=password)
+        if scan is not None:
+            return scan
+        return Scan(header("dmg"), _one(DmgRecord(kind=kind, size=layer.size)))
 
     async def _numbered_parts(self, first: SourceObject) -> tuple[SourceObject, ...]:
         """`first` and the objects numbered after it (`image.001`, `image.002` …),

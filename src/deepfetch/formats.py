@@ -18,6 +18,7 @@ from .filesystems.ext import is_ext
 from .filesystems.fat import is_fat
 from .filesystems.hfs import is_hfs
 from .images.bde import is_bde
+from .images.dmg import is_dmg_head
 from .images.part import is_partition_table
 from .images.vdisk import vdisk_kind
 from .errors import InvalidPointer
@@ -131,7 +132,7 @@ FORMATS: tuple[Format, ...] = (
     Format("ewf", _named("ewf", lambda h: h[:8] in EWF_SIGNATURES), EwfLayer, _container("images.ewf.EwfContainer")),
     Format("l01", _named("l01", lambda h: h[:8] in EWF_LOGICAL), L01Layer, _container("archives.l01.L01Container")),
     Format("vdisk", vdisk_kind, VdiskLayer, _container("images.vdisk.VdiskContainer", kind=True)),
-    Format("dmg", None, DmgLayer, _container("images.dmg.DmgContainer", kind=True)),
+    Format("dmg", _named("dmg", is_dmg_head), DmgLayer, _container("images.dmg.DmgContainer", kind=True)),
     Format("bde", _named("bde", lambda h: is_bde(h[:512])), BdeLayer, _bde),
     Format("ntfs", _named("ntfs", lambda h: h[3:11] == b"NTFS    "), NtfsLayer,
            _container("filesystems.ntfs.NtfsContainer")),
@@ -151,10 +152,12 @@ _BY_LAYER = {f.layer: f for f in FORMATS}
 def detect_format(head: bytes) -> str | None:
     """The format the first bytes of a file name, for the formats a scan reads: zip,
     7z, gzip, xz, bzip2, zstd, tar, ewf, l01 (an L01 or Lx01), vhd, vhdx, vmdk,
-    bde (a BitLocker volume), ntfs, fat, apfs (an APFS container), part (a
-    partition table), hfs (HFS+ or HFSX) or ext. None for none. Pass at least the
-    first 2 KiB: HFS+ and ext are known by their headers at byte 1024. A name is a
-    guess from a few bytes: a scan can still raise NotAnArchive."""
+    dmg (a sparseimage or an encrypted DMG), bde (a BitLocker volume), ntfs, fat,
+    apfs (an APFS container), part (a partition table), hfs (HFS+ or HFSX) or ext.
+    None for none. Pass at least the first 2 KiB: HFS+ and ext are known by their
+    headers at byte 1024. A UDIF DMG is known by its trailer, not its first bytes,
+    so it gives None. A name is a guess from a few bytes: a scan can still raise
+    NotAnArchive."""
     for f in FORMATS:
         if f.detect is not None and (name := f.detect(head)) is not None:
             return name
