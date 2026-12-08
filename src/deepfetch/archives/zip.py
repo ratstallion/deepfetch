@@ -260,10 +260,11 @@ def _parse_entries(buf: bytes, delta: int, out: list, disks: tuple[int, ...] | N
         if meta:  # times or owner from extra fields: the rare, slower path
             meta.setdefault("mtime", _mtime(ddate, dtime))
             append(ZipRecord(kind, name, lho + delta, csize, usize, method, crc, nlen + xlen, crc32(raw),
-                             bool(flags & 1) or method == 99, mode=mode, attrib=attrib, **meta))
+                             bool(flags & 1) or method == 99, bool(flags & 0x40), mode=mode, attrib=attrib, **meta))
         else:
             append(ZipRecord(kind, name, lho + delta, csize, usize, method, crc, nlen + xlen, crc32(raw),
-                             bool(flags & 1) or method == 99, mtime=_mtime(ddate, dtime), mode=mode, attrib=attrib))
+                             bool(flags & 1) or method == 99, bool(flags & 0x40), mtime=_mtime(ddate, dtime), mode=mode,
+                             attrib=attrib))
         pos = end
     return pos
 
@@ -489,8 +490,11 @@ class ZipContainer:
 
     def open(self, layer: ZipLayer, password: bytes | None = None) -> DecodedSource:
         """The Member's decoded bytes, checked. An encrypted Member decrypts with
-        `password`. Raises EncryptedMember (no password) or
-        UnsupportedCompressionMethod before any I/O."""
+        `password`. Raises EncryptedMember (no password, or PKWARE strong
+        encryption) or UnsupportedCompressionMethod before any I/O."""
+        if layer.strong:
+            raise EncryptedMember(f"Member {layer.name!r} uses PKWARE strong encryption, which deepfetch does not "
+                                  "decrypt; raw fetch still works", password_helps=False)
         if layer.encrypted or layer.method == AES:
             return self._open_encrypted(layer, password)
         factory = resolve_decoder(layer.method, overrides=self._decoders)

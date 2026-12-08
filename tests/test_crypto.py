@@ -301,3 +301,24 @@ def test_cli_keys_before_and_after_the_command_add_up():
 
     args = _parser().parse_args(["--key", "password:a", "ls", "s3://b/k", "--key", "password:b"])
     assert len(_secrets(args)["keys"]) == 2
+
+
+async def test_pkware_strong_encryption_is_known_before_any_get():
+    data = bytearray(zipfix.make([("a.txt", b"secret")]))
+    for signature, flags_at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        i = data.index(signature) + flags_at
+        struct.pack_into("<H", data, i, struct.unpack_from("<H", data, i)[0] | 0x41)  # encrypted, strong
+    reader = reader_with(bytes(data))
+    async with Client(reader) as client:
+        scan = await client.scan("b", "a.zip")
+        (record,) = [r async for r in scan]
+        assert record.encrypted and record.strong
+        pointer = scan.pointer(record)
+        assert type(pointer).decode(str(pointer)).layers[0].strong
+        gets = len(reader.gets())
+        for password in (None, "pw"):
+            with pytest.raises(EncryptedMember) as e:
+                await client.fetch(pointer, password=password)
+            assert not e.value.password_helps
+        assert len(reader.gets()) == gets
+        assert await client.fetch(pointer, raw=True) == b"secret"
