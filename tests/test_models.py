@@ -110,3 +110,17 @@ def test_ntfs_stream_field_is_left_out_when_empty():
     assert named.key() != NTFS_PINNED_KEY and MemberPointer.decode(str(named)) == named
     record = NtfsRecord(kind="file", record=41, seq=3, name="a.txt", size=93, path="a.txt")
     assert b"stream" not in canonical(record) and record.layer() == plain.layers[-1]
+
+
+def test_every_error_pickles_with_its_message_and_attributes():
+    import pickle
+
+    from deepfetch import errors
+
+    cases = [errors.ObjectChanged("b", "k", "e1", "e2"), errors.UnsupportedPointerVersion(9, 1),
+             errors.DiscardLimitExceeded(10, 5), errors.UnsupportedFormat("x"),
+             errors.UnsupportedCompressionMethod(98, "PPMd", extra=None),
+             errors.EncryptedMember("m", password_helps=False, extra="aes"), errors.WrongPassword("w")]
+    for e in cases:
+        back = pickle.loads(pickle.dumps(e))
+        assert type(back) is type(e) and str(back) == str(e) and vars(back) == vars(e)

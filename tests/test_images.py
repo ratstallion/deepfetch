@@ -250,3 +250,15 @@ async def test_split_set_discovery_raises_on_storage_errors_other_than_not_found
     async with Client(reader) as client:
         with pytest.raises(PermissionError):
             await client.scan("b", "d.001")
+
+
+async def test_walk_reports_partitions_it_cannot_enter():
+    reader = MemoryReader()
+    for n in range(1, 6):
+        if (IMAGES / f"mbr.E0{n}.xz").exists():
+            reader.put(xz(f"mbr.E0{n}"), key=f"disk.E0{n}")
+    skipped = []
+    async with Client(reader) as client:
+        records = [r async for _, r, _ in client.walk("b", "disk.E01", skipped=skipped)]
+    assert records and all(r.kind == "container" for r in records)  # its partitions hold filler bytes
+    assert len(skipped) == len(records) and all(isinstance(e, NotAnArchive) for _, e in skipped)

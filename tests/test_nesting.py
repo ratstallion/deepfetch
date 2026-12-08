@@ -395,10 +395,11 @@ def test_a_nameless_stream_is_walked_under_its_file_name_without_the_suffix():
     assert _decoded_name("dump.XZ") == "dump"
     assert _decoded_name(".fseventsd/0001") == "0001"
     assert _decoded_name("x/.gz") == ".gz"
+    assert _decoded_name("c.tgz") == "c.tar"
 
 
 async def test_walk_reports_what_it_lists_and_does_not_enter():
-    from deepfetch import EncryptedMember, InvalidArchive
+    from deepfetch import InvalidArchive
 
     boot = (b"\xebR\x90NTFS    " + bytes(501)).ljust(8192, b"\0")
     locked = (pathlib.Path(__file__).parent / "fixtures" / "crypto" / "nested-zc.zip").read_bytes()  # holds an encrypted inner.zip
@@ -409,4 +410,5 @@ async def test_walk_reports_what_it_lists_and_does_not_enter():
         paths = [p async for p, _, _ in client.walk("b", "a.zip", skipped=skipped)]
     assert paths == ["boot.bin", "n.zip", "n.zip/inner.zip", "ok.zip", "ok.zip/a.txt"]
     # boot.bin starts like an NTFS volume and does not mount: a reader may want to know.
-    assert [(p, type(e)) for p, e in skipped] == [("boot.bin", InvalidArchive), ("n.zip/inner.zip", EncryptedMember)]
+    # inner.zip cannot be read without its password, so it is a file; its record says encrypted.
+    assert [(p, type(e)) for p, e in skipped] == [("boot.bin", InvalidArchive)]

@@ -41,8 +41,8 @@ A pointer names one file through every layer: Image, partition, Filesystem, arch
 
 | Kind | Formats | Extra |
 | --- | --- | --- |
-| Archives | zip, 7z, tar, gzip, xz, bzip2, Zstandard, split and spanned sets, nested to any depth | `deflate64`, `zstd`, `brotli` for some methods |
-| Images | E01, Ex01, L01, Lx01, VHD, VHDX, VMDK, raw; MBR and GPT partitions | |
+| Archives | zip, 7z, tar, gzip, xz, bzip2, Zstandard, split and spanned sets, nested to any depth; EnCase L01 and Lx01 | `deflate64`, `zstd`, `brotli` for some methods |
+| Images | E01, Ex01, VHD, VHDX, VMDK, raw; MBR and GPT partitions | |
 | Filesystems | NTFS with shadow copies, APFS with snapshots, HFS+, ext2/3/4, FAT, exFAT | |
 | Encryption | ZipCrypto, WinZip AES, 7zAES, BitLocker | `aes` |
 

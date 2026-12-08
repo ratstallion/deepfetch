@@ -253,9 +253,17 @@ class Client:
         A BitLocker volume that `keys` does not unlock is listed and not entered.
 
         Pass a list as `skipped` to learn what was listed and not entered: walk
-        appends (path, error) for each record that looked like an Archive, Image or
-        Filesystem but raised, such as a partition with no Filesystem deepfetch reads
-        (NotAnArchive) or an encrypted volume (EncryptedMember)."""
+        appends (path, error) for each partition or volume, and each file whose first
+        bytes name a format, whose scan raised. Examples: a partition with no
+        Filesystem deepfetch reads (NotAnArchive), an encrypted volume
+        (EncryptedMember), a file that starts like an NTFS volume and does not mount
+        (InvalidArchive). A file whose own bytes cannot be read, such as an encrypted
+        zip Member with no password, is listed and not reported: its record's
+        `encrypted` says so, and its fetch raises.
+
+        A bare compressed stream stores no name, so inside another file it is walked
+        at that file's path plus its name without the suffix (`a.txt.gz/a.txt`). As
+        the object itself, its path is empty."""
         keys = _keys(keys)
         scan = await self.scan(bucket, key, password=password, keys=keys, deleted=deleted)
         async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
@@ -269,16 +277,22 @@ class Client:
         async def inside(record: Record, pointer: MemberPointer) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
-            try:
-                if record.kind == "file" and nested and record.size != 0:
-                    if detect_format(await self.fetch(pointer, first=2048, password=password, keys=keys)) is None:
-                        return None
-                elif record.kind != "container":
+            if record.kind == "file" and nested and record.size != 0:
+                try:
+                    head = await self.fetch(pointer, first=2048, password=password, keys=keys)
+                except ObjectChanged:
+                    raise
+                except DeepfetchError:  # a file whose bytes cannot be read is listed as a file, not reported
                     return None
+                if detect_format(head) is None:
+                    return None
+            elif record.kind != "container":
+                return None
+            try:
                 return await _primed(await self.scan_member(pointer, password=password, keys=keys, deleted=deleted))
             except ObjectChanged:
                 raise
-            except DeepfetchError as e:  # a file that only starts like an Archive is just a file
+            except DeepfetchError as e:  # NotAnArchive on a file: its first bytes only looked like an Archive
                 return None if isinstance(e, NotAnArchive) and record.kind == "file" else e
 
         pending: deque[tuple[str, Record, MemberPointer, asyncio.Future]] = deque()
@@ -511,8 +525,8 @@ class Client:
             return media
         if zip_error is not None and not isinstance(zip_error, NotZip):
             raise zip_error
-        raise NotAnArchive("no format deepfetch reads: not an archive (zip, 7z, tar, gzip, xz, bzip2, zstd), "
-                           "an Image (E01, Ex01, L01, VHD, VHDX, VMDK, partition table), BitLocker, or a "
+        raise NotAnArchive("no format deepfetch reads: not an archive (zip, 7z, tar, gzip, xz, bzip2, zstd, L01), "
+                           "an Image (E01, Ex01, VHD, VHDX, VMDK, partition table), BitLocker, or a "
                            "Filesystem (NTFS, APFS, HFS+, ext, FAT, exFAT)")
 
     async def _scan_media(self, root, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
@@ -1153,8 +1167,11 @@ def _decoded_name(parent: str) -> str:
     without the compression suffix, as gunzip names it, or the whole name if it
     has none. `logs/a.txt.gz` holds `logs/a.txt.gz/a.txt`."""
     name = parent.rpartition("/")[2]
+    lower = name.lower()
+    if lower.endswith(".tgz") and len(name) > 4:
+        return name[:-4] + ".tar"
     for suffix in (".gz", ".xz", ".bz2", ".zst"):
-        if name.lower().endswith(suffix) and len(name) > len(suffix):
+        if lower.endswith(suffix) and len(name) > len(suffix):
             return name[: -len(suffix)]
     return name
 
@@ -1182,8 +1199,8 @@ async def _each(records) -> AsyncIterator[Record]:
 async def _primed(scan: Scan) -> Scan:
     """The same Scan with its first record already read. Most scans mount on the
     first read, so a file whose first bytes only look like a format (a copy of an
-    NTFS boot sector) fails here, where a walk lists it as a plain file, and not
-    partway through the walk."""
+    NTFS boot sector) fails here, where walk catches it, and not partway through
+    the walk."""
     records = aiter(scan)
     try:
         first = await anext(records)

@@ -7,9 +7,9 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 ## 1.4.1 - 2026-12-08
 
 ### Added
-- `walk(..., skipped=[])` collects `(path, error)` for each record walk lists and cannot enter, such as an encrypted Archive or a partition with no Filesystem deepfetch reads. `deepfetch ls` prints them to stderr.
+- `walk(..., skipped=[])` collects `(path, error)` for each partition, volume or Archive walk lists and cannot enter, such as a partition with no Filesystem deepfetch reads or an encrypted volume. `deepfetch ls` prints them to stderr.
 - `EncryptedMember.password_helps` and `EncryptedMember.extra`, so a worker can tell a missing password from encryption deepfetch does not open and from a missing extra.
-- The CLI takes `--password` (or `DEEPFETCH_PASSWORD`) and `--key KIND:VALUE` for BitLocker. `--local`, `--password` and `--key` work before or after the command.
+- The CLI takes `--password` (or `DEEPFETCH_PASSWORD`) and `--key KIND:VALUE` for BitLocker. `--local`, `--password` and `--key` work before or after the command. A bad `--key` never echoes its value.
 - `SevenZipRecord.encrypted`.
 - `BdeLayer`, `L01Layer`, `L01Record`, `VssLayer`, `VssRecord` and `Layer` are exported from `deepfetch`.
 - [AGENTS.md](AGENTS.md), the API on one page, and [docs/formats.md](docs/formats.md), what each format reads and does not.
@@ -19,7 +19,9 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - A zero time in a zip's NTFS extra field, which 7-Zip writes for a time it did not keep, is left out instead of read as 1601-01-01.
 - `walk` lists the decoded bytes of a bare compressed stream inside another file at the file's path plus its name without the suffix (`a.txt.gz/a.txt`), not at the file's own path again.
 - The `NotAnArchive` message lists every format deepfetch reads.
-- The example worker retries `ShortRead` and stops on `ObjectChanged`, as the guide says.
+- Every deepfetch error survives pickling with its message and attributes, so it crosses a process pool. `ObjectChanged`, `UnsupportedPointerVersion` and `DiscardLimitExceeded` failed to unpickle before.
+- The CLI reports obstore's storage errors, such as access denied, as an error line, not a traceback.
+- The example worker retries `ShortRead` once and stops on `ObjectChanged`, as the guide says.
 - The guide documents the error tree, the storage exceptions of each reader, obstore's retries, the environment variables, the CLI options, and that every 7z fetch of an encrypted Member needs `password=`. README links work on PyPI.
 
 ## 1.4.0 - 2026-12-08

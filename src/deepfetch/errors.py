@@ -11,6 +11,18 @@ from __future__ import annotations
 class DeepfetchError(Exception):
     """Base class for every error deepfetch raises."""
 
+    def __reduce__(self):
+        # Rebuilt without calling __init__, whose arguments differ per subclass, so an
+        # error crosses a process pool with its message and attributes intact.
+        return _rebuild, (type(self), self.args, self.__dict__)
+
+
+def _rebuild(cls: type[DeepfetchError], args: tuple, state: dict) -> DeepfetchError:
+    error = Exception.__new__(cls)
+    error.args = args
+    error.__dict__.update(state)
+    return error
+
 
 # Pointer and Manifest input
 
