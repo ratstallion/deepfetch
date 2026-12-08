@@ -941,17 +941,15 @@ class _Indexing:
             checked = CheckedDecoder(lambda: decoder, None, None)  # checks the stream ends whole
         else:
             checked = CheckedDecoder(lambda: decoder, None, None, limit=end)
-        done = 0
         stored_end = d.stored.size if d.stored.size is not None else 1 << 62
         async for chunk in d.stored.read(0, stored_end):
             for piece in checked.feed(chunk):
-                while done < len(decoder.found):
-                    cp = decoder.found[done]
+                for cp in decoder.found:
                     at, n, crc = await self._index.add(cp.window)
                     self._seeks.append(Seek(bucket=self._bucket, key=self._key, at=at, n=n, crc=crc,
                                             cin=cp.cin, uout=cp.uout))
                     self._uouts.append(cp.uout)
-                    done += 1
+                decoder.found.clear()  # the index holds the windows now: 32 KiB each
                 yield piece
         checked.finish()
 

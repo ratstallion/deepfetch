@@ -2,7 +2,9 @@
 
 `import deepfetch.ewf` and `from deepfetch import ewf` give the module now at
 `deepfetch.images.ewf`. It is the same module object, so a patch through the old
-name reaches the code that runs. `deepfetch/__init__.py` installs the finder.
+name reaches the code that runs. The one exception: `PARALLEL_MIN`, `PIECE` and
+`PARALLEL` moved from `deepfetch.zip` to `deepfetch.parts`, and only a patch
+there takes effect. `deepfetch/__init__.py` installs the finder.
 """
 
 from __future__ import annotations
@@ -40,6 +42,14 @@ class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         # The module ran when it was imported at its new path. Give it back its own
         # spec, which its relative imports resolve from.
         module.__spec__ = module.__spec__.loader_state
+
+
+def package_getattr(name: str):
+    """`deepfetch.<old name>` as an attribute, as 1.4.1 gave it once client.py had
+    imported the module."""
+    if name in MOVED:
+        return importlib.import_module(f"deepfetch.{name}")
+    raise AttributeError(f"module 'deepfetch' has no attribute {name!r}")
 
 
 def install() -> None:

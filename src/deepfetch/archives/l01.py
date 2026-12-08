@@ -1,7 +1,7 @@
 """Logical evidence files: the file entries of an L01 (EWF) or Lx01 (EWF2).
 
 EnCase writes the collected files end to end as the media of an EWF container,
-which `deepfetch.ewf` reads, and lists them in a file list: the `ltree` section of
+which `deepfetch.images.ewf` reads, and lists them in a file list: the `ltree` section of
 an L01 or section type 0x20 of an Lx01, both UTF-16 text in the last segment. The
 text holds categories (`rec`, `perm`, `srce`, `sub`, `entry`). Each is a line of
 tab-separated tags and a tree of entries, every entry two lines: `<type>\\t<child

@@ -193,6 +193,14 @@ async def test_checkpoints_let_deep_reads_skip_the_start(tmp_path, monkeypatch, 
     if checkpoint.libz() is None:
         pytest.skip("no loadable libz (Windows)")
     monkeypatch.setattr(checkpoint, "SPACING", 64 << 10)
+    decoders = []
+
+    class Recorded(checkpoint.CheckpointDecoder):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            decoders.append(self)
+
+    monkeypatch.setattr(checkpoint, "CheckpointDecoder", Recorded)
     members = {f"m{i}.bin": _mixed(150_000, i) for i in range(12)}
     tar = tar_of(members)
     (tmp_path / "b").mkdir()
@@ -209,6 +217,8 @@ async def test_checkpoints_let_deep_reads_skip_the_start(tmp_path, monkeypatch, 
         records = [r async for r in scan]
         ptrs = {r.name: scan.pointer(r) for r in records}
         assert sum(r.seek is not None for r in records) >= 6
+        # Each 32 KiB window leaves memory once the index holds it.
+        assert decoders and all(len(d.found) <= 1 for d in decoders)
     async with Client(reader) as client:
         # 1.6 MB into the stream, yet a 200 KB discard limit is enough from a checkpoint.
         assert await client.fetch(ptrs["m11.bin"], discard_limit=200_000) == members["m11.bin"]

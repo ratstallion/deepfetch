@@ -25,7 +25,7 @@ Both versions share EwfContainer, which learns the version from the signature.
 
 A logical evidence file (L01, or Lx01 on EWF2) is the same container whose media
 is the collected files laid end to end. Its file list, the `ltree` section (L01)
-or section type 0x20 (Lx01), is UTF-16 text that `deepfetch.l01` reads; the scan
+or section type 0x20 (Lx01), is UTF-16 text that `deepfetch.archives.l01` reads; the scan
 here only finds it and takes the media size from its `rec` category.
 """
 
@@ -57,7 +57,8 @@ TABLE_HEADER = 24
 # so following the chain costs one request per section.
 _PEEK = DESCRIPTOR + VOLUME
 _SCAN_CONCURRENCY = 16  # segments scanned at once
-_TABLE_BYTES = 64 << 20  # most bytes of cached table entries per Image
+_TABLE_BYTES = 64 << 20  # most bytes of cached tables per Image
+_TABLE_OVERHEAD = 256  # about the bytes a cached table holds besides its entries
 _AHEAD = 3  # runs a read loads ahead of the one it yields
 _MAX_RUN = 8 << 20  # largest coalesced chunk read, and most media bytes one run decodes
 # A loaded chunk's stored size holds its flags in the top three bits.
@@ -143,7 +144,7 @@ class ChunkTable:
 
     @property
     def nbytes(self) -> int:
-        return 4 * len(self.entries)
+        return _TABLE_OVERHEAD + 4 * len(self.entries)
 
     def entry(self, k: int) -> tuple[int, int]:
         """(Parts offset, stored size with _COMPRESSED) of the table's chunk k. The
@@ -179,7 +180,7 @@ class ChunkTable2:
 
     @property
     def nbytes(self) -> int:
-        return len(self.raw)
+        return _TABLE_OVERHEAD + len(self.raw)
 
     def entry(self, k: int) -> tuple[int, int]:
         t = self.info

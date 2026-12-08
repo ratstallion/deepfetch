@@ -1,6 +1,8 @@
 """The format table and the module paths from before 1.4.2."""
 
 import importlib
+import struct
+import subprocess
 import sys
 import typing
 
@@ -27,3 +29,22 @@ def test_old_module_paths_load_the_moved_module(old, monkeypatch):
     assert getattr(deepfetch, old) is module  # what `from deepfetch import ewf` reads
     # The module keeps its own spec: relative imports inside it resolve from its new package.
     assert module.__spec__.name == f"deepfetch.{MOVED[old]}.{old}"
+
+
+def test_old_module_names_are_attributes_after_a_plain_import():
+    # A fresh interpreter: in this one, other tests have imported the old paths already.
+    code = "import deepfetch; print(deepfetch.zip.Parts.__module__, deepfetch.decode.Decoder.__module__)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.split() == ["deepfetch.parts", "deepfetch.codecs.decode"]
+    with pytest.raises(AttributeError):
+        deepfetch.no_such_module
+
+
+def test_a_zip_head_that_also_reads_as_a_partition_table_names_another_format():
+    head = bytearray(512)
+    head[:4] = b"PK\x03\x04"
+    head[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x07, b"\0\0\0", 2048, 1000)
+    head[510:512] = b"\x55\xaa"
+    assert formats.detect_format(bytes(head)) == "zip"
+    assert formats.other_format(bytes(head))  # as in 1.4.1: zip is not trusted alone
+    assert not formats.other_format(b"PK\x03\x04" + bytes(508))

@@ -160,9 +160,10 @@ def detect_format(head: bytes) -> str | None:
 
 
 def other_format(head: bytes) -> bool:
-    """Whether a parent's first 512 bytes name a format other than zip. HFS+ and
-    ext, known only past byte 1024, are checked apart."""
-    return detect_format(head[:512]) not in (None, "zip")
+    """Whether the first bytes also name a format other than zip, even when they
+    start with a zip signature. HFS+ and ext, known only past byte 1024, are
+    checked apart."""
+    return any(f.detect is not None and f.name not in ("zip", "hfs", "ext") and f.detect(head) for f in FORMATS)
 
 
 def mount(layer: Layer, parent: ByteSource, client, keys: tuple = ()):

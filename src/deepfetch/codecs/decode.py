@@ -392,7 +392,7 @@ _EXTRAS: dict[int, tuple[str, Callable[[], object]]] = {
     20: ("zstd", _zstd_module),
     93: ("zstd", _zstd_module),
     34: ("brotli", _brotli_module),
-    AES: ("aes", lambda: __import__("cryptography.hazmat.primitives.ciphers")),  # WinZip AES (deepfetch.crypto)
+    AES: ("aes", lambda: __import__("cryptography.hazmat.primitives.ciphers")),  # WinZip AES (deepfetch.codecs.crypto)
 }
 _available: dict[int, bool] = {}
 

@@ -646,7 +646,9 @@ class ZipMemberSource:
                 self._data = data
                 return
             if tail_get or (data is None and len(buf) < 30):
-                raise self._short(lho, pos if data is None else data + end, pos - lho)
+                if data is None:  # where the data starts, as far as the header bytes here tell
+                    data = lho + 30 + (sum(struct.unpack_from("<HH", buf, 26)) if len(buf) >= 30 else 0)
+                raise self._short(lho, data + end, pos - lho)
             # The header ran longer than 30 + hint + SLACK: read what is left in one GET.
             if data is None:
                 n, m = struct.unpack_from("<HH", buf, 26)
