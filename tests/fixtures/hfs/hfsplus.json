@@ -1,0 +1,74 @@
+{
+ "source": "https://raw.githubusercontent.com/log2timeline/dfvfs/4699b0cb7b5804e4176530b88b66af2e12b5f07f/test_data/hfsplus.raw",
+ "source_sha256": "03cfaa73e1bc61ee19d285252ae6919afc9990506ad1c2919249d1e11d289b08",
+ "entries": [
+  {
+   "path": ".fseventsd",
+   "kind": "dir",
+   "size": 0
+  },
+  {
+   "path": ".fseventsd/00000000171494cb",
+   "kind": "file",
+   "size": 161,
+   "sha256": "f668578232ceb08dba9f9f3e091565fc8cc11cec63e450f3b850e04c453c51dd"
+  },
+  {
+   "path": ".fseventsd/00000000171494cc",
+   "kind": "file",
+   "size": 72,
+   "sha256": "96ab3370de0590836a68157441daec7ba58caabb4f2d2f954059e085ec5b975e"
+  },
+  {
+   "path": ".fseventsd/fseventsd-uuid",
+   "kind": "file",
+   "size": 36,
+   "sha256": "4a3a8010129b8b03eaf0a57b2947dea402e69e8e718e7bde36f5e4204df547ff"
+  },
+  {
+   "path": ".HFS+ Private Directory Data\r",
+   "kind": "dir",
+   "size": 0
+  },
+  {
+   "path": "a_directory",
+   "kind": "dir",
+   "size": 0
+  },
+  {
+   "path": "a_directory/a_file",
+   "kind": "file",
+   "size": 53,
+   "sha256": "4a49638d0e1055fd9e4c17fef7fdf4d6ccf892b6d9c2f64164203c4bfb0ec92d"
+  },
+  {
+   "path": "a_directory/a_resourcefork",
+   "kind": "file",
+   "size": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "path": "a_directory/another_file",
+   "kind": "file",
+   "size": 22,
+   "sha256": "c7fbc0e821c0871805a99584c6a384533909f68a6bbe9a2a687d28d9f3b10c16"
+  },
+  {
+   "path": "a_link",
+   "kind": "link",
+   "size": 24,
+   "link": "a_directory/another_file"
+  },
+  {
+   "path": "passwords.txt",
+   "kind": "file",
+   "size": 116,
+   "sha256": "02a2a6af2f1ecf4720d7d49d640f0d0a269a7ec733e41973bdd34f09dad0e252"
+  },
+  {
+   "path": "␀␀␀␀HFS+ Private Data",
+   "kind": "dir",
+   "size": 0
+  }
+ ]
+}
