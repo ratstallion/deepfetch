@@ -40,6 +40,16 @@ async def test_zip_extra_fields_give_utc_times_owner_and_attributes():
     assert (c.mtime, c.attrib, c.uid) == ("2020-02-29T23:59:58", 0x01, None)
 
 
+async def test_zip_ntfs_extra_leaves_out_zero_times():
+    """7-Zip writes zero for an access or creation time it did not keep."""
+    info = zipfile.ZipInfo("a.txt", date_time=(2020, 2, 29, 23, 59, 58))
+    info.extra = struct.pack("<HHIHHQQQ", 0x000A, 32, 0, 1, 24, FT, 0, 0)
+    reader = MemoryReader()
+    _, it = await scan_zip(reader, (reader.put(make([(info, b"x")])),))
+    (a,) = [r async for r in it]
+    assert (a.mtime, a.atime, a.btime) == ("2022-06-18T04:26:40Z", None, None)
+
+
 async def test_tar_pax_times_keep_their_fraction_and_owner_fields():
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tf:

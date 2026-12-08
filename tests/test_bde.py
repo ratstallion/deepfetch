@@ -84,8 +84,9 @@ async def test_partial_reads():
 async def test_locked_wrong_key_and_mismatch():
     data = volume("bde_aes128")
     info = await read_info(BytesSource(data))
-    with pytest.raises(EncryptedMember, match="keys="):
+    with pytest.raises(EncryptedMember, match="keys=") as e:
         await read(BdeContainer(BytesSource(data)), layer(info), 0, 1)
+    assert (e.value.password_helps, e.value.extra) == (True, None)
     with pytest.raises(WrongPassword):
         await read(BdeContainer(BytesSource(data), (VolumeKey.password("nope"),)), layer(info), 0, 1)
     # A recovery password where the volume has no recovery protector, and an FVEK
@@ -139,8 +140,9 @@ async def test_raw_fvek():
 async def test_without_cryptography(monkeypatch):
     s, lay = await _clear()
     monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.ciphers", None)
-    with pytest.raises(EncryptedMember, match=r"deepfetch\[aes\]"):
+    with pytest.raises(EncryptedMember, match=r"deepfetch\[aes\]") as e:
         await read(BdeContainer(BytesSource(s.image)), lay, 0, 1)
+    assert e.value.extra == "aes"
 
 
 def _edit(image: bytes, edits) -> bytes:

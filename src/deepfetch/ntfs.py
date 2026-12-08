@@ -789,7 +789,7 @@ def _check_decodable(vol: _Volume, data: _Stream, name: str) -> None:
     """EncryptedMember for an EFS stream, UnsupportedCompressionMethod for an LZNT1
     compression unit deepfetch does not decode. Neither reads data."""
     if data.flags & _ENCRYPTED:
-        raise EncryptedMember(f"NTFS file {name!r} is encrypted (EFS)")
+        raise EncryptedMember(f"NTFS file {name!r} is encrypted (EFS)", password_helps=False)
     # Only the flag: ntfs-3g also gives sparse files a compression unit.
     if data.flags & _COMPRESSED and data.resident is None:
         unit = vol.cluster << data.cunit

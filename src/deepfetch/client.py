@@ -233,7 +233,9 @@ class Client:
 
     async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool = True, concurrency: int = 16,
                    password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
-                   deleted: bool = False, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+                   deleted: bool = False, snapshots: bool = False,
+                   skipped: list[tuple[str, DeepfetchError]] | None = None,
+                   ) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
         """Every record of an object and of what it holds, as (path, record, pointer).
         The path joins each level's record path with `/`, such as
         `partition2/Users/a/b.zip/c.txt`. A record that holds more comes before the
@@ -248,17 +250,23 @@ class Client:
         volume's Volume Shadow Copy snapshots follow its files, each followed by its
         own files, at the path `@GMT-YYYY.MM.DD-HH.MM.SS` beside the volume's files.
         An APFS volume's snapshots follow the same way, at `@` and the snapshot name.
-        A BitLocker volume that `keys` does not unlock is listed and not entered."""
+        A BitLocker volume that `keys` does not unlock is listed and not entered.
+
+        Pass a list as `skipped` to learn what was listed and not entered: walk
+        appends (path, error) for each record that looked like an Archive, Image or
+        Filesystem but raised, such as a partition with no Filesystem deepfetch reads
+        (NotAnArchive) or an encrypted volume (EncryptedMember)."""
         keys = _keys(keys)
         scan = await self.scan(bucket, key, password=password, keys=keys, deleted=deleted)
         async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
-                                                  snapshots)) as items:
+                                                  snapshots, skipped)) as items:
             async for item in items:
                 yield item
 
-    async def _walk(self, scan: Scan, base: str, nested: bool, concurrency: int,
-                    password, keys: tuple, deleted: bool, snapshots: bool = False) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
-        async def inside(record: Record, pointer: MemberPointer) -> Scan | None:
+    async def _walk(self, scan: Scan, base: str, nested: bool, concurrency: int, password, keys: tuple,
+                    deleted: bool, snapshots: bool, skipped: list | None,
+                    ) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+        async def inside(record: Record, pointer: MemberPointer) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
             try:
@@ -270,24 +278,25 @@ class Client:
                 return await _primed(await self.scan_member(pointer, password=password, keys=keys, deleted=deleted))
             except ObjectChanged:
                 raise
-            except DeepfetchError:
-                return None
+            except DeepfetchError as e:  # a file that only starts like an Archive is just a file
+                return None if isinstance(e, NotAnArchive) and record.kind == "file" else e
 
         pending: deque[tuple[str, Record, MemberPointer, asyncio.Future]] = deque()
         try:
             async with scan:
                 async for record in scan:
                     pointer = scan.pointer(record)
-                    path = f"{base}/{record.path}" if base and record.path else base or record.path
+                    name = record.path or (_decoded_name(base) if base else "")
+                    path = f"{base}/{name}" if base and name else base or name
                     pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer))))
                     while len(pending) >= concurrency:
                         async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                                      password, keys, deleted, snapshots)) as items:
+                                                                      password, keys, deleted, snapshots, skipped)) as items:
                             async for item in items:
                                 yield item
             while pending:
                 async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                              password, keys, deleted, snapshots)) as items:
+                                                              password, keys, deleted, snapshots, skipped)) as items:
                     async for item in items:
                         yield item
             if snapshots and _has_snapshots(scan.header):
@@ -295,11 +304,13 @@ class Client:
                     snaps = await _primed(await self._snapshot_scan(scan.header, password, keys))
                 except ObjectChanged:
                     raise
-                except DeepfetchError:
+                except DeepfetchError as e:
                     snaps = None
+                    if skipped is not None:
+                        skipped.append((f"{base}/@" if base else "@", e))
                 if snaps is not None:
                     async with contextlib.aclosing(self._walk(snaps, base, nested, concurrency, password, keys,
-                                                              deleted, snapshots)) as items:
+                                                              deleted, snapshots, skipped)) as items:
                         async for item in items:
                             yield item
         finally:
@@ -308,13 +319,16 @@ class Client:
             await asyncio.gather(*(task for *_, task in pending), return_exceptions=True)
 
     async def _walk_one(self, item, nested: bool, concurrency: int, password, keys: tuple, deleted: bool,
-                        snapshots: bool):
+                        snapshots: bool, skipped: list | None):
         path, record, pointer, task = item
         inner = await task
         yield path, record, pointer
-        if inner is not None:
+        if isinstance(inner, DeepfetchError):
+            if skipped is not None:
+                skipped.append((path, inner))
+        elif inner is not None:
             async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, keys, deleted,
-                                                      snapshots)) as subs:
+                                                      snapshots, skipped)) as subs:
                 async for sub in subs:
                     yield sub
 
@@ -497,8 +511,9 @@ class Client:
             return media
         if zip_error is not None and not isinstance(zip_error, NotZip):
             raise zip_error
-        raise NotAnArchive("no format deepfetch reads: not a zip, 7z, gzip, tar, EWF, NTFS, FAT, ext or "
-                           "partition table")
+        raise NotAnArchive("no format deepfetch reads: not an archive (zip, 7z, tar, gzip, xz, bzip2, zstd), "
+                           "an Image (E01, Ex01, L01, VHD, VHDX, VMDK, partition table), BitLocker, or a "
+                           "Filesystem (NTFS, APFS, HFS+, ext, FAT, exFAT)")
 
     async def _scan_media(self, root, parent: ByteSource, head: bytes, prefix: tuple[Layer, ...], chunk_size: int,
                           header, sb: bytes | None = None, concurrency: int = 4,
@@ -1131,6 +1146,17 @@ def _is_ext_head(ahead: bytes) -> bool:
     from .ext import is_ext
 
     return len(ahead) >= SB_OFFSET + 1024 and is_ext(ahead[SB_OFFSET : SB_OFFSET + 1024])
+
+
+def _decoded_name(parent: str) -> str:
+    """The walk name of a compressed stream that stores no name: its file's name
+    without the compression suffix, as gunzip names it, or the whole name if it
+    has none. `logs/a.txt.gz` holds `logs/a.txt.gz/a.txt`."""
+    name = parent.rpartition("/")[2]
+    for suffix in (".gz", ".xz", ".bz2", ".zst"):
+        if name.lower().endswith(suffix) and len(name) > len(suffix):
+            return name[: -len(suffix)]
+    return name
 
 
 def _is_tar(block: bytes) -> bool:

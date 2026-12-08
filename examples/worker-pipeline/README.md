@@ -21,7 +21,7 @@ Each file has one doc in `deepfetch_example.files`:
 | `source_key`, `path`, `paths` | The object the file came from, and its path inside it, joined across nesting levels. A hard-linked file is one doc: `path` is the first name seen and `paths` holds every name |
 | `size`, `fetched_size`, `sha256`, `type` | From the scan record and the fetch |
 | `meta` | The file's metadata from the scan record, `record.meta()`: every time the format stores (`mtime`, `atime`, `ctime`, `btime`, and NTFS's `fn_` times) as exact ISO 8601 strings, plus `mode`, `uid`, `gid`, `uname`, `gname` and `attrib` where the format has them |
-| `status` | `FETCHED`, `BATCHED`, `VERIFIED`, `UNREADABLE` or `VERIFY_FAILED`, with `error` holding the deepfetch exception when one was raised |
+| `status` | `FETCHED`, `BATCHED`, `VERIFIED`, `UNREADABLE`, `CHANGED` (the object was replaced after its scan, also set as `changed` on the source) or `VERIFY_FAILED`, with `error` holding the deepfetch exception when one was raised. A `ShortRead` is retried by dramatiq |
 | `fetched_by`, `verified_by`, `fetch_count` | Which container did each stage, and how many times the fetch ran |
 
 `pointer`, `member_key` and `meta` come from deepfetch. For an E01 or Ex01, the scan worker also stores the Image's own facts (`scan.header.image`: the MD5 and SHA-1 the imager stored, case number, examiner, acquisition date and so on) on the source's doc in `deepfetch_example.sources`. Everything else is this example's own bookkeeping.

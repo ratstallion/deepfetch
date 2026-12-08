@@ -205,8 +205,9 @@ async def test_metadata_that_is_not_utf16_raises():
 
 @pytest.mark.parametrize("kwargs", [dict(section_flags=2), dict(extra=[(KEYS, b"\x10" * 32)])])
 async def test_encrypted_ex01_raises(kwargs):
-    with pytest.raises(EncryptedMember, match="encrypted"):
+    with pytest.raises(EncryptedMember, match="encrypted") as e:
         await scan_bytes(build(ZEROS, **kwargs))
+    assert not e.value.password_helps
 
 
 async def test_logical_evidence_file_without_a_file_list_raises():

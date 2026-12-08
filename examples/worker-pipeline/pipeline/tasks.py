@@ -106,8 +106,9 @@ def scan_object(source_key: str):
 def scan_member(source_key: str, path: str, pointer: str, size: int | None = None, meta: dict | None = None):
     try:
         n = dispatch(client().scan_member(pointer), source_key, path)
-    except errors.ObjectChanged:
-        raise
+    except errors.ObjectChanged as e:
+        changed(source_key, e)  # retrying the same pointer cannot help
+        return
     except errors.DeepfetchError as e:
         # NotAnArchive: a partition with no Filesystem deepfetch reads, or a file whose
         # first bytes only looked like an Archive. Anything else (encrypted, corrupt) is
@@ -166,11 +167,23 @@ def fetch_file(source_key: str, path: str, pointer: str, size: int | None, meta:
             scan_member.send(source_key, path, pointer, size, meta)  # back here, probed, if it does not open
             return
         fields |= {"status": "FETCHED", "type": guess(head), "sha256": digest, "fetched_size": n}
+    except errors.ShortRead:
+        raise  # storage returned fewer bytes than asked: dramatiq retries the message
+    except errors.ObjectChanged as e:
+        changed(source_key, e)
+        fields |= {"status": "CHANGED", "error": f"{type(e).__name__}: {e}"}
     except errors.DeepfetchError as e:
         fields |= {"status": "UNREADABLE", "error": f"{type(e).__name__}: {e}"}
     upsert(MemberPointer.decode(pointer).key(), fields)
     if fields["status"] == "FETCHED":
         request_batches(source_key)
+
+
+def changed(source_key: str, error: errors.ObjectChanged) -> None:
+    """Mark a source whose object was replaced after its scan. Its pointers no
+    longer fit, so the fix is a new scan of the object, not a retry."""
+    db().sources.update_one({"_id": source_key}, {"$set": {"changed": str(error)}}, upsert=True)
+    print(f"[{HOST}] {source_key} changed since its scan; scan it again", flush=True)
 
 
 def request_batches(source_key: str) -> None:

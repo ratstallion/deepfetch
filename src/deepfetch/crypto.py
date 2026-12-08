@@ -75,7 +75,8 @@ def _local_flags(header: bytes) -> tuple[int, int]:
     EncryptedMember for PKWARE strong encryption (bit 6)."""
     flags, dtime = struct.unpack_from("<H2xH", header, 6)
     if flags & 0x40:
-        raise EncryptedMember("Member uses PKWARE strong encryption, which deepfetch does not decrypt; raw fetch still works")
+        raise EncryptedMember("Member uses PKWARE strong encryption, which deepfetch does not decrypt; raw fetch still works",
+                              password_helps=False)
     return flags, dtime
 
 

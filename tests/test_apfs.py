@@ -230,8 +230,9 @@ async def test_encrypted_sealed_and_missing_volumes():
     c = ApfsContainer(BytesSource(data))
     vols = {v.name: v async for v in c.scan()}
     file = ApfsLayer(inode=16, created=F.T0 + 16000, name="x", size=1)
-    with pytest.raises(EncryptedMember):
+    with pytest.raises(EncryptedMember) as e:
         await volume_records(c, vols["Locked"].volume)
+    assert not e.value.password_helps
     with pytest.raises(EncryptedMember):
         await read(c, vols["Locked"].volume, file)
     with pytest.raises(InvalidArchive, match="sealed"):

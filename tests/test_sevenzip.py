@@ -157,7 +157,9 @@ async def test_encrypted_member_raises_before_any_get():
     reader = load("aes.7z")
     async with Client(reader) as client:
         scan, records = await scan_all(client, "aes.7z")
-        p = scan.pointer(next(r for r in records if r.name == "tree/a.txt"))
+        record = next(r for r in records if r.name == "tree/a.txt")
+        assert record.encrypted
+        p = scan.pointer(record)
         reader.calls.clear()
         with pytest.raises(EncryptedMember):
             await client.fetch(p)

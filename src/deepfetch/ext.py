@@ -769,7 +769,7 @@ class ExtFile:
             # Holes read as zeros, so a hostile size would stream zeros without end.
             raise CorruptData(f"ext file {layer.name!r} claims {size} bytes, past the largest ext file")
         if ino.flags & _ENCRYPT_FL and not self._stored:
-            raise EncryptedMember(f"ext file {layer.name!r} is encrypted (fscrypt)")
+            raise EncryptedMember(f"ext file {layer.name!r} is encrypted (fscrypt)", password_helps=False)
         return ino
 
     async def read(self, start: int, end: int, *, seek: Seek | None = None,

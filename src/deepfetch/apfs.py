@@ -499,7 +499,8 @@ class ApfsVolume:
                 self._mounted = await self._mount()
         info = self._mounted.info
         if info.encrypted:
-            raise EncryptedMember(f"APFS volume {info.name!r} is encrypted, which deepfetch does not read yet")
+            raise EncryptedMember(f"APFS volume {info.name!r} is encrypted, which deepfetch does not read yet",
+                                  password_helps=False)
         if info.sealed:
             raise InvalidArchive(f"APFS volume {info.name!r} is sealed (a signed system volume), which deepfetch "
                                  "does not read")

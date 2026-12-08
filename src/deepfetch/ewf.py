@@ -363,7 +363,8 @@ async def _scan_segment2(parts: Parts, n: int, seg_start: int, seg_size: int, he
         if desc_size != DESCRIPTOR2 or 0 < prev < HEADER2 or start > pos or size > pos - start:
             raise InvalidArchive(f"Ex01 segment {n + 1}: section descriptor at {pos} is not consistent")
         if flags & 2 or kind == _KEYS:
-            raise EncryptedMember(f"Ex01 segment {n + 1} is encrypted by EnCase, which deepfetch does not read")
+            raise EncryptedMember(f"Ex01 segment {n + 1} is encrypted by EnCase, which deepfetch does not read",
+                                  password_helps=False)
         if last != (kind in (_NEXT, _DONE)):
             raise InvalidArchive(f"Ex01 segment {n + 1} does not end in exactly one next or done section")
         if kind == _DEVICE and device is None or kind == _CASE and case is None:
