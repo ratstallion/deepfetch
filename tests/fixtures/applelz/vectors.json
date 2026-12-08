@@ -1,0 +1,157 @@
+{
+ "binary-64k.lzfse": {
+  "codec": "lzfse",
+  "sha256": "5d8ab5b733f643a3676b41b5a8c416cc6fca9e71128594d5edf67c0e5de59d0c",
+  "size": 65536
+ },
+ "binary-64k.lzvn": {
+  "codec": "lzvn",
+  "sha256": "5d8ab5b733f643a3676b41b5a8c416cc6fca9e71128594d5edf67c0e5de59d0c",
+  "size": 65536
+ },
+ "binary-64k.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "5d8ab5b733f643a3676b41b5a8c416cc6fca9e71128594d5edf67c0e5de59d0c",
+  "size": 65536
+ },
+ "libzbitmap-001.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "8c929efb5fd28b5b82385b67b408f5e775a4756d7cc6373eebddb8668343ad40",
+  "size": 43
+ },
+ "libzbitmap-002.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "ef56118ff333a8bfeffc346c4987a1a178762570b3eb1d704a2c1e9b3a877561",
+  "size": 160
+ },
+ "libzbitmap-003.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "c2a9473f981296bd77c1bbedd61062ed36d517bc8a5131769202b2331d41637d",
+  "size": 160
+ },
+ "libzbitmap-004.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "70330110469f5b57ab962780de197d8185e0df729b6d865361b5e0817d0df79e",
+  "size": 159
+ },
+ "libzbitmap-005.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "1b67b7b723bf48462765948e468678354dd9592c6d25ef6a37970201f65566c6",
+  "size": 176
+ },
+ "libzbitmap-006.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "859175752b6b4f7a2a34e16c9f2eeccba7a6efa0845e10340eddebcc2d23e203",
+  "size": 286
+ },
+ "libzbitmap-007.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "420599508953f2793f4980a9a6fd0c44f5557fe2c8c38a41e87e9e9e15a6e9c9",
+  "size": 12838
+ },
+ "libzbitmap-008.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "d30948b527e3f74ba152746cdad6107709cb7c6bff47ee3cb06963027029dfc9",
+  "size": 160
+ },
+ "libzbitmap-009.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "5968c805945046c61b18688f2a24efcfbfddc40de2dba127cf6287a94cb8bffc",
+  "size": 224
+ },
+ "libzbitmap-010.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "47806f030e3dfe114ee55a6b741dab6d286a9514e046f98e745d731bc5eb776e",
+  "size": 304
+ },
+ "libzbitmap-011.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "a6bdd9a9957787290370780ff5bcc6a05b62d8551e5dd8247ba4467cbf3db8d0",
+  "size": 496
+ },
+ "libzbitmap-012.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "3a3ed164e42500a1c5b2d0093f0a813d27dc50d038f330cc100a7e70ece2e6e4",
+  "size": 98304
+ },
+ "libzbitmap-014.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "454bb6413c632e1d63ed35335051de9cd88112f36da8db6ecdaa8349ed732fa3",
+  "size": 33656
+ },
+ "libzbitmap-015.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "bb6d2e0f0ac25051c76ae9dd9b0100508281feb004d53641b94ae5455ba8be47",
+  "size": 32798
+ },
+ "libzbitmap-016.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "e199aa1fdec02ad99866f348447cad7023a8e2865e25ca20677443ab48afc061",
+  "size": 32968
+ },
+ "libzbitmap-019.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "859175752b6b4f7a2a34e16c9f2eeccba7a6efa0845e10340eddebcc2d23e203",
+  "size": 286
+ },
+ "random-2k.lzfse": {
+  "codec": "lzfse",
+  "sha256": "c77246cd99b3e7dd45530ea9a08adc995061c00dad4eb2cd7d82ec4960683b33",
+  "size": 2048
+ },
+ "random-2k.lzvn": {
+  "codec": "lzvn",
+  "sha256": "c77246cd99b3e7dd45530ea9a08adc995061c00dad4eb2cd7d82ec4960683b33",
+  "size": 2048
+ },
+ "records-256k.lzfse": {
+  "codec": "lzfse",
+  "sha256": "6a9350c8defc40586a89d6eaf7085fbbfcb8ac422270c6dac5577f679e4f13bc",
+  "size": 262144
+ },
+ "short-200.lzfse": {
+  "codec": "lzfse",
+  "sha256": "46174b5231ac711e07035ee9340dfee29bab1b8513efc8d48cb2add33dd2281a",
+  "size": 200
+ },
+ "short-200.lzvn": {
+  "codec": "lzvn",
+  "sha256": "46174b5231ac711e07035ee9340dfee29bab1b8513efc8d48cb2add33dd2281a",
+  "size": 200
+ },
+ "text-64k-v1.lzfse": {
+  "codec": "lzfse",
+  "sha256": "4252e5375d4b7d1099aa97fe9c8505ee6c70a152f1f9c7535044f47e43736e2a",
+  "size": 65536
+ },
+ "text-64k.lzfse": {
+  "codec": "lzfse",
+  "sha256": "4252e5375d4b7d1099aa97fe9c8505ee6c70a152f1f9c7535044f47e43736e2a",
+  "size": 65536
+ },
+ "text-64k.lzvn": {
+  "codec": "lzvn",
+  "sha256": "4252e5375d4b7d1099aa97fe9c8505ee6c70a152f1f9c7535044f47e43736e2a",
+  "size": 65536
+ },
+ "tiny-5.lzfse": {
+  "codec": "lzfse",
+  "sha256": "1fae92c75977cd8c3d473d6180abe30e9bee3cb4be48b64103805b64192c6cae",
+  "size": 5
+ },
+ "zeros-64k.lzfse": {
+  "codec": "lzfse",
+  "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+  "size": 65536
+ },
+ "zeros-64k.lzvn": {
+  "codec": "lzvn",
+  "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+  "size": 65536
+ },
+ "zeros-64k.zbm": {
+  "codec": "lzbitmap",
+  "sha256": "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+  "size": 65536
+ }
+}
