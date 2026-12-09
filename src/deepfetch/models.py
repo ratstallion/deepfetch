@@ -140,8 +140,8 @@ class GzipLayer(_Layer, tag="gzip", tag_field="format", **_STRUCT):
 
 
 class StreamLayer(_Layer, tag="stream", tag_field="format", **_STRUCT):
-    """The decoded bytes of a bare compressed stream: `method` is `xz`, `bzip2` or
-    `zstd`. Like gzip, the stream has nothing to address inside it."""
+    """The decoded bytes of a bare compressed stream: `method` is `xz`, `bzip2`,
+    `zstd` or `lz4`. Like gzip, the stream has nothing to address inside it."""
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("method",)
 
@@ -636,8 +636,8 @@ class GzipRecord(FileMeta, **_STRUCT):
 
 
 class StreamRecord(FileMeta, **_STRUCT):
-    """The one Manifest line of a bare xz, bzip2 or Zstandard stream that holds no
-    tar: its decoded bytes. These formats store no name or time."""
+    """The one Manifest line of a bare xz, bzip2, Zstandard or lz4 stream that holds
+    no tar: its decoded bytes. These formats store no name or time."""
 
     LAYER: ClassVar[type] = StreamLayer
 

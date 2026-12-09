@@ -151,7 +151,7 @@ _BY_LAYER = {f.layer: f for f in FORMATS}
 
 def detect_format(head: bytes) -> str | None:
     """The format the first bytes of a file name, for the formats a scan reads: zip,
-    7z, gzip, xz, bzip2, zstd, tar, ewf, l01 (an L01 or Lx01), vhd, vhdx, vmdk,
+    7z, gzip, xz, bzip2, zstd, lz4, tar, ewf, l01 (an L01 or Lx01), vhd, vhdx, vmdk,
     dmg (a sparseimage or an encrypted DMG), bde (a BitLocker volume), ntfs, fat,
     apfs (an APFS container), part (a partition table), hfs (HFS+ or HFSX) or ext.
     None for none. Pass at least the first 2 KiB: HFS+ and ext are known by their
