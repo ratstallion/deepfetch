@@ -3,7 +3,7 @@
 Read single files out of large archives and forensic disk images in S3 or S3-compatible storage, without downloading them. One scan lists every file with its metadata and a pointer. Any worker then fetches one file from its pointer alone, usually with one ranged GET.
 
 ```
-pip install "deepfetch[aes,brotli,deflate64,zstd]"
+pip install "deepfetch[aes,brotli,deflate64,lz4,ppmd,zstd]"
 ```
 
 Python 3.11+. MIT license. The extras are optional; the [guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#install) says when each is needed.
@@ -41,7 +41,7 @@ A pointer names one file through every layer: Image, partition, Filesystem, arch
 
 | Kind | Formats | Extra |
 | --- | --- | --- |
-| Archives | zip, 7z, tar, gzip, xz, bzip2, Zstandard, split and spanned sets, nested to any depth; EnCase L01 and Lx01 | `deflate64`, `zstd`, `brotli` for some methods |
+| Archives | zip, 7z, tar, gzip, xz, bzip2, Zstandard, lz4, split and spanned sets, nested to any depth; EnCase L01 and Lx01 | `deflate64`, `zstd`, `brotli`, `ppmd`, `lz4` for some methods |
 | Images | E01, Ex01, VHD, VHDX, VMDK, raw; MBR and GPT partitions | |
 | Filesystems | NTFS with shadow copies, APFS with snapshots, HFS+, ext2/3/4, FAT, exFAT | |
 | Encryption | ZipCrypto, WinZip AES, 7zAES, BitLocker | `aes` |

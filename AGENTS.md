@@ -8,7 +8,7 @@ A scan reads the index of an archive or disk image in S3 and lists every file wi
 
 ## Install
 
-`pip install "deepfetch[aes,brotli,deflate64,zstd]"`. Python 3.11+. Core dependencies: `msgspec`, `isal`, `obstore`.
+`pip install "deepfetch[aes,brotli,deflate64,lz4,ppmd,zstd]"`. Python 3.11+. Core dependencies: `msgspec`, `isal`, `obstore`.
 
 | Extra | Needed for |
 | --- | --- |
@@ -16,6 +16,8 @@ A scan reads the index of an archive or disk image in S3 and lists every file wi
 | `deflate64` | zip method 9 (LGPL `inflate64`) |
 | `zstd` | Zstandard below Python 3.14 |
 | `brotli` | zip method 34 |
+| `ppmd` | PPMd in zip (method 98) and 7z (LGPL `pyppmd`) |
+| `lz4` | `.lz4` streams, the 7z LZ4 coder |
 
 ## Concepts
 
