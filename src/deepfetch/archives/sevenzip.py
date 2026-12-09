@@ -1041,7 +1041,8 @@ class _Bcj2Folder:
                 _give(dec, k, first)
             pos = 0
             while pos < end:
-                out = await asyncio.to_thread(dec.decode, min(self.STEP, end - pos))
+                # decode may write a converted branch's 4 bytes past its limit.
+                out = await asyncio.to_thread(dec.decode, min(self.STEP - 4, end - pos))
                 if out and pos + len(out) > start:
                     yield out[max(start - pos, 0) : end - pos]
                 pos += len(out)

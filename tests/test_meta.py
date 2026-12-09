@@ -4,6 +4,7 @@ import io
 import struct
 import tarfile
 import zipfile
+from pathlib import Path
 
 from bytesource import BytesSource
 from ntfsfix import CL, MFT_LCN, RS, nonres, record, resident, runs, volume
@@ -187,3 +188,13 @@ async def test_pax_owner_ids_that_are_not_ascii_digits_fall_back_to_the_header()
 def test_ext_nanoseconds_past_a_second_are_dropped():
     extra = struct.pack("<HHIIIiI", 0, 0, 0, (999_999_999 + 1) << 2, 0, 0, 0)
     assert ext_meta(_meta_bytes(_inode(16, extra)), 0o100644)["mtime"] == "1970-01-01T00:00:30Z"
+
+
+def test_docs_hold_no_control_characters():
+    """A backslash escape in a script that writes docs can leave a control byte,
+    such as a backspace for `\b`."""
+    root = Path(__file__).parent.parent
+    for doc in [*root.glob("*.md"), *(root / "docs").rglob("*.md"), *(root / "tests" / "fixtures").glob("*.md")]:
+        text = doc.read_text(encoding="utf-8")
+        bad = [c for c in set(text) if ord(c) < 32 and c not in "\t\r\n"]
+        assert not bad, (doc.name, bad)

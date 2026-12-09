@@ -10,10 +10,11 @@ from __future__ import annotations
 import struct
 
 from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
-from .decode import DecoderFactory
+from .decode import MAX_WINDOW, DecoderFactory
 
-# The largest PPMd model a decoder allocates: the zip header's own maximum.
-MAX_MEMORY = 256 << 20
+# The largest PPMd model a decoder allocates, as for an LZMA dictionary: pyppmd
+# commits the whole model when the decoder is made. 7-Zip writes at most 64 MiB.
+MAX_MEMORY = MAX_WINDOW
 
 _PPMD7_METHOD = 0x030401
 
@@ -59,7 +60,8 @@ class _Ppmd:
 class ZipPpmd:
     """Zip PPMd (method 98): the 2-byte header gives the order (low 4 bits, plus 1),
     the model size in MiB (next 8 bits, plus 1) and the restore method (top 4 bits),
-    then pyppmd.Ppmd8Decoder decodes the rest. Restore method 2 raises CorruptData.
+    then pyppmd.Ppmd8Decoder decodes the rest. Restore method 2 and a model over
+    MAX_MEMORY raise CorruptData.
 
     `size`, when given, stops the output there, as 7-Zip's decoder does: a writer
     may leave out the end mark."""
@@ -79,6 +81,8 @@ class ZipPpmd:
             if order < 2 or restore > 1:
                 raise CorruptData(f"zip PPMd header has order {order} and restore method {restore}; "
                                   "only orders 2 to 16 and restore methods 0 and 1 decode")
+            if mem << 20 > MAX_MEMORY:
+                raise CorruptData(f"zip PPMd model of {mem} MiB is over MAX_MEMORY ({MAX_MEMORY})")
             import pyppmd
 
             self._d = _Ppmd(pyppmd.Ppmd8Decoder(order, mem << 20, restore_method=restore), self._size)
