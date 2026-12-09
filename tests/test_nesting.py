@@ -403,6 +403,7 @@ def test_a_nameless_stream_is_walked_under_its_file_name_without_the_suffix():
 
     assert _decoded_name("logs/a.txt.gz") == "a.txt"
     assert _decoded_name("dump.XZ") == "dump"
+    assert _decoded_name("trace.lz4") == "trace"
     assert _decoded_name(".fseventsd/0001") == "0001"
     assert _decoded_name("x/.gz") == ".gz"
     assert _decoded_name("c.tgz") == "c.tar"
