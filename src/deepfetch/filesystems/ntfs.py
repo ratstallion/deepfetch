@@ -22,6 +22,7 @@ import bisect
 import struct
 from typing import AsyncIterator, NamedTuple
 
+from ..codecs import native
 from ..errors import (CorruptData, EncryptedMember, InvalidArchive, MemberMismatch,
                      UnsupportedCompressionMethod)
 from ..models import NtfsLayer, NtfsRecord, Seek
@@ -288,28 +289,40 @@ _LZNT1_SHIFT = [_lznt1_split(o) for o in range(_LZNT1_CHUNK + 1)]
 _LZNT1_MASK = [(1 << s) - 1 for s in _LZNT1_SHIFT]
 
 
+def _lznt1_runs(flags: int) -> tuple[int, ...]:
+    """A flag byte's 8 tokens, low bit first, as runs: n > 0 is n literals, 0 is
+    one back reference."""
+    runs, n = [], 0
+    for bit in range(8):
+        if flags >> bit & 1:
+            runs += [n, 0] if n else [0]
+            n = 0
+        else:
+            n += 1
+    return tuple(runs + [n] if n else runs)
+
+
+_LZNT1_RUNS = [_lznt1_runs(f) for f in range(256)]
+
+
 def _lznt1_chunk(src: bytes) -> bytearray:
     """One compressed LZNT1 chunk: groups of a flag byte and 8 tokens, each a
     literal byte or a 2-byte back reference whose split between displacement
-    and length depends on how far into the chunk the output is. A flag byte of 0
-    is 8 literals, copied at once; a reference copies only the bytes it needs."""
+    and length depends on how far into the chunk the output is. Each run of
+    literals is copied at once; a reference copies only the bytes it needs."""
     out = bytearray()
     p, n = 0, len(src)
-    shifts, masks = _LZNT1_SHIFT, _LZNT1_MASK
+    shifts, masks, runs = _LZNT1_SHIFT, _LZNT1_MASK, _LZNT1_RUNS
     while p < n:
         flags = src[p]
         p += 1
-        if not flags:
-            out += src[p : p + 8]
-            p += 8
-            continue
-        for bit in range(8):
+        for run in runs[flags]:
+            if run:
+                out += src[p : p + run]  # a group cut short by the chunk's end copies what is there
+                p += run
+                continue
             if p >= n:
                 break
-            if not flags >> bit & 1:
-                out.append(src[p])
-                p += 1
-                continue
             if p + 2 > n:
                 raise CorruptData("LZNT1 back reference is cut short")
             token = src[p] | src[p + 1] << 8
@@ -331,9 +344,12 @@ def _lznt1_chunk(src: bytes) -> bytearray:
 
 def lznt1_decompress(src: bytes, limit: int) -> bytes:
     """Decompress an LZNT1 stream of 4 KiB chunks to at most `limit` bytes. A
-    chunk that decodes short is zero-filled to 4 KiB, as Windows does."""
+    chunk that decodes short is zero-filled to 4 KiB, as Windows does. With
+    `deepfetch[ntfs]`, libfwnt decodes each chunk, and this module's decoder
+    decides any chunk libfwnt fails on."""
     out = bytearray()
     p = 0
+    fast = native.fwnt() is not None
     while p + 2 <= len(src) and len(out) < limit:
         header = src[p] | src[p + 1] << 8
         p += 2
@@ -345,7 +361,8 @@ def lznt1_decompress(src: bytes, limit: int) -> bytes:
         chunk = src[p : p + size]
         p += size
         if header & 0x8000:
-            out += _lznt1_chunk(chunk)
+            plain = native.lznt1_chunk(src[p - size - 2 : p]) if fast else None
+            out += _lznt1_chunk(chunk) if plain is None else plain
             out += bytes(-len(out) % _LZNT1_CHUNK)
         elif size == _LZNT1_CHUNK:
             out += chunk

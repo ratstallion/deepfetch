@@ -18,6 +18,12 @@ Sources, under `<root>/src/`:
   disk.E01 ...      EnCase 6 E01, deflate fast, 32 KiB chunks, of an MBR disk
                     holding one NTFS partition
   fs.apfs           an APFS container with one volume, from tests/apfsfix.py
+
+Decoder-heavy sources, where every fetch runs one of deepfetch's own decoders:
+  fs-lznt1.ntfs     a bare NTFS volume, every file LZNT1-compressed by ntfs-3g
+  fs-wof.ntfs       a bare NTFS volume, every file WOF XPRESS4K (wimlib's encoder)
+  fs-lzfse.apfs     APFS, every file decmpfs LZFSE (Apple's reference encoder)
+  fs.ext4           ext4 with metadata_csum (CRC-32C on every inode and extent block)
 """
 
 from __future__ import annotations
@@ -185,20 +191,144 @@ def build_apfs(root: Path) -> None:
     print(f"apfs: {(src / 'fs.apfs').stat().st_size / 1e9:.2f} GB", flush=True)
 
 
+# Decoder-heavy sources: each file passes through one of deepfetch's own decoders.
+
+def _ntfs_volume(root: Path, name: str, fill, mount_opts: str) -> None:
+    """A bare NTFS volume (4 KiB clusters) at src/<name>, filled by `fill(mnt)`
+    through an ntfs-3g mount with `mount_opts`."""
+    src = root / "src"
+    if (src / name).exists():
+        return
+    total = json.loads((root / "tree.json").read_text())["bytes"]
+    vol = src / f"{name}.part"
+    mnt = root / f"{name}-mnt"
+    mnt.mkdir(exist_ok=True)
+    sh(f"truncate -s {(int(total * 1.15) + (512 << 20)) // (1 << 20) * (1 << 20)} {vol}")
+    sh(f"mkntfs -q -F -Q -c 4096 -L bench {vol}")
+    sh(f"ntfs-3g -o {mount_opts} {vol} {mnt}")
+    try:
+        fill(mnt)
+    finally:
+        sh(f"umount {mnt}")
+    os.replace(vol, src / name)
+    print(f"{name}: {(src / name).stat().st_size / 1e9:.2f} GB", flush=True)
+
+
+def build_ntfs_lznt1(root: Path) -> None:
+    """fs-lznt1.ntfs: the tree in a compressed NTFS folder, so ntfs-3g writes every
+    file as LZNT1 in 64 KiB compression units. A unit that does not shrink is stored."""
+    def fill(mnt: Path) -> None:
+        sh(f"mkdir {mnt}/c && setfattr -n system.ntfs_attrib_be -v 0x00000810 {mnt}/c")
+        sh(f"cp -r {root / 'tree'}/. {mnt}/c/")
+
+    _ntfs_volume(root, "fs-lznt1.ntfs", fill, "compression")
+
+
+def build_ntfs_wof(root: Path) -> None:
+    """fs-wof.ntfs: every file WOF-compressed with XPRESS4K, Windows' default for
+    CompactOS. wimlib's XPRESS compressor writes the chunks (through ctypes, as
+    tests/fixtures/wof/make_wof.py does); ntfs-3g writes the sparse $DATA, the
+    WofCompressedData stream and the reparse point."""
+    import ctypes
+    import struct
+
+    wim = ctypes.CDLL("libwim.so.15")
+    wim.wimlib_compress.restype = ctypes.c_size_t
+    wim.wimlib_compress.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
+    comp = ctypes.c_void_p()
+    assert wim.wimlib_create_compressor(1, 4096, 0, ctypes.byref(comp)) == 0  # XPRESS, 4 KiB chunks
+    reparse = struct.pack("<IHHIIII", 0x80000017, 16, 0, 1, 2, 1, 0)  # WOF, file provider, XPRESS4K
+
+    def stream(data: bytes) -> bytes:
+        chunks = []
+        for i in range(0, len(data), 4096):
+            raw = data[i : i + 4096]
+            out = ctypes.create_string_buffer(len(raw))
+            n = wim.wimlib_compress(raw, len(raw), out, len(raw) - 1, comp)
+            chunks.append(out.raw[:n] if n else raw)
+        offs = [0]
+        for c in chunks[:-1]:
+            offs.append(offs[-1] + len(c))
+        return struct.pack(f"<{len(offs) - 1}I", *offs[1:]) + b"".join(chunks)
+
+    def fill(mnt: Path) -> None:
+        tree = root / "tree"
+        for p in sorted(tree.rglob("*")):
+            dest = mnt / p.relative_to(tree)
+            if p.is_dir():
+                dest.mkdir(exist_ok=True)
+                continue
+            data = p.read_bytes()
+            with open(dest, "wb"):
+                pass
+            os.truncate(dest, len(data))
+            with open(f"{dest}:WofCompressedData", "wb") as f:
+                f.write(stream(data))
+            os.setxattr(dest, "system.ntfs_reparse_data", reparse)
+
+    _ntfs_volume(root, "fs-wof.ntfs", fill, "streams_interface=windows")
+
+
+def build_apfs_lzfse(root: Path) -> None:
+    """fs-lzfse.apfs: every file decmpfs type 12, LZFSE chunks of 64 KiB in the
+    resource fork, encoded by Apple's reference encoder (the lzfse package). A chunk
+    that does not shrink is stored behind the 0xFF marker, as Apple does."""
+    import struct
+
+    import lzfse
+    from apfsfix import ApfsImage
+
+    src, tree = root / "src", root / "tree"
+    if (src / "fs-lzfse.apfs").exists():
+        return
+    img = ApfsImage()
+    vol = img.volume("Data", role=0x40)
+    for p in sorted(tree.rglob("*")):
+        rel = p.relative_to(tree).as_posix()
+        if p.is_dir():
+            vol.mkdir(rel)
+            continue
+        data = p.read_bytes()
+        chunks = []
+        for i in range(0, len(data), 1 << 16):
+            raw = data[i : i + (1 << 16)]
+            c = lzfse.compress(raw)
+            chunks.append(c if len(c) < len(raw) else b"\xff" + raw)
+        offs = [4 * (len(chunks) + 1)]
+        for c in chunks:
+            offs.append(offs[-1] + len(c))
+        fork = struct.pack(f"<{len(offs)}I", *offs) + b"".join(chunks)
+        vol.compressed(rel, 12, len(data), fork=fork, fork_inline=False)
+    (src / "fs-lzfse.apfs.part").write_bytes(img.build())
+    os.replace(src / "fs-lzfse.apfs.part", src / "fs-lzfse.apfs")
+    print(f"apfs-lzfse: {(src / 'fs-lzfse.apfs').stat().st_size / 1e9:.2f} GB", flush=True)
+
+
+def build_ext4(root: Path) -> None:
+    """fs.ext4: mke2fs -d of the tree, with metadata_csum, so every inode and extent
+    block a fetch reads is checked with CRC-32C."""
+    src = root / "src"
+    if (src / "fs.ext4").exists():
+        return
+    total = json.loads((root / "tree.json").read_text())["bytes"]
+    size = (int(total * 1.15) + (512 << 20)) // (1 << 20)
+    sh(f"mke2fs -q -F -t ext4 -b 4096 -I 256 -O metadata_csum,64bit,^has_journal -d {root / 'tree'} "
+       f"{src}/fs.ext4.part {size}M")
+    os.replace(src / "fs.ext4.part", src / "fs.ext4")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path)
     ap.add_argument("--files", type=int, default=24_000)
-    ap.add_argument("--only", nargs="*", choices=("archives", "e01", "apfs"), default=("archives", "e01", "apfs"))
+    steps = {"archives": build_archives, "e01": build_e01, "apfs": build_apfs, "ntfs-lznt1": build_ntfs_lznt1,
+             "ntfs-wof": build_ntfs_wof, "apfs-lzfse": build_apfs_lzfse, "ext4": build_ext4}
+    ap.add_argument("--only", nargs="*", choices=tuple(steps), default=tuple(steps))
     args = ap.parse_args()
     args.root.mkdir(parents=True, exist_ok=True)
     build_tree(args.root, args.files)
-    if "archives" in args.only:
-        build_archives(args.root)
-    if "e01" in args.only:
-        build_e01(args.root)
-    if "apfs" in args.only:
-        build_apfs(args.root)
+    for name in args.only:
+        steps[name](args.root)
     for p in sorted((args.root / "src").iterdir()):
         print(f"{p.name}\t{p.stat().st_size}", file=sys.stderr)
 

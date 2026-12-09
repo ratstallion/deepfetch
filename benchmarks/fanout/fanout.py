@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import cProfile
+import importlib.util
 import io
 import json
 import multiprocessing
@@ -49,6 +50,11 @@ FORMATS = {
     "7z": ("fs.7z", {}),
     "tar.xz": ("fs.tar.xz", {}),
     "tar.gz": ("fs.tar.gz", {}),
+    # decoder-heavy: every fetch runs one of deepfetch's own decoders
+    "ntfs-lznt1": ("fs-lznt1.ntfs", {}),
+    "ntfs-wof": ("fs-wof.ntfs", {}),
+    "apfs-lzfse": ("fs-lzfse.apfs", {}),
+    "ext4": ("fs.ext4", {}),
 }
 TREE_FILE = re.compile(r"(^|/)d\d{3}/s\d{2}/f\d{7}_[0-9a-f]{8}\.dat$")
 RUSTFS = dict(endpoint=os.environ.get("FANOUT_S3", "http://df-rustfs:9000"), access_key_id="deepfetch",
@@ -408,6 +414,8 @@ def save(args, kind: str, res: dict) -> None:
     path = ROOT / "results" / f"{kind}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     res["at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    res["label"] = args.label
+    res["extras"] = [m for m in ("pyfwnt", "lzfse", "google_crc32c") if importlib.util.find_spec(m)]
     with open(path, "a") as f:
         f.write(json.dumps(res) + "\n")
     print(json.dumps(res, indent=1))
@@ -431,6 +439,7 @@ def main() -> None:
     ap.add_argument("--warmup", type=int, default=50)
     ap.add_argument("--n", type=int, default=300, help="probe and profile: fetches measured")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--label", default="", help="a note saved with the results")
     args = ap.parse_args()
     {"pointers": cmd_pointers, "run": cmd_run, "probe": cmd_probe, "profile": cmd_profile,
      "upload": cmd_upload}[args.command](args)

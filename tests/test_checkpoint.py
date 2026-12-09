@@ -5,6 +5,7 @@ import struct
 import zlib
 
 import pytest
+from isal.igzip_lib import IsalError
 
 from deepfetch.codecs.checkpoint import WINDOW, CheckpointDecoder, IndexWriter, libz, read_window, restore_decoder
 from deepfetch.errors import CorruptData
@@ -91,7 +92,7 @@ def test_restore_without_the_window_fails():
     data = (b"repeat me " * 10_000)
     raw, [(cin, _, _)] = synced(data, [50_000])
     d = restore_decoder(b"", gzip=False)
-    with pytest.raises(zlib.error):
+    with pytest.raises(IsalError):  # isal's inflate, which CheckedDecoder turns into CorruptData
         d.decompress(raw[cin:], 1 << 20)
 
 
