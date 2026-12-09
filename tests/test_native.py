@@ -8,12 +8,14 @@ import base64
 import gzip
 import hashlib
 import json
+import types
+import warnings
 from pathlib import Path
 
 import pytest
 
 from deepfetch.codecs import applelz, native
-from deepfetch.errors import CorruptData
+from deepfetch.errors import CorruptData, ExtraUnavailableWarning
 from deepfetch.filesystems import wof
 from deepfetch.filesystems.ntfs import lznt1_decompress
 
@@ -148,3 +150,40 @@ def test_libfwnt_value_errors_fall_back():
     chunk = lz[: 2 + ((lz[0] | lz[1] << 8) & 0xFFF) + 1]
     native.lznt1_chunk(bytearray(chunk))  # bytes or None, never an exception
     assert native.xpress_huffman(b"\0" * 300, -1) is None
+
+
+def test_an_extra_that_is_not_installed_is_silent(monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "pyfwnt", None)  # import raises ModuleNotFoundError
+    monkeypatch.setattr(native, "_fwnt", None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert native.fwnt() is None
+
+
+def test_an_installed_extra_without_its_decoder_warns_once(monkeypatch):
+    """An lzfse build that exports no C decoder (Windows, or a future release) falls
+    back to pure Python and says so, once per process."""
+    monkeypatch.setitem(__import__("sys").modules, "lzfse", types.ModuleType("lzfse"))
+    monkeypatch.setattr(native.ctypes, "CDLL", lambda path: types.SimpleNamespace())
+    monkeypatch.setattr(native, "_lzfse", None)
+    src = (FIXTURES / "applelz" / "text-64k.lzvn").read_bytes()
+    size = VECTORS["text-64k.lzvn"]["size"]
+    with pytest.warns(ExtraUnavailableWarning, match=r"deepfetch\[lzfse\].*pure Python"):
+        out = applelz.lzvn_decompress(src, size)
+    assert len(out) == size
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert applelz.lzvn_decompress(src, size) == out
+
+
+def test_a_broken_extra_can_be_made_an_error(monkeypatch):
+    def broken(name):
+        raise ImportError("undefined symbol")
+
+    monkeypatch.setattr(native.importlib, "import_module", broken)
+    monkeypatch.setattr(native, "_fwnt", None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ExtraUnavailableWarning)
+        with pytest.raises(ExtraUnavailableWarning, match=r"deepfetch\[ntfs\].*undefined symbol"):
+            native.fwnt()
+    assert native.fwnt() is None  # raised once; the pure decoders run after

@@ -1,6 +1,6 @@
 # Fan-out benchmark
 
-Measures the main way deepfetch is used: one source is scanned once, and each file's pointer goes to a pool of worker processes that fetch it. The floor is 1,000 files/s at 100 workers on every format. Every release must pass it.
+Measures the main way deepfetch is used: one source is scanned once, and each file's pointer goes to a pool of worker processes that fetch it. The floor is 1,000 files/s at 100 workers on every format. Every release must pass it, and no format may fall below its number in the last release.
 
 ## What it models
 
@@ -25,6 +25,8 @@ Measures the main way deepfetch is used: one source is scanned once, and each fi
 | `ext4` | `mke2fs -d` with metadata_csum: CRC-32C on every inode and extent block |
 
 The last four are decoder-heavy: every fetch runs one of deepfetch's own decoders. The image installs the decoder extras (`libfwnt-python`, `lzfse`) in `/opt/extras`, on `PYTHONPATH`. To measure pure Python, run with `-e PYTHONPATH=/repo/src:/repo/tests:/repo/benchmarks/fanout`. `--label` saves a note with each result, and each result lists the extras it could import.
+
+The gate runs the decoder-heavy sources twice. With the extras, each must hold its number in the last release. In pure Python, each must reach 1,000 files/s. In 1.7, with the extras: 7,344 (`ntfs-lznt1`), 4,142 (`ntfs-wof`), 3,605 (`apfs-lzfse`), 9,433 (`ext4`); in pure Python: 4,564, 1,566, 2,158, 9,402.
 
 ## Running it
 

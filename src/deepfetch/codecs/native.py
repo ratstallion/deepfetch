@@ -9,13 +9,19 @@
 
 Each function returns None when its package is missing or the compiled decoder
 fails, and the caller then runs its pure decoder, whose result or CorruptData
-stands. Packages load on first use. Tests set `_fwnt` or `_lzfse` to False to
-force the pure path.
+stands. Packages load on first use. A package that is installed but cannot be
+used (a broken install, or an lzfse build without the C function, as on Windows)
+emits one ExtraUnavailableWarning per process; one that is not installed is
+silent. Tests set `_fwnt` or `_lzfse` to False to force the pure path.
 """
 
 from __future__ import annotations
 
 import ctypes
+import importlib
+import warnings
+
+from ..errors import ExtraUnavailableWarning
 
 # The largest output the C LZFSE decoder is given: a UDIF chunk's limit (dmg._MAX_CHUNK);
 # decmpfs chunks are 64 KiB. The buffer is allocated before decoding, so a larger
@@ -26,15 +32,33 @@ _fwnt = None  # the pyfwnt module, False when it is not installed, None before t
 _lzfse = None  # (lzfse_decode_buffer, scratch size), False when unavailable
 
 
+def _unavailable(extra: str, reason: str, decoders: str) -> None:
+    warnings.warn(
+        f"deepfetch[{extra}] is installed but {reason}; {decoders} decode in pure Python",
+        ExtraUnavailableWarning,
+        stacklevel=3,
+    )
+
+
+def _import(name: str, extra: str, decoders: str):
+    """The module, or None: silently when it is not installed, with a warning when
+    it is installed and fails to import."""
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as e:
+        if e.name != name:
+            _unavailable(extra, f"{name} cannot be imported ({e})", decoders)
+    except ImportError as e:
+        _unavailable(extra, f"{name} cannot be imported ({e})", decoders)
+    return None
+
+
 def fwnt():
     """The pyfwnt module, or None."""
     global _fwnt
     if _fwnt is None:
-        try:
-            import pyfwnt
-        except ImportError:
-            pyfwnt = False
-        _fwnt = pyfwnt
+        _fwnt = False  # set first, so a warning raised as an error is not repeated
+        _fwnt = _import("pyfwnt", "ntfs", "LZNT1 and XPRESS Huffman") or False
     return _fwnt or None
 
 
@@ -67,18 +91,20 @@ def _load_lzfse():
     global _lzfse
     if _lzfse is None:
         _lzfse = False
+        decoders = "LZFSE and LZVN"
+        module = _import("lzfse", "lzfse", decoders)
+        if module is None:
+            return None
         try:
-            import lzfse
-
-            lib = ctypes.CDLL(lzfse.__file__)
+            lib = ctypes.CDLL(module.__file__)
             decode = lib.lzfse_decode_buffer  # AttributeError where the module exports nothing (Windows)
             lib.lzfse_decode_scratch_size.restype = ctypes.c_size_t
             lib.lzfse_decode_scratch_size.argtypes = []
             decode.restype = ctypes.c_size_t
             decode.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
             _lzfse = (decode, lib.lzfse_decode_scratch_size())
-        except (ImportError, OSError, AttributeError):
-            pass
+        except (OSError, AttributeError, TypeError) as e:  # TypeError: a module with no __file__
+            _unavailable("lzfse", f"its C decoder cannot be loaded ({e})", decoders)
     return _lzfse or None
 
 

@@ -21,6 +21,8 @@ A scan reads the index of an archive or disk image in S3 and lists every file wi
 | `ntfs` | Faster NTFS LZNT1 and CompactOS XPRESS (LGPL `libfwnt-python`); optional, pure Python without it |
 | `lzfse` | Faster LZFSE and LZVN for macOS compressed files and DMG, Linux and macOS only; optional |
 
+An installed extra that cannot be used (`lzfse` on Windows, a broken install) emits `deepfetch.ExtraUnavailableWarning` once per process; its decoders then run in pure Python.
+
 ## Concepts
 
 - Archive: zip, 7z, tar, gzip, L01. Image: E01, Ex01, VHD, VHDX, VMDK, raw. Filesystem: NTFS, APFS, HFS+, ext, FAT, exFAT. A Member is one file in any of them.

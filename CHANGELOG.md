@@ -8,6 +8,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - The extra `deepfetch[ntfs]` (libfwnt-python, LGPL-3.0-or-later) decodes NTFS LZNT1 and CompactOS XPRESS Huffman 7 to 28 times as fast. LZX stays pure Python.
 - The extra `deepfetch[lzfse]` (lzfse, MIT) decodes LZFSE and LZVN, in macOS compressed files and LZFSE DMGs, 25 to 50 times as fast, through Apple's C decoder with its output capped at the expected size. Linux and macOS; on Windows it has no effect.
 - With both extras, the fan-out benchmark at 100 workers rises from 3,678 to 7,344 files/s on NTFS with LZNT1, from 1,554 to 4,142 on CompactOS XPRESS4K, and from 2,131 to 3,605 on APFS with LZFSE.
+- `ExtraUnavailableWarning`: emitted once per process when the `ntfs` or `lzfse` extra is installed but cannot be used, for example `lzfse` on Windows, which exports no C decoder. Its decoders then run in pure Python. A warnings filter of `"error"` turns it into an exception.
 - The fan-out benchmark has four decoder-heavy sources: NTFS with LZNT1, NTFS with CompactOS XPRESS4K, APFS with LZFSE, and ext4 with metadata checksums.
 
 ### Changed
