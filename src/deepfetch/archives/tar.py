@@ -21,7 +21,7 @@ import zlib
 from typing import AsyncIterator, Callable, NamedTuple
 
 from ..errors import InvalidArchive, MemberMismatch
-from ..models import Seek, TarLayer, TarRecord
+from ..models import Restart, Seek, TarLayer, TarRecord
 from ..source import aclose as _close
 from ..source import short_read
 from ..storage.base import ByteSource
@@ -287,23 +287,27 @@ def _kind(type: bytes) -> str:
 
 
 async def scan_tar(parent: ByteSource, *, chunk_size: int = 8 << 20,
-                   seek_at: Callable[[int], Seek | None] | None = None) -> AsyncIterator[TarRecord]:
+                   seek_at: Callable[[int], Seek | None] | None = None,
+                   restart_at: Callable[[int], Restart | None] | None = None) -> AsyncIterator[TarRecord]:
     """Yield one TarRecord per Member of the tar in `parent`, in Archive order.
 
     A seekable parent is read in windows of `chunk_size` bytes, with a new read at
     each header past the window. A non-seekable parent is read straight through.
     A zero block or the end of the bytes ends the scan. `seek_at(header_offset)`
-    gives each record's `seek` when the parent is compressed."""
+    gives each record's `seek` when the parent is compressed, and
+    `restart_at(header_offset)` its `restart` when the parent is bzip2. Both take the
+    header's offset, not the data's: a fetch's first read starts at the header to
+    check `hcrc`, and a restart point past it would not serve that read."""
     reader = _Window(parent, chunk_size) if parent.seekable else _Stream(parent)
     try:
-        async for rec in _records(reader, seek_at):
+        async for rec in _records(reader, seek_at, restart_at):
             yield rec
         await reader.finish()
     finally:
         await reader.close()
 
 
-async def _records(reader, seek_at) -> AsyncIterator[TarRecord]:
+async def _records(reader, seek_at, restart_at) -> AsyncIterator[TarRecord]:
     pos = 0
     long_name = long_link = None
     pax: dict[str, str] = {}
@@ -368,7 +372,8 @@ async def _records(reader, seek_at) -> AsyncIterator[TarRecord]:
             size = 0
         yield TarRecord(
             kind=kind, name=name, offset=data, size=size, hcrc=zlib.crc32(block),
-            seek=seek_at(pos) if seek_at else None, link=link, **_meta(info, pax))
+            seek=seek_at(pos) if seek_at else None, link=link,
+            restart=restart_at(pos) if restart_at else None, **_meta(info, pax))
         pos = data + _padded(size)
         long_name = long_link = None
         pax = {}
@@ -407,7 +412,7 @@ class TarMemberSource:
     async def read(self, start: int, end: int, *, seek: Seek | None = None,
                    discard_limit: int | None = None) -> AsyncIterator[bytes]:
         """Yield the bytes in [start, min(end, size)). `seek` is ignored: the Layer's
-        own checkpoint is the one for this parent."""
+        own checkpoint or restart point is the one for this parent, passed to it as `seek`."""
         if start < 0:
             raise ValueError(f"read start {start} is negative")
         end = min(end, self.size)
@@ -421,7 +426,8 @@ class TarMemberSource:
         skip = head + (0 if self._checked else start)  # bytes before the first one to yield
         got = 0
         buf = bytearray() if head else None
-        stream = self._parent.read(lo, lo + want, seek=layer.seek, discard_limit=discard_limit)
+        point = layer.restart if layer.restart is not None else layer.seek
+        stream = self._parent.read(lo, lo + want, seek=point, discard_limit=discard_limit)
         try:
             async for chunk in stream:
                 cstart = got
