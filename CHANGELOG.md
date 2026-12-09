@@ -2,7 +2,7 @@
 
 All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): a pointer or Member key that one release writes, every later release reads and fetches (see [CONTRIBUTING.md](CONTRIBUTING.md)). Each release's full behaviour is in [docs/spec/](docs/spec/).
 
-## Unreleased
+## 1.7.0 - 2026-12-09
 
 ### Added
 - The extra `deepfetch[ntfs]` (libfwnt-python, LGPL-3.0-or-later) decodes NTFS LZNT1 and CompactOS XPRESS Huffman 7 to 28 times as fast. LZX stays pure Python.
