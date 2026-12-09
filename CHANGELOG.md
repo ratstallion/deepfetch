@@ -4,6 +4,16 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+### Added
+- The extra `deepfetch[ntfs]` (libfwnt-python, LGPL-3.0-or-later) decodes NTFS LZNT1 and CompactOS XPRESS Huffman 7 to 28 times as fast. LZX stays pure Python.
+- The extra `deepfetch[lzfse]` (lzfse, MIT) decodes LZFSE and LZVN, in macOS compressed files and LZFSE DMGs, 25 to 50 times as fast, through Apple's C decoder with its output capped at the expected size. Linux and macOS; on Windows it has no effect.
+- The fan-out benchmark has four decoder-heavy sources: NTFS with LZNT1, NTFS with CompactOS XPRESS4K, APFS with LZFSE, and ext4 with metadata checksums.
+
+### Changed
+- A fetch from a seek checkpoint inflates with isal, about 2.5 times as fast as stdlib zlib.
+- The pure-Python LZNT1 decoder copies runs of literals at once: 1.2 to 1.3 times as fast.
+- The guide's Throughput notes give Linux numbers, say which decoders run on the event loop, and describe the new extras.
+
 ### Documentation
 - The guide explains why solid archives are slow to fetch, why 7z has no checkpoints, and the ways forward. It lists every environment variable deepfetch reads.
 - formats.md lists the zstd fork's Brotli, LZ5 and Lizard coders and legacy lz4 frames as unsupported and not on the roadmap.

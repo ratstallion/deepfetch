@@ -3,7 +3,7 @@
 Read single files out of large archives and forensic disk images in S3 or S3-compatible storage, without downloading them. One scan lists every file with its metadata and a pointer. Any worker then fetches one file from its pointer alone, usually with one ranged GET.
 
 ```
-pip install "deepfetch[aes,brotli,deflate64,lz4,ppmd,zstd]"
+pip install "deepfetch[aes,brotli,deflate64,lz4,lzfse,ntfs,ppmd,zstd]"
 ```
 
 Python 3.11+. MIT license. The extras are optional; the [guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#install) says when each is needed.
@@ -43,7 +43,7 @@ A pointer names one file through every layer: Image, partition, Filesystem, arch
 | --- | --- | --- |
 | Archives | zip, 7z, tar, gzip, xz, bzip2, Zstandard, lz4, split and spanned sets, nested to any depth; EnCase L01 and Lx01 | `deflate64`, `zstd`, `brotli`, `ppmd`, `lz4` for some methods |
 | Images | E01, Ex01, VHD, VHDX, VMDK, raw; MBR and GPT partitions | |
-| Filesystems | NTFS with shadow copies, APFS with snapshots, HFS+, ext2/3/4, FAT, exFAT | |
+| Filesystems | NTFS with shadow copies, APFS with snapshots, HFS+, ext2/3/4, FAT, exFAT | `ntfs`, `lzfse` to decode compressed files faster |
 | Encryption | ZipCrypto, WinZip AES, 7zAES, BitLocker | `aes` |
 
 Every file comes with its metadata as the format stored it: all timestamps at their stored precision and zone, owner, mode and attributes. An E01's stored MD5, SHA-1 and case fields are in `scan.header.image`. The limits of each format, such as what is not decrypted, are in [docs/formats.md](https://github.com/ratstallion/deepfetch/blob/main/docs/formats.md).
