@@ -72,7 +72,7 @@ async def test_wof_read_touches_only_the_chunks_it_covers():
     before = len(src.reads)
     whole = await fetch(container, layer)
     assert got == whole[500_000:500_010]
-    assert len(src.reads) - before == 1 + 2 * 2  # 400 chunks: two batches of a table read and a chunk read
+    assert len(src.reads) - before == 3  # 400 chunks: the MFT record, one table read, one batch of chunks
 
 
 async def test_stored_read_and_the_packed_stream():
