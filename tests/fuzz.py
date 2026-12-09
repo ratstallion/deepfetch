@@ -55,6 +55,7 @@ def samples() -> dict[str, bytes]:
         "xz": lzma.compress(text),
         "7z": (F / "sevenzip" / "lzma2-solid.7z").read_bytes(),
         "7z-aes": (F / "sevenzip" / "aes.7z").read_bytes(),
+        "7z-bcj2": (F / "sevenzip" / "bcj2-x86.7z").read_bytes(),
         "E01": _xz(F / "images" / "mbr.E01.xz"),
         "ntfs": gzip.decompress((F / "ntfs" / "ntfs.img.gz").read_bytes()),
         "ext4": _xz(F / "ext" / "ext4.img.xz"),
