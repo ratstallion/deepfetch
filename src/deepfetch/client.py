@@ -902,10 +902,14 @@ class Client:
         Yields (pointer, bytes) for each pointer given, as the pointer was given, in the
         order the bytes come out: a block's Members in archive order. A Member whose own
         check fails (CRC, size, a wrong target) is yielded with its error in place of
-        bytes, and the rest go on; a storage error raises. Pointers with no block are
-        fetched one at a time, as `fetch` does. `discard_limit` caps the bytes decoded
-        and thrown away to reach the first Member of a block, and between Members;
-        `password` and `keys` are as for `fetch`."""
+        bytes, and the rest go on. When a block's decode fails, each of its Members
+        not yet yielded is yielded with that error, and the next block goes on. A
+        storage error (ObjectChanged, ShortRead, the reader's own) raises. Each
+        pointer given is yielded once per time it is given. Pointers with no block
+        are fetched as `fetch` does, up to 8 at once, and yielded as they finish,
+        after the blocks. `discard_limit` caps only the bytes decoded and thrown
+        away before a block's first Member; between Members the decode goes on
+        whatever the gap. `password` and `keys` are as for `fetch`."""
         from .batch import fetch_many
 
         if discard_limit is DEFAULT:

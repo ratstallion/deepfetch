@@ -21,6 +21,8 @@ POINTER_VERSION = 2  # the newest version this deepfetch reads; it writes 1 unle
 MANIFEST_FORMAT_VERSION = 3  # version 3 records carry FileMeta (ADR 0016)
 _STRING_PREFIX = "dfp1."
 _KEY_PREFIX = "dfk1."
+_BLOCK_PREFIX = "dfb1."
+BLOCK_GROUP = 64 << 20  # decoded bytes of a stream that one MemberPointer.block group spans
 
 _STRUCT = dict(frozen=True, forbid_unknown_fields=True, omit_defaults=True)
 
@@ -329,6 +331,7 @@ def _sevenzip_encrypted(coders: tuple[SevenZipCoder, ...], inputs: tuple[SevenZi
 
 
 SEVENZIP_AES = 0x06F10701  # the 7z method ID of 7zAES
+SEVENZIP_COPY = 0x00  # the 7z method ID of Copy
 
 
 class ExtLayer(_Layer, tag="ext", tag_field="format", **_STRUCT):
@@ -454,6 +457,44 @@ class MemberPointer(msgspec.Struct, **_STRUCT):
         if self.series is not None:
             ident["series"] = self.series.identity()
         return _KEY_PREFIX + _b64(hashlib.sha256(canonical(ident)).digest()[:16])
+
+    @property
+    def block(self) -> str | None:
+        """The solid block this Member belongs to, for `Client.fetch_many`, or None
+        for a Member best fetched alone. Equal blocks promise that one read of one
+        decoded parent, from one start, serves every Member that has the block:
+        the same source, the same Layers above, and for a 7z Member the same folder.
+        A stream with seek checkpoints or restart points splits into groups of
+        BLOCK_GROUP decoded bytes, by where each Member's own point lies, so a
+        large stream runs as several tasks.
+
+        A tar Member under a gzip, a compressed stream or a compressed zip Member
+        has a block, and so does a 7z Member of a folder that has a decoding coder.
+        Other Members read their bytes directly and have none.
+
+        The string is `dfb1.` plus unpadded base64url of the first 16 bytes of
+        SHA-256 over canonical JSON of the source identity, the Layers above in
+        full (they name exactly how the parent is decoded, password aside), the
+        7z folder's pack offset, and the group number."""
+        if not self.layers:
+            return None
+        layer, above = self.layers[-1], self.layers[:-1]
+        ident: dict = {"layers": list(above), "source": [s.identity() for s in self.source]}
+        if self.series is not None:
+            ident["series"] = self.series.identity()
+        if isinstance(layer, SevenZipLayer):
+            if layer.inputs or any(c.method != SEVENZIP_COPY for c in layer.coders):
+                ident["folder"] = layer.pack
+            else:
+                return None
+        elif isinstance(layer, TarLayer) and above and (
+                isinstance(above[-1], (GzipLayer, StreamLayer))
+                or isinstance(above[-1], ZipLayer) and above[-1].method != 0):
+            point = layer.restart or layer.seek
+            ident["group"] = point.uout // BLOCK_GROUP if point is not None else 0
+        else:
+            return None
+        return _BLOCK_PREFIX + _b64(hashlib.sha256(canonical(ident)).digest()[:16])
 
     @staticmethod
     def decode(value: str | bytes) -> MemberPointer:
