@@ -13,6 +13,7 @@ import threading
 from typing import AsyncIterator, BinaryIO, Coroutine, Iterator, Sequence, TypeVar
 
 from .client import DEFAULT, Client, Scan
+from .errors import DeepfetchError
 from .models import MemberPointer, Record
 
 T = TypeVar("T")
@@ -108,6 +109,17 @@ class SyncClient:
                password: str | bytes | None = None, keys=()) -> Iterator[bytes]:
         stream = self._client.stream(pointer, raw=raw, discard_limit=discard_limit, password=password, keys=keys)
         return self._iterate(stream, 1 << 30, PIECE_BATCH)
+
+    def fetch_many(self, pointers, *, discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+                   keys=()) -> Iterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
+        return self._iterate(self._client.fetch_many(pointers, discard_limit=discard_limit, password=password,
+                                                     keys=keys), 1)
+
+    def layout(self, pointer: MemberPointer | str) -> bytes | None:
+        return self._run(self._client.layout(pointer))
+
+    def add_layout(self, layout: bytes) -> None:
+        self._client.add_layout(layout)
 
     def _run(self, coro: Coroutine[object, object, T]) -> T:
         return asyncio.run_coroutine_threadsafe(coro, self._loop).result()
