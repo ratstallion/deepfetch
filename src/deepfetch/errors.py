@@ -145,3 +145,14 @@ class EncryptedMember(DeepfetchError):
 class WrongPassword(EncryptedMember):
     """The password does not decrypt the Member: the AES verifier or the ZipCrypto
     check byte does not match."""
+
+
+# Warnings
+
+
+class ExtraUnavailableWarning(UserWarning):
+    """An extra's package is installed but cannot be used, so the decoders it would
+    speed up run in pure Python. Fetches still return the same bytes, more slowly.
+    Emitted at most once per process per extra, at the first decode that needs it.
+    `warnings.simplefilter("error", ExtraUnavailableWarning)` turns it into an
+    exception raised from that fetch."""

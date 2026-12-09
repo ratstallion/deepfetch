@@ -21,7 +21,7 @@ pip install "deepfetch[aes,brotli,deflate64,lz4,lzfse,ntfs,ppmd,zstd]"
 | `ppmd` | PPMd in zip (method 98) and 7z, through LGPL `pyppmd` | Archives were made with 7-Zip's PPMd, often for text |
 | `zstd` | Zstandard (methods 93 and 20) below Python 3.14 | Archives come from newer zip or 7z tools |
 
-A Member whose method needs a missing extra raises `UnsupportedCompressionMethod` before any request. Its `extra` attribute names the extra to install. `lzfse` and `ntfs` only speed up decoders deepfetch has in pure Python; see Throughput under [Cost and tuning](#cost-and-tuning). Python 3.11 or later.
+A Member whose method needs a missing extra raises `UnsupportedCompressionMethod` before any request. Its `extra` attribute names the extra to install. `lzfse` and `ntfs` only speed up decoders deepfetch has in pure Python; see Throughput under [Cost and tuning](#cost-and-tuning). When one is installed but cannot be used, as `lzfse` on Windows or a broken install, deepfetch emits `ExtraUnavailableWarning` once per process and decodes in pure Python. To make that an error instead, call `warnings.simplefilter("error", deepfetch.ExtraUnavailableWarning)`: the first fetch that needs the extra raises it, and later fetches decode in pure Python. Python 3.11 or later.
 
 ## Four ideas
 
