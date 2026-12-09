@@ -19,6 +19,7 @@ Measures the main way deepfetch is used: one source is scanned once, and each fi
 | `apfs` | an APFS container with one volume, one extent per file, written by `tests/apfsfix.py` |
 | `7z` | 7-Zip LZMA2 level 5, solid |
 | `tar.xz` | `xz -6 -T1`: one block |
+| `tar.bz2` | `bzip2 -9` of the tar: 900 kB blocks, scanned with restart points |
 | `ntfs-lznt1` | a bare NTFS volume whose files ntfs-3g wrote into a compressed folder: LZNT1 in 64 KiB units |
 | `ntfs-wof` | a bare NTFS volume, every file CompactOS (WOF) XPRESS4K, chunks from wimlib's XPRESS encoder |
 | `apfs-lzfse` | APFS, every file decmpfs type 12: LZFSE chunks of 64 KiB from Apple's reference encoder |
@@ -26,7 +27,9 @@ Measures the main way deepfetch is used: one source is scanned once, and each fi
 
 The last four are decoder-heavy: every fetch runs one of deepfetch's own decoders. The image installs the decoder extras (`libfwnt-python`, `lzfse`) in `/opt/extras`, on `PYTHONPATH`. To measure pure Python, run with `-e PYTHONPATH=/repo/src:/repo/tests:/repo/benchmarks/fanout`. `--label` saves a note with each result, and each result lists the extras it could import.
 
-The gate runs the decoder-heavy sources twice. With the extras, each must hold its number in the last release. In pure Python, each must reach 1,000 files/s. In 1.7, with the extras: 7,344 (`ntfs-lznt1`), 4,142 (`ntfs-wof`), 3,605 (`apfs-lzfse`), 9,433 (`ext4`); in pure Python: 4,564, 1,566, 2,158, 9,402.
+The gate runs the decoder-heavy sources twice. With the extras, each must hold its number in the last release. In pure Python, each must reach 1,000 files/s. In 1.8, with the extras: GATE_X_LZNT1 (`ntfs-lznt1`), GATE_X_WOF (`ntfs-wof`), GATE_X_LZFSE (`apfs-lzfse`), GATE_X_EXT4 (`ext4`); in pure Python: GATE_PURE_LZNT1, GATE_PURE_WOF, GATE_PURE_LZFSE, GATE_PURE_EXT4.
+
+The solid sources (`7z`, `tar.xz`, `tar.gz`, `tar.bz2`) reach the floor only through `fetch_many`, so the gate runs them with `run --grouped`. In 1.8: GATE_G_7Z, GATE_G_XZ, GATE_G_GZ and GATE_G_BZ2 files/s.
 
 ## Running it
 
@@ -38,9 +41,9 @@ docker volume create df-fanout
 run() { docker run --rm --privileged -v df-fanout:/data -v "$PWD:/repo" deepfetch-fanout "$@"; }
 
 run python benchmarks/fanout/sources.py /data --files 24000   # 2% sample, about 41 GB in all
-for f in zip tar tar.gz+cp e01-ntfs apfs ntfs-lznt1 ntfs-wof apfs-lzfse ext4; do
+for f in zip tar tar.gz+cp e01-ntfs apfs ntfs-lznt1 ntfs-wof apfs-lzfse ext4 7z tar.xz tar.gz tar.bz2; do
   run python benchmarks/fanout/fanout.py pointers $f
-  run python benchmarks/fanout/fanout.py run $f                  # the gate: 100 workers
+  run python benchmarks/fanout/fanout.py run $f                  # the gate: 100 workers; add --grouped for the solid sources
   run python benchmarks/fanout/fanout.py probe $f                # mount cost, per-fetch breakdown
 done
 run python benchmarks/fanout/fanout.py profile zip               # cProfile of the fetch path
