@@ -56,7 +56,11 @@ class StreamContainer:
             raise InvalidPointer(f"stream Layer has method {layer.method!r}, which this deepfetch does not know")
         code, _, factory = method
         require_extra(code)
-        return DecodedSource(self.parent, factory, None, None)
+        restart = None
+        if layer.method == "bzip2" and self.parent.seekable:
+            # A tar inside starts each Member's fetch at its block (codecs.bzip2).
+            from ..codecs.bzip2 import RestartDecoder as restart
+        return DecodedSource(self.parent, factory, None, None, restart=restart)
 
     def open_stored(self, layer: StreamLayer) -> ByteSource:
         return self.parent
