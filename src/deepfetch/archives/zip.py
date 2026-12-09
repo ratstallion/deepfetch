@@ -23,7 +23,8 @@ from typing import AsyncIterator, Awaitable, Callable, Mapping
 import msgspec
 
 from ..codecs.crypto import AesSource, ZipCryptoSource
-from ..codecs.decode import AES, DecoderFactory, require_extra, resolve_decoder
+from ..codecs.decode import AES, DecoderFactory, ppmd_decoder, require_extra, resolve_decoder
+from ..codecs.ppmd import ZipPpmd
 from ..errors import DeepfetchError, EncryptedMember, InvalidArchive, MemberMismatch, NotAnArchive
 from ..models import SourceObject, ZipLayer, ZipRecord
 from ..parts import Parts
@@ -497,7 +498,7 @@ class ZipContainer:
                                   "decrypt; raw fetch still works", password_helps=False)
         if layer.encrypted or layer.method == AES:
             return self._open_encrypted(layer, password)
-        factory = resolve_decoder(layer.method, overrides=self._decoders)
+        factory = self._decoder(layer.method, layer.usize)
         if factory is None and layer.csize != layer.usize:
             raise InvalidArchive(f"Stored Member {layer.name!r} stores {layer.csize} bytes but says {layer.usize}")
         deflate = layer.method == 8 and factory is not None
@@ -511,7 +512,7 @@ class ZipContainer:
             raise EncryptedMember(f"Member {layer.name!r} is encrypted: pass password=, or raw fetch its stored bytes")
         stored = ZipMemberSource(self.parent, layer)
         if layer.method != AES:
-            factory = resolve_decoder(layer.method, overrides=self._decoders)
+            factory = self._decoder(layer.method, layer.usize)
             if factory is None and layer.csize != layer.usize + 12:  # ZipCrypto adds a 12-byte header
                 raise InvalidArchive(f"Stored Member {layer.name!r} stores {layer.csize} bytes but says {layer.usize}")
             return DecodedSource(ZipCryptoSource(stored, password, layer.crc32), factory, layer.usize, layer.crc32)
@@ -520,9 +521,22 @@ class ZipContainer:
 
         def resolve() -> tuple[DecoderFactory | None, int | None]:
             # AE-2 writes CRC 0 and relies on the authentication code.
-            return resolve_decoder(aes.method, overrides=self._decoders), layer.crc32 if aes.version == 1 else None
+            return self._decoder(aes.method, layer.usize), layer.crc32 if aes.version == 1 else None
 
         return DecodedSource(aes, None, layer.usize, None, resolve=resolve)
+
+    def _decoder(self, method: int, usize: int) -> DecoderFactory | None:
+        """The factory for `method`. The built-in PPMd decoder stops at the declared
+        size, as 7-Zip's does, since a writer may leave out the end mark. Every other
+        method, and a caller's PPMd decoder, keeps the overrun check."""
+        factory = resolve_decoder(method, overrides=self._decoders)
+        if factory is not ppmd_decoder:
+            return factory
+
+        def ppmd_decoder_sized() -> ZipPpmd:
+            return ZipPpmd(usize)
+
+        return ppmd_decoder_sized
 
     def open_stored(self, layer: ZipLayer) -> ZipMemberSource:
         """The Member's stored bytes, for raw fetch. No I/O until the first read."""
