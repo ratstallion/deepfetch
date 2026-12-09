@@ -4,8 +4,9 @@
 
 Made with 7-Zip 24.08 (x64). Each zip holds the members from `members()`, written
 with one method: 7z-deflate64.zip (-mm=Deflate64), 7z-bzip2.zip (-mm=BZip2),
-7z-lzma.zip (-mm=LZMA, end marker, flag bit 1) and 7z-lzma-noeos.zip
-(-mm=LZMA:eos=off, no end marker). 7-Zip stores members that do not shrink. The
+7z-lzma.zip (-mm=LZMA, end marker, flag bit 1), 7z-lzma-noeos.zip
+(-mm=LZMA:eos=off, no end marker) and 7z-ppmd.zip (-mm=PPMd: order 8, 16 MiB
+model, restore method 0, end mark). 7-Zip stores members that do not shrink. The
 tests rebuild the same members to compare bytes.
 """
 
@@ -21,6 +22,7 @@ METHODS = {
     "7z-bzip2.zip": "BZip2",
     "7z-lzma.zip": "LZMA",
     "7z-lzma-noeos.zip": "LZMA:eos=off",
+    "7z-ppmd.zip": "PPMd",
 }
 
 
