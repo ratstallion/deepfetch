@@ -793,7 +793,15 @@ class Client:
 
     async def _tar_records(self, parent: ByteSource, chunk_size: int, checkpoints: str | None) -> AsyncIterator[Record]:
         """scan_tar over `parent`, building a seek checkpoint index when asked and the
-        parent is a Deflate or gzip stream."""
+        parent is a Deflate or gzip stream. A bzip2 parent that can restart gives each
+        record the restart point of its block, with no index and no option."""
+        if getattr(parent, "restart", None) is not None:
+            from .codecs.bzip2 import Indexing
+
+            indexing = Indexing(parent)
+            async for record in scan_tar(indexing, chunk_size=chunk_size, restart_at=indexing.restart_at):
+                yield record
+            return
         kind = getattr(parent, "kind", None)
         if checkpoints is None or kind is None:
             async for record in scan_tar(parent, chunk_size=chunk_size):
