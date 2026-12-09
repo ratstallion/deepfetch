@@ -7,7 +7,7 @@ How to use deepfetch, from install to running it across many workers. The [READM
 Install deepfetch from PyPI, with the extras you need:
 
 ```
-pip install "deepfetch[aes,brotli,deflate64,lz4,ppmd,zstd]"
+pip install "deepfetch[aes,brotli,deflate64,lz4,lzfse,ntfs,ppmd,zstd]"
 ```
 
 | Extra | Adds | Install it when |
@@ -16,10 +16,12 @@ pip install "deepfetch[aes,brotli,deflate64,lz4,ppmd,zstd]"
 | `brotli` | Brotli zip Members (method 34) | You read Microsoft Store app packages |
 | `deflate64` | Deflate64 (method 9), through LGPL `inflate64` | Archives come from Windows Explorer, which writes Deflate64 for large files |
 | `lz4` | `.lz4` streams and the 7-Zip zstd fork's LZ4 coder, through `lz4` | You read lz4-compressed logs or tar files. There is no musllinux wheel, so Alpine builds it from source |
+| `lzfse` | Faster LZFSE and LZVN, through Apple's C decoder in `lzfse`. Linux and macOS: the Windows wheel exposes no decoder, so Windows stays pure Python | You read macOS or iOS file systems, whose system files are mostly compressed, or LZFSE DMGs |
+| `ntfs` | Faster LZNT1 and XPRESS Huffman, through LGPL `libfwnt-python` | You read Windows Images: CompactOS system files and NTFS compressed folders |
 | `ppmd` | PPMd in zip (method 98) and 7z, through LGPL `pyppmd` | Archives were made with 7-Zip's PPMd, often for text |
 | `zstd` | Zstandard (methods 93 and 20) below Python 3.14 | Archives come from newer zip or 7z tools |
 
-A Member whose method needs a missing extra raises `UnsupportedCompressionMethod` before any request. Its `extra` attribute names the extra to install. Python 3.11 or later.
+A Member whose method needs a missing extra raises `UnsupportedCompressionMethod` before any request. Its `extra` attribute names the extra to install. `lzfse` and `ntfs` only speed up decoders deepfetch has in pure Python; see Throughput under [Cost and tuning](#cost-and-tuning). Python 3.11 or later.
 
 ## Four ideas
 
@@ -301,10 +303,10 @@ Not found and denied do not get better with retries. Other storage errors are wo
 ## Cost and tuning
 
 - **Requests.** A fetch from a plain zip is one GET, up to 32 MiB. A longer range is read as 8 MiB ranges, 4 at a time, in order, because one S3 stream is far slower than several; an E01 likewise loads up to 3 runs of chunks ahead of the one it returns. The first fetch from an Image also reads its layout (one small GET per section per segment, then the needed tables), and a `Client` keeps mounted Images, so later fetches from the same Image pay only for their data. Keep one Client per process for that reason.
-- **Files inside compressed streams.** A file in a `.tar.gz`, or in a zip inside a deflated zip, can only be reached by decoding from the stream's start. deepfetch decodes and discards up to `discard_limit` bytes (64 MiB by default) and raises `DiscardLimitExceeded` past it. Set `Client(discard_limit=None)` to allow any amount, or scan with `checkpoints="s3://bucket/key.dfi"` to write an index that lets a fetch start near its file. The index holds a checkpoint every 1 MiB of decoded bytes, about 2.6% of the tar's size, so a fetch decodes on average 0.5 MiB before its file. An index written before 1.4.2, at 4 MiB, keeps working. Checkpoints cover gzip and Deflate only; [Solid archives](#solid-archives) covers the rest. Building an index needs a zlib library: the system libz on Linux and macOS, and on Windows the `zlib1.dll` that python.org Python 3.12 and later install. Other Windows builds need `DEEPFETCH_ZLIB` ([Environment variables](#environment-variables)). A fetch that uses an index needs only the standard library, on every platform.
+- **Files inside compressed streams.** A file in a `.tar.gz`, or in a zip inside a deflated zip, can only be reached by decoding from the stream's start. deepfetch decodes and discards up to `discard_limit` bytes (64 MiB by default) and raises `DiscardLimitExceeded` past it. Set `Client(discard_limit=None)` to allow any amount, or scan with `checkpoints="s3://bucket/key.dfi"` to write an index that lets a fetch start near its file. The index holds a checkpoint every 1 MiB of decoded bytes, about 2.6% of the tar's size, so a fetch decodes on average 0.5 MiB before its file. An index written before 1.4.2, at 4 MiB, keeps working. Checkpoints cover gzip and Deflate only; [Solid archives](#solid-archives) covers the rest. Building an index needs a zlib library: the system libz on Linux and macOS, and on Windows the `zlib1.dll` that python.org Python 3.12 and later install. Other Windows builds need `DEEPFETCH_ZLIB` ([Environment variables](#environment-variables)). A fetch that uses an index needs no zlib library, on every platform: it inflates with isal.
 - **Tar scans.** A tar has no index, so a scan walks its headers, and each header gives the place of the next. Reading the data between headers costs bandwidth, while hopping over it costs a round trip that must finish before the next header can be read. A scan therefore reads through every gap up to 64 MiB, with 32 windows of 4 MiB in flight, and hops only over larger Members. On a store with 20 ms per GET, an iOS file system extraction of 1 million files and about 740 GB scans in about 8 minutes.
 - **Memory.** Every decoder call produces at most 1 MiB, and scans read in `chunk_size` windows (8 MiB). A tar scan holds up to 128 MiB in flight. A scan's memory grows with the number of directories, and for ext with the number of inodes (about 70 bytes each).
-- **Throughput.** Decoding runs in worker threads, so one process with several threads decodes in parallel. The pure-Python decoders run at about 60 MB/s (NTFS LZNT1), 70 MB/s (CompactOS XPRESS) and 200 MB/s (LZX) of output, and hold the GIL.
+- **Throughput.** Stream decoders (Deflate, LZMA and the rest) run in worker threads, so one process with several threads decodes in parallel. The chunks of NTFS compression, CompactOS (WOF) and macOS compressed files decode on the client's event loop instead, so give each process its own client and run several processes. deepfetch has its own decoders for these, in pure Python. On Linux, one core decodes about 19 MB/s of LZNT1, 7 to 9 MB/s of XPRESS Huffman (CompactOS's default), 10 MB/s of LZX, 10 to 25 MB/s of LZFSE and 25 MB/s of LZVN. At 100 workers on 28 threads, a source whose every file is compressed this way reaches about 3,700 files/s with LZNT1, 1,550 with XPRESS and 2,100 with LZFSE, against 9,000 to 11,000 for zip or tar. `deepfetch[ntfs]` decodes LZNT1 and XPRESS Huffman 7 to 28 times as fast, and `deepfetch[lzfse]` LZFSE and LZVN 25 to 50 times, on Linux and macOS. They give the same bytes. On corrupt data they can differ from the pure decoders: where a pure decoder raises `CorruptData`, libfwnt's XPRESS can return bytes, since none of these formats carries a checksum. Whenever a compiled decoder fails, the pure one decides. LZX, LZBITMAP and ADC stay pure Python: libfwnt gets some LZX chunks wrong, and the others have no package.
 
 ## Solid archives
 

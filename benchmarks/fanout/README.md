@@ -19,6 +19,12 @@ Measures the main way deepfetch is used: one source is scanned once, and each fi
 | `apfs` | an APFS container with one volume, one extent per file, written by `tests/apfsfix.py` |
 | `7z` | 7-Zip LZMA2 level 5, solid |
 | `tar.xz` | `xz -6 -T1`: one block |
+| `ntfs-lznt1` | a bare NTFS volume whose files ntfs-3g wrote into a compressed folder: LZNT1 in 64 KiB units |
+| `ntfs-wof` | a bare NTFS volume, every file CompactOS (WOF) XPRESS4K, chunks from wimlib's XPRESS encoder |
+| `apfs-lzfse` | APFS, every file decmpfs type 12: LZFSE chunks of 64 KiB from Apple's reference encoder |
+| `ext4` | `mke2fs -d` with metadata_csum: CRC-32C on every inode and extent block |
+
+The last four are decoder-heavy: every fetch runs one of deepfetch's own decoders. The image installs the decoder extras (`libfwnt-python`, `lzfse`) in `/opt/extras`, on `PYTHONPATH`. To measure pure Python, run with `-e PYTHONPATH=/repo/src:/repo/tests:/repo/benchmarks/fanout`. `--label` saves a note with each result, and each result lists the extras it could import.
 
 ## Running it
 
@@ -29,8 +35,8 @@ docker build -t deepfetch-fanout benchmarks/fanout
 docker volume create df-fanout
 run() { docker run --rm --privileged -v df-fanout:/data -v "$PWD:/repo" deepfetch-fanout "$@"; }
 
-run python benchmarks/fanout/sources.py /data --files 24000   # 2% sample, about 25 GB in all
-for f in zip tar tar.gz+cp e01-ntfs apfs; do
+run python benchmarks/fanout/sources.py /data --files 24000   # 2% sample, about 41 GB in all
+for f in zip tar tar.gz+cp e01-ntfs apfs ntfs-lznt1 ntfs-wof apfs-lzfse ext4; do
   run python benchmarks/fanout/fanout.py pointers $f
   run python benchmarks/fanout/fanout.py run $f                  # the gate: 100 workers
   run python benchmarks/fanout/fanout.py probe $f                # mount cost, per-fetch breakdown

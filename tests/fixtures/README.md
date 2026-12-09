@@ -30,4 +30,4 @@ Each folder here reads as one bucket through `LocalReader("tests/fixtures")`: `w
 | APFS | `apfs/apfs.raw.xz` | |
 | HFS+ | `hfs/hfsplus.raw.xz` | |
 
-`applelz/` holds LZVN, LZFSE and LZBITMAP streams for the decoder tests, not files to scan. `branch/` holds ARM64 and RISC-V filtered streams from XZ Utils 5.8.4 (`branch/make_branch.py`) for the branch filter tests. `7z-ppmd.zip` comes from `make_compression.py` with 7-Zip 24.08: order 8, a 16 MiB model, restore method 0, with an end mark.
+`applelz/` holds LZVN, LZFSE and LZBITMAP streams for the decoder tests, not files to scan. `rtl/rtl.json.gz` holds LZNT1 and XPRESS Huffman streams that Windows' own `RtlCompressBuffer` wrote, from seeded text, x86-like and mixed inputs (`rtl/make_rtl.py`, run on Windows), for `tests/test_native.py`, which checks the pure and compiled decoders against them. `branch/` holds ARM64 and RISC-V filtered streams from XZ Utils 5.8.4 (`branch/make_branch.py`) for the branch filter tests. `7z-ppmd.zip` comes from `make_compression.py` with 7-Zip 24.08: order 8, a 16 MiB model, restore method 0, with an end mark.
