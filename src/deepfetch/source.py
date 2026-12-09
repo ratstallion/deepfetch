@@ -14,7 +14,7 @@ from typing import AsyncIterator, Awaitable, Callable
 
 from .codecs.decode import CheckedDecoder, Decoder, DecoderFactory
 from .errors import DeepfetchError, DiscardLimitExceeded, InvalidArchive, ShortRead
-from .models import Seek
+from .models import Restart, Seek
 from .storage.base import ByteSource
 
 # A read that stops before the end starts with this many stored bytes past the
@@ -33,6 +33,9 @@ HOP_SIZE = 4 << 20  # most decoded bytes one hop to a worker thread returns
 
 # Restore a decoder at a checkpoint: GET the index entry, check it, build the decoder.
 Restore = Callable[[Seek], Awaitable[Decoder]]
+
+# A decoder that starts at a restart point: stored bytes fed from Restart.cin on.
+Restarter = Callable[[Restart], Decoder]
 
 # The decoder factory and CRC-32 of bytes whose method the stored source learns on
 # its first read, as an AES Member does from its local header.
@@ -78,7 +81,8 @@ class DecodedSource:
 
     `kind` names the stream for checkpoints: "deflate" for a raw Deflate Member,
     "gzip" for a gzip stream, None when checkpoints do not apply. `restore` turns
-    a Seek into a decoder that starts at the checkpoint.
+    a Seek into a decoder that starts at the checkpoint. `restart` turns a Restart
+    passed as `seek` into a decoder that starts at that block (bzip2).
 
     `resolve`, when given, replaces `factory` and `crc32`: it returns both once
     `stored` has read its first bytes. A read from the start resolves on the first
@@ -87,7 +91,7 @@ class DecodedSource:
 
     def __init__(self, stored: ByteSource, factory: DecoderFactory | None, usize: int | None,
                  crc32: int | None, *, kind: str | None = None, restore: Restore | None = None,
-                 resolve: Resolve | None = None):
+                 resolve: Resolve | None = None, restart: Restarter | None = None):
         self.stored = stored
         self.factory = factory
         self.size = usize
@@ -96,6 +100,7 @@ class DecodedSource:
         self.seekable = factory is None and stored.seekable and resolve is None
         self._restore = restore
         self._resolve = resolve
+        self.restart = restart
 
     def _settle(self) -> None:
         """Take the factory and CRC-32 from `resolve`, once."""
@@ -104,7 +109,7 @@ class DecodedSource:
             self._resolve = None
             self.seekable = self.factory is None and self.stored.seekable
 
-    async def read(self, start: int, end: int, *, seek: Seek | None = None,
+    async def read(self, start: int, end: int, *, seek: Seek | Restart | None = None,
                    discard_limit: int | None = None) -> AsyncIterator[bytes]:
         if self.size is not None:
             end = min(end, self.size)
@@ -119,9 +124,15 @@ class DecodedSource:
             return
 
         base, cin, factory = 0, 0, self.factory
-        if start > 0 and seek is not None and self._restore is not None and seek.uout <= start:
-            decoder = await self._restore(seek)
-            base, cin, factory = seek.uout, seek.cin, lambda: decoder
+        if start > 0 and seek is not None and seek.uout <= start:
+            # Start at the checkpoint or restart point, decoding only from there to start.
+            if isinstance(seek, Restart):
+                if self.restart is not None:
+                    decoder = self.restart(seek)
+                    base, cin, factory = seek.uout, seek.cin, lambda: decoder
+            elif self._restore is not None:
+                decoder = await self._restore(seek)
+                base, cin, factory = seek.uout, seek.cin, lambda: decoder
         skip = start - base
         if discard_limit is not None and skip > discard_limit:
             raise DiscardLimitExceeded(skip, discard_limit)
