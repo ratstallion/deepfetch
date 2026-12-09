@@ -118,10 +118,23 @@ class Seek(msgspec.Struct, **_STRUCT):
     uout: int
 
 
+class Restart(msgspec.Struct, **_STRUCT):
+    """A point in a compressed stream where decoding starts with no saved state, such
+    as a bzip2 block. Its first bit is bit `bit` of stored byte `cin`, counted from
+    the most significant bit (0 to 7), and it decodes to offset `uout`. Unlike a
+    Seek it needs no index object."""
+
+    cin: int
+    uout: int
+    bit: int = 0
+
+
 class TarLayer(_Layer, tag="tar", tag_field="format", **_STRUCT):
     """Addresses one tar Member. `offset` is its first data byte in the parent's
     decoded bytes, `hcrc` the CRC-32 of the 512-byte header block right before it.
-    `seek` is the checkpoint to start from when the parent is compressed."""
+    `seek` is the checkpoint to start from when the parent is compressed, and
+    `restart` the restart point, for a parent whose stream has them (bzip2). Both
+    are left out when unset, so other pointers encode as before 1.8."""
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("offset",)
 
@@ -130,6 +143,7 @@ class TarLayer(_Layer, tag="tar", tag_field="format", **_STRUCT):
     size: int
     hcrc: int
     seek: Seek | None = None
+    restart: Restart | None = None
 
 
 class GzipLayer(_Layer, tag="gzip", tag_field="format", **_STRUCT):
@@ -608,6 +622,7 @@ class TarRecord(FileMeta, **_STRUCT):
     hcrc: int
     seek: Seek | None = None
     link: str | None = None
+    restart: Restart | None = None
 
     @property
     def path(self) -> str:
