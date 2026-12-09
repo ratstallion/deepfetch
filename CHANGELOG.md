@@ -4,7 +4,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
-## 1.6.0 - unreleased
+## 1.6.0 - 2026-12-09
 
 ### Added
 - PPMd, with the new extra `deepfetch[ppmd]` (pyppmd, LGPL-2.1-or-later): zip method 98 (PPMd variant I) and the 7z PPMd coder (variant H). A zip PPMd Member stops at its declared size, as 7-Zip's decoder does, so a stream with no end mark reads. A model over 128 MiB raises before it is allocated.
