@@ -17,6 +17,11 @@ from __future__ import annotations
 
 import ctypes
 
+# The largest output the C LZFSE decoder is given: a UDIF chunk's limit (dmg._MAX_CHUNK);
+# decmpfs chunks are 64 KiB. The buffer is allocated before decoding, so a larger
+# size, which only a hostile header gives, goes to the pure decoder, bounded by its output.
+_LZFSE_MAX = 64 << 20
+
 _fwnt = None  # the pyfwnt module, False when it is not installed, None before the first try
 _lzfse = None  # (lzfse_decode_buffer, scratch size), False when unavailable
 
@@ -41,7 +46,7 @@ def lznt1_chunk(chunk: bytes) -> bytes | None:
         return None
     try:
         return m.lznt1_decompress(chunk, 4096)
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -53,7 +58,7 @@ def xpress_huffman(src: bytes, size: int) -> bytes | None:
         return None
     try:
         out = m.lzxpress_huffman_decompress(src, size)
-    except OSError:
+    except (OSError, ValueError):
         return None
     return out if len(out) == size else None
 
@@ -81,8 +86,9 @@ def lzfse(src: bytes, size: int) -> bytes | None:
     """One LZFSE stream decoded to exactly `size` bytes; None when the C decoder is
     unavailable, fails, or decodes any other size. Its output buffer holds
     size + 1 bytes, so a stream that decodes past `size` stops there. Size 0 is
-    left to the pure decoder: the C decoder returns 0 for an error too."""
-    f = _load_lzfse() if size > 0 else None
+    left to the pure decoder, since the C decoder returns 0 for an error too, and
+    so is a size over _LZFSE_MAX."""
+    f = _load_lzfse() if 0 < size <= _LZFSE_MAX else None
     if f is None:
         return None
     decode, scratch_size = f
@@ -95,7 +101,7 @@ def lzfse(src: bytes, size: int) -> bytes | None:
 def lzvn(src: bytes, size: int) -> bytes | None:
     """One raw LZVN stream (decmpfs types 7 and 8) decoded to exactly `size` bytes,
     as `lzfse` does, framed as one LZFSE `bvxn` block and the end block."""
-    if size > 0xFFFFFFFF or len(src) > 0xFFFFFFFF:
+    if not 0 < size <= _LZFSE_MAX or len(src) > 0xFFFFFFFF:
         return None
     framed = b"bvxn" + size.to_bytes(4, "little") + len(src).to_bytes(4, "little") + bytes(src) + b"bvx$"
     return lzfse(framed, size)

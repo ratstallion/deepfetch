@@ -126,3 +126,25 @@ def test_lzfse_short_output_and_errors_fall_back():
     assert native.lzfse(src, 0) is None
     with pytest.raises(CorruptData):
         applelz.lzfse_decompress(src[:40], size)
+
+
+@pytest.mark.parametrize("kind, name, size", [(11, "text-64k.lzfse", 1 << 40), (7, "text-64k.lzvn", (1 << 32) - 2),
+                                              (11, "text-64k.lzfse", (1 << 64) - 1)])
+def test_a_hostile_inline_size_raises_without_allocating_it(kind, name, size):
+    """Review finding 1: the C path allocated a decmpfs header's size before decoding.
+    A size past 64 MiB now goes to the pure decoder, which stops at the real output."""
+    from deepfetch.filesystems.decmpfs import Decmpfs, read_inline
+
+    src = (FIXTURES / "applelz" / name).read_bytes()
+    assert native.lzfse(src, size) is None and native.lzvn(src, size) is None
+    with pytest.raises(CorruptData):
+        read_inline(Decmpfs(kind, size, src))
+
+
+@has_fwnt
+def test_libfwnt_value_errors_fall_back():
+    """Review finding 3: pyfwnt raises ValueError, not OSError, for some arguments."""
+    lz = units(next(e for e in RTL if e["codec"] == "lznt1"))[0][0]
+    chunk = lz[: 2 + ((lz[0] | lz[1] << 8) & 0xFFF) + 1]
+    native.lznt1_chunk(bytearray(chunk))  # bytes or None, never an exception
+    assert native.xpress_huffman(b"\0" * 300, -1) is None
