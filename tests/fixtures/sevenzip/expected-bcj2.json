@@ -1,0 +1,82 @@
+{
+ "bcj2-aes.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "x86",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "B8608745",
+    "Encrypted": "+",
+    "Method": "BCJ2 LZMA2:96k LZMA:96k:lc0:lp2 LZMA:96k:lc0:lp2 7zAES:19 7zAES:19 7zAES:19 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "63568",
+    "Path": "x86/a.bin",
+    "Size": "48000",
+    "sha256": "e626ef790e4cb946c139b972133799e43addbc96d8f17c0854a537b2590074e8"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "7FAE79E9",
+    "Encrypted": "+",
+    "Method": "BCJ2 LZMA2:96k LZMA:96k:lc0:lp2 LZMA:96k:lc0:lp2 7zAES:19 7zAES:19 7zAES:19 7zAES:19",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "x86/b.bin",
+    "Size": "30002",
+    "sha256": "82971ab3dde2b3565b4b237f5da2cbc27148ac913e0c020c60ada3840c69a8bd"
+   }
+  ]
+ },
+ "bcj2-x86.7z": {
+  "extracts": true,
+  "members": [
+   {
+    "Attributes": "D drwxr-xr-x",
+    "Block": "",
+    "CRC": "",
+    "Encrypted": "-",
+    "Method": "",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "0",
+    "Path": "x86",
+    "Size": "0"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "B8608745",
+    "Encrypted": "-",
+    "Method": "BCJ2 LZMA2:96k LZMA:96k:lc0:lp2 LZMA:96k:lc0:lp2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "63539",
+    "Path": "x86/a.bin",
+    "Size": "48000",
+    "sha256": "e626ef790e4cb946c139b972133799e43addbc96d8f17c0854a537b2590074e8"
+   },
+   {
+    "Attributes": "A -rw-r--r--",
+    "Block": "0",
+    "CRC": "7FAE79E9",
+    "Encrypted": "-",
+    "Method": "BCJ2 LZMA2:96k LZMA:96k:lc0:lp2 LZMA:96k:lc0:lp2",
+    "Modified": "2026-01-02 03:04:05.0000000",
+    "Packed Size": "",
+    "Path": "x86/b.bin",
+    "Size": "30002",
+    "sha256": "82971ab3dde2b3565b4b237f5da2cbc27148ac913e0c020c60ada3840c69a8bd"
+   }
+  ]
+ }
+}
