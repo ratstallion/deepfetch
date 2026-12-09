@@ -13,7 +13,8 @@ Sources, under `<root>/src/`:
   fs.zip            Info-ZIP, Deflate level 6
   fs.tar            GNU tar
   fs.tar.gz         gzip -6 of fs.tar; the scan builds its seek checkpoints
-  fs.tar.xz         xz -6 in one block (single-threaded, as `tar cJf` writes)
+  fs.tar.xz         xz -6 -T1: one block. xz 5.4 and later writes blocks by default
+  fs.tar.bz2        bzip2 -9 of fs.tar: blocks of 900 kB
   fs.7z             7-Zip LZMA2, solid
   disk.E01 ...      EnCase 6 E01, deflate fast, 32 KiB chunks, of an MBR disk
                     holding one NTFS partition
@@ -123,6 +124,7 @@ def build_archives(root: Path) -> None:
         ("fs.tar", f"tar -C {tree} -cf {src}/fs.tar ."),
         ("fs.tar.gz", f"gzip -6 -c {src}/fs.tar > {src}/fs.tar.gz.part && mv {src}/fs.tar.gz.part {src}/fs.tar.gz"),
         ("fs.tar.xz", f"xz -6 -T1 -c {src}/fs.tar > {src}/fs.tar.xz.part && mv {src}/fs.tar.xz.part {src}/fs.tar.xz"),
+        ("fs.tar.bz2", f"bzip2 -9 -c {src}/fs.tar > {src}/fs.tar.bz2.part && mv {src}/fs.tar.bz2.part {src}/fs.tar.bz2"),
         ("fs.7z", f"cd {tree} && 7z a -bd -bso0 -t7z -mx=5 -ms=on {src}/fs.7z.part . && mv {src}/fs.7z.part {src}/fs.7z"),
     ]
     for name, cmd in steps:

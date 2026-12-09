@@ -49,6 +49,7 @@ FORMATS = {
     "apfs": ("fs.apfs", {}),
     "7z": ("fs.7z", {}),
     "tar.xz": ("fs.tar.xz", {}),
+    "tar.bz2": ("fs.tar.bz2", {}),
     "tar.gz": ("fs.tar.gz", {}),
     # decoder-heavy: every fetch runs one of deepfetch's own decoders
     "ntfs-lznt1": ("fs-lznt1.ntfs", {}),
