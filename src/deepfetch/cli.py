@@ -4,7 +4,7 @@ S3 endpoint and credentials come from the standard AWS_* environment variables.
 `--local ROOT` reads ROOT/bucket/key from disk instead. `--password` and `--key`
 open encrypted archives and BitLocker volumes; DEEPFETCH_PASSWORD stands in for
 `--password` and keeps the password out of the shell history. The three options
-work before or after the ls, manifest, fetch and check-store commands.
+work before or after the ls, manifest, fetch, fetch-many and check-store commands.
 """
 
 from __future__ import annotations
@@ -87,6 +87,13 @@ def _parser() -> argparse.ArgumentParser:
     f.add_argument("--raw", action="store_true", help="stored bytes, not decoded")
     f.add_argument("--first", type=int, metavar="N", help="only the first N bytes")
     f.set_defaults(run=_fetch)
+
+    fm = sub.add_parser("fetch-many", parents=[common], help="fetch many Members from pointers, one per line, "
+                        "decoding each solid block once")
+    fm.add_argument("pointers", nargs="?", default="-", help="a file of pointers, or - for stdin (default)")
+    fm.add_argument("-o", "--output", required=True, metavar="DIR",
+                    help="the directory to write each Member to, named by its Member key")
+    fm.set_defaults(run=_fetch_many)
 
     pt = sub.add_parser("pointer", help="inspect a pointer string")
     pt.add_argument("action", choices=["decode", "key"])
@@ -210,6 +217,28 @@ def _fetch(args) -> int:
 
     asyncio.run(run())
     return 0
+
+
+def _fetch_many(args) -> int:
+    """Write each Member to DIR/<Member key>; print each failed one on stderr."""
+    src = sys.stdin if args.pointers == "-" else open(args.pointers, encoding="utf-8")
+    with src:
+        pointers = [line.strip() for line in src if line.strip()]
+    os.makedirs(args.output, exist_ok=True)
+
+    async def run() -> int:
+        failed = 0
+        async with _client(args) as client:
+            async for pointer, data in client.fetch_many(pointers, **_secrets(args)):
+                if isinstance(data, DeepfetchError):
+                    failed += 1
+                    print(f"deepfetch: {pointer}: {type(data).__name__}: {data}", file=sys.stderr)
+                    continue
+                with open(os.path.join(args.output, MemberPointer.decode(pointer).key()), "wb") as out:
+                    out.write(data)
+        return failed
+
+    return 1 if asyncio.run(run()) else 0
 
 
 def _pointer(args) -> int:
