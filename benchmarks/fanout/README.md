@@ -55,7 +55,7 @@ run python benchmarks/fanout/fanout.py profile zip               # cProfile of t
 | `probe` | One process, one fetch at a time. A cold client's first fetch (the mount cost) against its second fetch. Then each warm fetch split into latency wait, transfer wait, decode, CRC, store client CPU and the rest, which is deepfetch's Python. |
 | `profile` | cProfile of one process with 8 fetches in flight on the async `Client`. |
 
-Useful options: `--total-gbps 0` lifts the shared bandwidth cap. `--limit N` fetches N pointers only. `--discard-limit none` lets a fetch decode any amount from a stream's start. `--store rustfs` reads from a real S3 server: run `upload` first, then `pointers --store rustfs`.
+Useful options: `--total-gbps 0` lifts the shared bandwidth cap. `--limit N` fetches N pointers only. `--discard-limit none` lets a fetch decode any amount from a stream's start. `--store rustfs` reads from a real S3 server: run `upload` first, then `pointers --store rustfs`. `run --grouped` groups the pointers by `MemberPointer.block` and fetches each group with one `fetch_many` call.
 
 ## Scale
 
