@@ -15,7 +15,7 @@ import contextlib
 import hashlib
 import itertools
 from collections import OrderedDict, deque
-from typing import TYPE_CHECKING, AsyncIterator, BinaryIO, Mapping, Sequence
+from typing import TYPE_CHECKING, AsyncIterator, BinaryIO, Iterable, Mapping, Sequence
 
 import msgspec
 
@@ -155,6 +155,7 @@ class Client:
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
         self._mount_cache_size = mount_cache_size
+        self._layouts: dict = {}  # EWF Image layouts from add_layout, by the root they read
 
     async def __aenter__(self) -> Client:
         return self
@@ -894,6 +895,54 @@ class Client:
             for i in range(0, len(chunk), OUTPUT_WINDOW):
                 yield chunk[i : i + OUTPUT_WINDOW]
 
+    async def fetch_many(self, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None = DEFAULT,
+                         password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
+                         ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
+        """Fetch many Members, decoding each solid block once (see MemberPointer.block).
+        Yields (pointer, bytes) for each pointer given, as the pointer was given, in the
+        order the bytes come out: a block's Members in archive order. A Member whose own
+        check fails (CRC, size, a wrong target) is yielded with its error in place of
+        bytes, and the rest go on; a storage error raises. Pointers with no block are
+        fetched one at a time, as `fetch` does. `discard_limit` caps the bytes decoded
+        and thrown away to reach the first Member of a block, and between Members;
+        `password` and `keys` are as for `fetch`."""
+        from .batch import fetch_many
+
+        if discard_limit is DEFAULT:
+            discard_limit = self.discard_limit
+        async with contextlib.aclosing(fetch_many(self, pointers, discard_limit=discard_limit,
+                                                  password=_password(password), keys=_keys(keys))) as items:
+            async for item in items:
+                yield item
+
+    # EWF Image layouts
+
+    async def layout(self, pointer: MemberPointer | str) -> bytes | None:
+        """The layout of the EWF Image (E01, Ex01, L01, Lx01) that `pointer` reads, as
+        bytes to store and pass to `add_layout` on other clients; None when the
+        pointer's first Layer is not an EWF Image. It names the Image's segments with
+        their ETags and where each chunk table lies. Mounts the Image when this client
+        has not, so call it on the client that scanned, which already has."""
+        pointer = as_pointer(pointer)
+        if not pointer.layers or not isinstance(pointer.layers[0], EwfLayer):
+            return None
+        from .images.ewf import encode_layout
+
+        container = self._container(_root(pointer), (), pointer.layers[0])
+        return encode_layout(_root(pointer), container.parts, await container.facts())
+
+    def add_layout(self, layout: bytes) -> None:
+        """Give this client an EWF Image's layout from `layout`: its next mount of
+        that Image reads the layout in place of every segment's section chain, and
+        HEADs no segment. ValueError when the bytes are not a layout this release
+        reads. A layout is used only for pointers whose source or series it names
+        exactly, so a layout of another Image, or of a segment set since replaced,
+        is never used."""
+        from .images.ewf import decode_layout
+
+        known = decode_layout(layout)
+        self._layouts[known.root] = known
+
     # Layers and mounted Containers
 
     def _opened(self, source: tuple[SourceObject, ...] | SourceSeries, layers: tuple[Layer, ...], *,
@@ -931,6 +980,8 @@ class Client:
         """Mount the Container for `layer` on `parent` and cache it."""
         key = _mount_key(source, above, layer, password, keys)
         container = _mount(layer, parent, self, keys)
+        if not above and isinstance(layer, EwfLayer) and source in self._layouts:
+            container.prime(self._layouts[source])
         self._keep(key, container)
         return container
 
