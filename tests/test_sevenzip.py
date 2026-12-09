@@ -504,3 +504,13 @@ def test_bcj2_of_another_shape_scans_without_inputs():
     layer = SevenZipLayer(name="x", index=0, pack=32, psize=10, size=10, coders=folder.chain)
     with pytest.raises(UnsupportedCompressionMethod, match="BCJ2"):
         sevenzip.SevenZipContainer(Bytes(b"")).open(layer)
+
+
+async def test_bcj2_folder_chunks_stay_within_its_step(monkeypatch):
+    """A converted branch may run 4 bytes past a BCJ2 call's limit; the folder asks
+    for 4 fewer, so no chunk it yields passes STEP (1 MiB in use)."""
+    monkeypatch.setattr(sevenzip._Bcj2Folder, "STEP", 64)
+    async with Client(load("bcj2-x86.7z")) as client:
+        for p in await bcj2_pointers(client, "bcj2-x86.7z"):
+            sizes = [len(c) async for c in client.stream(p)]
+            assert max(sizes) <= 64 and sum(sizes) == p.layers[0].size

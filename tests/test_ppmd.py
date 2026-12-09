@@ -108,7 +108,13 @@ def test_bad_7z_ppmd_properties_raise_at_factory_time(props, error):
         ppmd7_factory(props)
 
 
-async def test_a_7z_model_over_256_mib_raises_before_any_get():
+def test_a_zip_model_over_the_cap_raises_corrupt_data():
+    word = 5 | ((MAX_MEMORY >> 20) << 4)  # order 6, a model 1 MiB over the cap
+    with pytest.raises(CorruptData, match="MAX_MEMORY"):
+        ZipPpmd().decompress(word.to_bytes(2, "little") + bytes(20), 100)
+
+
+async def test_a_7z_model_over_the_cap_raises_before_any_get():
     reader = MemoryReader()
     reader.put((FIXTURES / "sevenzip" / "ppmd.7z").read_bytes(), key="a.7z")
     async with Client(reader) as client:
