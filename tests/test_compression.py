@@ -1,4 +1,4 @@
-"""Deflate64, BZIP2, LZMA, XZ and Zstandard Members, end to end and at the decoder.
+"""Deflate64, BZIP2, LZMA, XZ, Zstandard and PPMd Members, end to end and at the decoder.
 
 7-Zip fixtures live in tests/fixtures (see make_compression.py). XZ and Zstandard
 zips are Stored zips with the method and sizes patched in, because neither 7-Zip
@@ -53,7 +53,8 @@ def patched(streams: dict[str, tuple[int, bytes, bytes]]) -> bytes:
     return zipfix.join(body, entries, comment)
 
 
-@pytest.mark.parametrize("name", ["7z-deflate64.zip", "7z-bzip2.zip", "7z-lzma.zip", "7z-lzma-noeos.zip"])
+@pytest.mark.parametrize("name", ["7z-deflate64.zip", "7z-bzip2.zip", "7z-lzma.zip", "7z-lzma-noeos.zip",
+                                  "7z-ppmd.zip"])
 async def test_7zip_fixtures_round_trip(name):
     got, ptrs, reader = await fetch_all((FIXTURES / name).read_bytes())
     assert got == MEMBERS
