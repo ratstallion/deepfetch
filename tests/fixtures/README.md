@@ -7,9 +7,10 @@ Each folder here reads as one bucket through `LocalReader("tests/fixtures")`: `w
 | Format | Fixture | Notes |
 | --- | --- | --- |
 | zip, encrypted zip | `crypto/zc-deflate.zip`, `crypto/aes256-deflate.zip` | Password `deepfetch-pw`. `crypto/nested-zc.zip` holds an encrypted zip. |
-| zip compression methods | `7z-lzma.zip`, `7z-bzip2.zip`, `7z-deflate64.zip` | These sit in `tests/fixtures` itself: read them with `LocalReader("tests")` and bucket `fixtures`. |
+| zip compression methods | `7z-lzma.zip`, `7z-bzip2.zip`, `7z-deflate64.zip`, `7z-ppmd.zip` | These sit in `tests/fixtures` itself: read them with `LocalReader("tests")` and bucket `fixtures`. |
 | 7z | `sevenzip/lzma2-solid.7z`, `sevenzip/aes.7z` | Password `secret` for `aes*.7z`. |
-| tar, tar.gz, xz, bzip2, zstd | none | Make one: `tar czf x.tar.gz somedir`. A tar.gz scan with `checkpoints=` needs Linux or macOS. |
+| 7z codecs | `sevenzip/ppmd.7z`, `sevenzip/filter-ARM64.7z`, `sevenzip/filter-RISCV.7z`, `sevenzip/bcj2-x86.7z`, `sevenzip/bcj2-aes.7z` | `bcj2-*.7z` come from `sevenzip/make_bcj2.sh` (7-Zip 25.01 in `python:3.11-slim`), listed in `expected-bcj2.json`; password `secret` for `bcj2-aes.7z`. The rest come from `make_sevenzip.sh`. |
+| tar, tar.gz, xz, bzip2, zstd | none | Make one: `tar czf x.tar.gz somedir`, or `.tar.lz4` with the `lz4` package. A tar.gz scan with `checkpoints=` needs a zlib: Linux, macOS, python.org Python 3.12+ on Windows, or `DEEPFETCH_ZLIB`. |
 | E01 holding NTFS | `e01/disk.E01.xz`, `e01/disk.E02.xz` | Not readable as stored: the make script zeroed its random chunks to stay small. `tests/test_e01_fs.py` puts them back. |
 | E01 holding FAT16 | `e01/fat.E01.xz` | Decompress it first: a scan finds an Image's segments by name. |
 | E01 of partitions with no Filesystem | `images/mbr.E01.xz` to `.E03`, `images/gpt.E01.xz` to `.E05` | Decompress every segment first. |
@@ -29,4 +30,4 @@ Each folder here reads as one bucket through `LocalReader("tests/fixtures")`: `w
 | APFS | `apfs/apfs.raw.xz` | |
 | HFS+ | `hfs/hfsplus.raw.xz` | |
 
-`applelz/` holds LZVN, LZFSE and LZBITMAP streams for the decoder tests, not files to scan.
+`applelz/` holds LZVN, LZFSE and LZBITMAP streams for the decoder tests, not files to scan. `branch/` holds ARM64 and RISC-V filtered streams from XZ Utils 5.8.4 (`branch/make_branch.py`) for the branch filter tests. `7z-ppmd.zip` comes from `make_compression.py` with 7-Zip 24.08: order 8, a 16 MiB model, restore method 0, with an end mark.

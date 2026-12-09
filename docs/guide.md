@@ -7,7 +7,7 @@ How to use deepfetch, from install to running it across many workers. The [READM
 Install deepfetch from PyPI, with the extras you need:
 
 ```
-pip install "deepfetch[aes,brotli,deflate64,zstd]"
+pip install "deepfetch[aes,brotli,deflate64,lz4,ppmd,zstd]"
 ```
 
 | Extra | Adds | Install it when |
@@ -15,6 +15,8 @@ pip install "deepfetch[aes,brotli,deflate64,zstd]"
 | `aes` | WinZip AES zip Members, 7zAES and BitLocker (through `cryptography`) | Archives or volumes may be encrypted |
 | `brotli` | Brotli zip Members (method 34) | You read Microsoft Store app packages |
 | `deflate64` | Deflate64 (method 9), through LGPL `inflate64` | Archives come from Windows Explorer, which writes Deflate64 for large files |
+| `lz4` | `.lz4` streams and the 7-Zip zstd fork's LZ4 coder, through `lz4` | You read lz4-compressed logs or tar files. There is no musllinux wheel, so Alpine builds it from source |
+| `ppmd` | PPMd in zip (method 98) and 7z, through LGPL `pyppmd` | Archives were made with 7-Zip's PPMd, often for text |
 | `zstd` | Zstandard (methods 93 and 20) below Python 3.14 | Archives come from newer zip or 7z tools |
 
 A Member whose method needs a missing extra raises `UnsupportedCompressionMethod` before any request. Its `extra` attribute names the extra to install. Python 3.11 or later.
