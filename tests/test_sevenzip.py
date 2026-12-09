@@ -1,5 +1,6 @@
-"""7z against archives made by 7-Zip 25.01 (tests/fixtures/sevenzip/make_sevenzip.sh),
-compared with 7z's own listing and extracted bytes (expected.json)."""
+"""7z against archives made by 7-Zip 25.01 (tests/fixtures/sevenzip/make_sevenzip.sh
+and make_bcj2.sh), compared with 7z's own listing and extracted bytes (expected.json
+and expected-bcj2.json)."""
 
 import hashlib
 import importlib.util
@@ -17,12 +18,13 @@ from deepfetch import (
     SevenZipLayer, SevenZipRecord, UnsupportedCompressionMethod, WrongPassword, read_manifest,
 )
 from deepfetch.archives import sevenzip
-from deepfetch.models import SevenZipCoder
+from deepfetch.models import SevenZipCoder, SevenZipInput
 
 from memory import MemoryReader
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sevenzip"
-EXPECTED = json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8"))
+EXPECTED = {**json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8")),
+            **json.loads((FIXTURES / "expected-bcj2.json").read_text(encoding="utf-8"))}
 PASSWORD = "secret"
 
 # Archives whose Members need a coder this install cannot decode.
@@ -372,3 +374,133 @@ async def test_negative_layer_fields_raise_before_any_get():
             with pytest.raises(InvalidPointer):
                 await client.fetch(bad, raw=raw)
         assert reader.calls == []
+
+
+# BCJ2
+
+
+async def bcj2_pointers(client, name: str, **kw) -> list[MemberPointer]:
+    scan, records = await scan_all(client, name, **kw)
+    return [scan.pointer(r) for r in records if r.kind == "file" and r.size]
+
+
+async def test_bcj2_fetch_reads_each_input_once_and_all_at_once(monkeypatch):
+    """One ranged GET per input with bytes, all four started before BCJ2 runs.
+    bcj2.7z's call and jump streams decode to nothing, so it needs 2."""
+    reader = MemoryReader()
+    for name in ("bcj2-x86.7z", "bcj2.7z", "lzma2-solid.7z"):
+        load(name, reader)
+    async with Client(reader) as client:
+        for name, gets in (("bcj2-x86.7z", 4), ("bcj2.7z", 2)):
+            for p in await bcj2_pointers(client, name):
+                layer = p.layers[0]
+                assert [c.method for c in layer.coders] == [sevenzip.BCJ2] and len(layer.inputs) == 4
+                reader.calls.clear()
+                await client.fetch(p)
+                ranges = sorted((s, e) for _, _, s, e in reader.gets())
+                assert len(ranges) == gets, name
+                assert ranges == sorted((i.pack, i.pack + i.psize) for i in layer.inputs
+                                        if i.psize and (not i.coders or i.coders[-1].size))
+        # All four GETs are made before BCJ2 decodes its first byte.
+        seen = []
+        decode = sevenzip.Bcj2Decoder.decode
+        monkeypatch.setattr(sevenzip.Bcj2Decoder, "decode",
+                            lambda self, n: seen.append(len(reader.gets())) or decode(self, n))
+        p = (await bcj2_pointers(client, "bcj2-x86.7z"))[0]
+        reader.calls.clear()
+        await client.fetch(p)
+        assert seen[0] == 4
+        for p in await bcj2_pointers(client, "lzma2-solid.7z"):
+            reader.calls.clear()
+            await client.fetch(p)
+            assert len(reader.gets()) == 1
+
+
+async def test_bcj2_reads_part_of_a_member_and_its_discard_limit():
+    async with Client(load("bcj2-x86.7z")) as client:
+        a, b = await bcj2_pointers(client, "bcj2-x86.7z")
+        whole = await client.fetch(b)
+        assert await client.fetch(b, first=1000) == whole[:1000]
+        assert b"".join([c async for c in client.stream(b)]) == whole
+        assert b.layers[0].offset > 1000
+        with pytest.raises(DiscardLimitExceeded):
+            await client.fetch(b, discard_limit=1000)
+
+
+async def test_bcj2_with_7zaes_on_its_inputs():
+    reader = load("bcj2-aes.7z")
+    async with Client(reader) as client:
+        p = (await bcj2_pointers(client, "bcj2-aes.7z"))[0]
+        layer = p.layers[0]
+        assert layer.encrypted and not any(c.method == sevenzip.AES for c in layer.coders)
+        assert all(i.coders[0].method == sevenzip.AES for i in layer.inputs)
+        reader.calls.clear()
+        with pytest.raises(EncryptedMember):
+            await client.fetch(p)
+        assert reader.calls == []
+        with pytest.raises(WrongPassword):
+            await client.fetch(p, password="nope")
+        assert await client.fetch(p, password=PASSWORD)
+
+
+async def test_bcj2_pointer_round_trip_and_others_unchanged():
+    async with Client(load("bcj2-x86.7z", load("lzma2-solid.7z"))) as client:
+        p = (await bcj2_pointers(client, "bcj2-x86.7z"))[0]
+        assert MemberPointer.decode(str(p)) == p
+        assert b'"inputs"' in msgspec.json.encode(p.layers[0])
+        q = (await bcj2_pointers(client, "lzma2-solid.7z"))[0]
+        assert MemberPointer.decode(str(q)) == q
+        assert b'"inputs"' not in msgspec.json.encode(q.layers[0])
+
+
+async def test_bcj2_pointer_from_1_5_says_scan_again():
+    """1.5 listed a BCJ2 folder's coders in header order, sizes 0, and no inputs."""
+    reader = load("bcj2-x86.7z")
+    async with Client(reader) as client:
+        p = (await bcj2_pointers(client, "bcj2-x86.7z"))[0]
+        layer = p.layers[0]
+        old = tuple(SevenZipCoder(method=m, size=0) for m in (sevenzip.LZMA, sevenzip.LZMA, sevenzip.LZMA2,
+                                                              sevenzip.BCJ2))
+        old_p = MemberPointer.of(p.source, (msgspec.structs.replace(layer, coders=old, inputs=()),))
+        assert old_p.key() == p.key()
+        reader.calls.clear()
+        with pytest.raises(UnsupportedCompressionMethod, match="scan the Archive again"):
+            await client.fetch(old_p)
+        assert reader.calls == []
+        assert await client.fetch(old_p, raw=True) == await client.fetch(p, raw=True)
+
+
+@pytest.mark.parametrize("change", ["outside", "negative", "three", "not-bcj2"])
+async def test_bad_bcj2_inputs_raise_before_any_get(change):
+    from deepfetch import InvalidPointer
+
+    reader = load("bcj2-x86.7z")
+    async with Client(reader) as client:
+        p = (await bcj2_pointers(client, "bcj2-x86.7z"))[0]
+        layer = p.layers[0]
+        inputs, coders = list(layer.inputs), layer.coders
+        if change == "outside":
+            inputs[3] = msgspec.structs.replace(inputs[3], pack=layer.pack + layer.psize - 1)
+        elif change == "negative":
+            inputs[1] = msgspec.structs.replace(inputs[1], psize=-1)
+        elif change == "three":
+            inputs.pop()
+        else:
+            coders = (SevenZipCoder(method=sevenzip.LZMA2, size=layer.coders[0].size, props=b"\x10"),)
+        bad = MemberPointer.of(p.source, (msgspec.structs.replace(layer, inputs=tuple(inputs), coders=coders),))
+        reader.calls.clear()
+        with pytest.raises(InvalidPointer):
+            await client.fetch(bad)
+        assert reader.calls == []
+
+
+def test_bcj2_of_another_shape_scans_without_inputs():
+    """BCJ2 whose output feeds a Copy coder: listed as in 1.5, and its fetch is unsupported."""
+    copy, bcj2 = sevenzip._Coder(sevenzip.COPY, b"", 1, 1), sevenzip._Coder(sevenzip.BCJ2, b"", 4, 1)
+    folder = sevenzip._Folder([bcj2, copy], [(4, 0)], [0, 1, 2, 3])
+    folder.sizes = [10, 10]
+    folder.build_chain()
+    assert folder.inputs == () and [c.method for c in folder.chain] == [sevenzip.BCJ2, sevenzip.COPY]
+    layer = SevenZipLayer(name="x", index=0, pack=32, psize=10, size=10, coders=folder.chain)
+    with pytest.raises(UnsupportedCompressionMethod, match="BCJ2"):
+        sevenzip.SevenZipContainer(Bytes(b"")).open(layer)

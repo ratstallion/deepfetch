@@ -9,6 +9,10 @@ folder holds one Member, or many in a solid archive, back to back.
 SevenZipRecord per file. `SevenZipContainer.open` decodes a Member's folder from
 its start and returns [offset, offset + size) of it, checked by CRC-32.
 
+A BCJ2 folder has four inputs, each a pack stream decoded by its own chain. Its
+Layer lists them in `inputs`, and a fetch reads all four at once, one ranged read
+each, and runs the pure-Python BCJ2 decoder (`codecs.bcj2`) over them.
+
 Coders run through the stdlib: LZMA and LZMA2 through `lzma` raw filters, BZip2
 through `bz2`, Deflate through isal, and the branch and Delta filters through
 `lzma` as well, by wrapping their input in uncompressed LZMA2 chunks. ARM64 and
@@ -19,6 +23,7 @@ the 7-Zip zstd fork's Zstandard and LZ4 coders `deepfetch[zstd]` and `deepfetch[
 
 from __future__ import annotations
 
+import asyncio
 import bz2
 import hashlib
 import lzma
@@ -28,12 +33,13 @@ from collections import OrderedDict
 from typing import AsyncIterator, Iterator
 
 from ..codecs import branch, ppmd
+from ..codecs.bcj2 import Bcj2Decoder
 from ..codecs.decode import LZ4 as _LZ4_EXTRA, PPMD as _PPMD_EXTRA
 from ..codecs.decode import MAX_WINDOW, Decoder, DecoderFactory, _lzma1_filter, deflate64_decoder, deflate_decoder
 from ..codecs.decode import lz4_decoder, require_extra, zstd_decoder
 from ..errors import CorruptData, CRCMismatch, EncryptedMember, InvalidArchive, SizeMismatch, WrongPassword
-from ..errors import InvalidPointer, UnsupportedCompressionMethod
-from ..models import SEVENZIP_AES, SevenZipCoder, SevenZipLayer, SevenZipRecord
+from ..errors import DiscardLimitExceeded, InvalidPointer, UnsupportedCompressionMethod
+from ..models import SEVENZIP_AES, SevenZipCoder, SevenZipInput, SevenZipLayer, SevenZipRecord
 from ..source import DecodedSource, read_all, read_exact, short_read
 from ..storage.base import ByteSource
 from ..times import filetime
@@ -165,6 +171,9 @@ class _Folder:
         self.sizes: list[int] = []  # one per out stream
         self.crc: int | None = None
         self.chain: tuple[SevenZipCoder, ...] = ()
+        # For BCJ2: per input, in BCJ2's order, its pack stream's place in the
+        # folder and its coders in decode order.
+        self.inputs: tuple[tuple[int, tuple[SevenZipCoder, ...]], ...] = ()
 
     @property
     def outs(self) -> int:
@@ -179,15 +188,16 @@ class _Folder:
         raise InvalidArchive("7z folder has no unbound output stream")
 
     def build_chain(self) -> None:
-        """The coders in decode order, first coder on the packed bytes. A folder whose
-        coders take more than one stream, such as BCJ2, keeps the header's order; its
-        fetch raises UnsupportedCompressionMethod for that coder."""
+        """The coders in decode order, first coder on the packed bytes. A BCJ2 folder
+        gets `inputs` and the one coder BCJ2 (_bcj2). A BCJ2 folder of another shape
+        keeps the header's order; its fetch raises UnsupportedCompressionMethod."""
         coders = self.coders
         if any(c.ins != 1 or c.outs != 1 for c in coders):
             for c in coders:
                 if (c.ins != 1 or c.outs != 1) and c.method != BCJ2:
                     raise InvalidArchive(f"7z coder {c.method:#x} with {c.ins} inputs and {c.outs} outputs")
             self.chain = tuple(SevenZipCoder(method=c.method, props=c.props, size=0) for c in coders)
+            self._bcj2()
             return
         # One stream per coder: in stream i and out stream i both belong to coder i.
         feeds = {}
@@ -209,6 +219,50 @@ class _Folder:
             raise InvalidArchive("7z folder has coders outside its chain")
         self.chain = tuple(SevenZipCoder(method=coders[i].method, props=coders[i].props, size=self.sizes[i])
                            for i in order)
+
+    def _bcj2(self) -> None:
+        """Set `chain` and `inputs` when the folder is one BCJ2 coder, 4 in and 1 out,
+        whose output is the folder's, each of its inputs fed by a chain of
+        single-stream coders from its own pack stream. Any other shape leaves both."""
+        coders = self.coders
+        multi = [k for k, c in enumerate(coders) if c.ins != 1 or c.outs != 1]
+        if len(multi) != 1 or len(self.packed) != 4 or len(set(self.packed)) != 4:
+            return
+        j = multi[0]
+        bcj2 = coders[j]
+        if bcj2.method != BCJ2 or bcj2.ins != 4 or bcj2.outs != 1:
+            return
+        in_first, out_first, ni, no = [], [], 0, 0
+        for c in coders:
+            in_first.append(ni)
+            out_first.append(no)
+            ni, no = ni + c.ins, no + c.outs
+        feeds = dict(self.pairs)  # in stream: the out stream that feeds it
+        if len(feeds) != len(self.pairs) or out_first[j] in feeds.values():
+            return
+        by_out = {out_first[k]: k for k in range(len(coders))}
+        inputs, used = [], {j}
+        for s in range(in_first[j], in_first[j] + 4):
+            chain = []
+            while s not in self.packed:
+                k = by_out.get(feeds.get(s))
+                if k is None or k in used:
+                    return
+                used.add(k)
+                chain.append(k)
+                s = in_first[k]
+            inputs.append((self.packed.index(s), tuple(
+                SevenZipCoder(method=coders[k].method, props=coders[k].props, size=self.sizes[out_first[k]])
+                for k in reversed(chain))))
+        if len(used) != len(coders):
+            return
+        self.chain = (SevenZipCoder(method=BCJ2, props=bcj2.props, size=self.sizes[out_first[j]]),)
+        self.inputs = tuple(inputs)
+
+    def input_layers(self, offsets: list[int], sizes: list[int]) -> tuple[SevenZipInput, ...]:
+        """`inputs` as SevenZipInput, given the offsets and sizes of the folder's pack
+        streams in order."""
+        return tuple(SevenZipInput(pack=offsets[k], psize=sizes[k], coders=coders) for k, coders in self.inputs)
 
 
 def _folder(r: _Reader) -> _Folder:
@@ -478,11 +532,13 @@ def records(header: Header) -> Iterator[SevenZipRecord]:
     """One SevenZipRecord per file, in the 7z file list's order."""
     s, f = header.streams, header.files
     offsets = _pack_offsets(s)
-    # Each folder's first pack stream and its packed size, all of its pack streams.
+    # Each folder's first pack stream, its packed size over all of its pack streams,
+    # and its BCJ2 inputs.
     folder_pack, at = [], 0
     for folder in s.folders:
         n = len(folder.packed)
-        folder_pack.append((offsets[at], sum(s.pack_sizes[at : at + n])))
+        folder_pack.append((offsets[at], sum(s.pack_sizes[at : at + n]),
+                            folder.input_layers(offsets[at : at + n], s.pack_sizes[at : at + n])))
         at += n
     folder, sub, pos = 0, 0, 0
     empty = 0
@@ -504,10 +560,10 @@ def records(header: Header) -> Iterator[SevenZipRecord]:
         kind = "file"
         if attrib is not None and attrib & _UNIX_EXTENSION and (attrib >> 16) & _S_IFMT == _S_IFLNK:
             kind = "link"
-        pack, psize = folder_pack[folder]
+        pack, psize, inputs = folder_pack[folder]
         yield SevenZipRecord(kind=kind, name=f.names[i], index=i, pack=pack, psize=psize, size=size,
                              coders=s.folders[folder].chain, offset=pos, crc32=s.sub_crcs[folder][sub],
-                             **meta)
+                             inputs=inputs, **meta)
         pos += size
         sub += 1
 
@@ -555,8 +611,11 @@ async def _decode_header(parent: ByteSource, raw: bytes, data_end: int, password
     size = folder.size()
     if size > HEADER_LIMIT:
         raise InvalidArchive(f"7z end header of {size} bytes is over HEADER_LIMIT ({HEADER_LIMIT})")
-    layer = SevenZipLayer(name="7z end header", index=0, pack=_pack_offsets(s)[0], psize=s.pack_sizes[0],
-                          size=size, coders=folder.chain, crc32=folder.crc)
+    n = len(folder.packed)
+    offsets = _pack_offsets(s)[:n]
+    layer = SevenZipLayer(name="7z end header", index=0, pack=offsets[0], psize=sum(s.pack_sizes[:n]),
+                          size=size, coders=folder.chain, crc32=folder.crc,
+                          inputs=folder.input_layers(offsets, s.pack_sizes[:n]))
     if layer.encrypted and password is None:
         raise EncryptedMember("7z end header is encrypted: pass password= to scan")
     return await read_all(SevenZipContainer(parent).open(layer, password), 0, size)
@@ -902,9 +961,19 @@ class _Slice:
 
 
 def _check_layer(layer: SevenZipLayer) -> None:
-    """A decoded pointer's numbers are not range-checked by msgspec: refuse negatives."""
-    if min(layer.pack, layer.psize, layer.offset, layer.size, *(c.size for c in layer.coders)) < 0:
+    """A decoded pointer's numbers are not range-checked by msgspec: refuse negatives.
+    BCJ2 inputs must be four, inside the folder's packed bytes."""
+    sizes = [c.size for c in layer.coders]
+    for i in layer.inputs:
+        sizes += [i.pack, i.psize, *(c.size for c in i.coders)]
+    if min(layer.pack, layer.psize, layer.offset, layer.size, *sizes) < 0:
         raise InvalidPointer(f"7z Layer of {layer.name!r} has a negative offset or size")
+    if not layer.inputs:
+        return
+    if len(layer.coders) != 1 or layer.coders[0].method != BCJ2 or len(layer.inputs) != 4:
+        raise InvalidPointer(f"7z Layer of {layer.name!r} has inputs but is not BCJ2 over 4 of them")
+    if any(i.pack < layer.pack or i.pack + i.psize > layer.pack + layer.psize for i in layer.inputs):
+        raise InvalidPointer(f"7z Layer of {layer.name!r} has an input outside its folder's packed bytes")
 
 
 class SevenZipContainer:
@@ -918,6 +987,12 @@ class SevenZipContainer:
         """The Member's bytes, decoded and checked. Raises EncryptedMember (no
         password) or UnsupportedCompressionMethod before any I/O."""
         _check_layer(layer)
+        if layer.inputs:
+            return SevenZipMemberSource(self.parent, layer, None, _Bcj2Folder(self.parent, layer, password))
+        if any(c.method == BCJ2 for c in layer.coders):
+            raise UnsupportedCompressionMethod(
+                BCJ2, "BCJ2 with no inputs in the pointer: scan the Archive again with deepfetch 1.6 or later. "
+                "A folder that still scans this way binds BCJ2 in a shape deepfetch does not decode")
         factory = chain_factory(layer.coders, layer.psize, password) if layer.coders else None
         return SevenZipMemberSource(self.parent, layer, factory)
 
@@ -930,18 +1005,79 @@ class SevenZipContainer:
         return _Slice(self.parent, layer.pack, layer.psize)
 
 
+class _Bcj2Folder:
+    """The output of a BCJ2 folder (storage.base.ByteSource). A read runs each of the
+    four inputs through its own chain from its own ranged read of the parent, all
+    four in flight at once, and BCJ2 over them, from the folder's start."""
+
+    STEP = 1 << 20  # most output one BCJ2 call makes
+
+    def __init__(self, parent: ByteSource, layer: SevenZipLayer, password: bytes | None):
+        self.size = layer.coders[0].size
+        self.seekable = False
+        self._inputs = []
+        for i in layer.inputs:
+            factory = chain_factory(i.coders, i.psize, password) if i.coders else None
+            usize = i.coders[-1].size if i.coders else i.psize
+            self._inputs.append(DecodedSource(_Slice(parent, i.pack, i.psize), factory, usize, None))
+
+    async def read(self, start: int, end: int, *, seek=None, discard_limit: int | None = None) -> AsyncIterator[bytes]:
+        end = max(min(end, self.size), start)
+        if discard_limit is not None and start > discard_limit:
+            raise DiscardLimitExceeded(start, discard_limit)
+        # Main gives at most one byte per output byte, so it reads only to `end`.
+        # The other three read to their end, each in one ranged read.
+        main = self._inputs[0]
+        streams = [main.read(0, min(end, main.size), discard_limit=discard_limit)]
+        streams += [s.read(0, s.size, discard_limit=discard_limit) for s in self._inputs[1:]]
+        dec = Bcj2Decoder(self.size)
+        try:
+            # Start all four reads together. return_exceptions lets every one settle
+            # before the first error is raised and the others are closed.
+            firsts = await asyncio.gather(*(anext(s, None) for s in streams), return_exceptions=True)
+            for k, first in enumerate(firsts):
+                if isinstance(first, BaseException):
+                    raise first
+                _give(dec, k, first)
+            pos = 0
+            while pos < end:
+                out = await asyncio.to_thread(dec.decode, min(self.STEP, end - pos))
+                if out and pos + len(out) > start:
+                    yield out[max(start - pos, 0) : end - pos]
+                pos += len(out)
+                if dec.wants is not None:
+                    chunk = await anext(streams[dec.wants], None)
+                    _give(dec, dec.wants, chunk)
+                elif not out:
+                    break
+        finally:
+            for s in streams:
+                await s.aclose()
+
+
+def _give(dec: Bcj2Decoder, stream: int, chunk: bytes | None) -> None:
+    """Feed a stream's next chunk to BCJ2, or tell it the stream ended (None)."""
+    if chunk is None:
+        dec.end(stream)
+    else:
+        dec.feed(stream, chunk)
+
+
 class SevenZipMemberSource:
     """The decoded bytes of one 7z Member (storage.base.ByteSource): its folder,
     decoded from the start, from `offset` for `size` bytes. A read of the whole
-    Member checks its CRC-32. Seekable only when every coder is Copy."""
+    Member checks its CRC-32. Seekable only when every coder is Copy. `folder`,
+    when given, is the folder's output in place of one decoded pack stream, as
+    for BCJ2."""
 
-    def __init__(self, parent: ByteSource, layer: SevenZipLayer, factory: DecoderFactory | None):
+    def __init__(self, parent: ByteSource, layer: SevenZipLayer, factory: DecoderFactory | None,
+                 folder: ByteSource | None = None):
         self._parent = parent
         self._layer = layer
         self.size = layer.size
-        self.seekable = factory is None and parent.seekable
+        self.seekable = folder is None and factory is None and parent.seekable
         folder_size = layer.coders[-1].size if layer.coders else 0
-        self._folder = DecodedSource(_Slice(parent, layer.pack, layer.psize), factory, folder_size, None)
+        self._folder = folder or DecodedSource(_Slice(parent, layer.pack, layer.psize), factory, folder_size, None)
 
     async def read(self, start: int, end: int, *, seek=None, discard_limit: int | None = None) -> AsyncIterator[bytes]:
         layer = self._layer
