@@ -6,7 +6,7 @@ from typing import AsyncIterator, Protocol, runtime_checkable
 
 import msgspec
 
-from ..models import Seek, SourceObject
+from ..models import Restart, Seek, SourceObject
 
 # How many times an adapter resumes one interrupted response body.
 RESUME_ATTEMPTS = 3
@@ -71,13 +71,14 @@ class ByteSource(Protocol):
 
     `size` is None when it is unknown until the bytes are read, as for a gzip
     stream. `seekable` False means a read that starts past 0 decodes from the
-    start, or from the checkpoint `seek` names, and discards what comes before.
+    start, or from the seek checkpoint or restart point `seek` names, and
+    discards what comes before.
     """
 
     size: int | None
     seekable: bool
 
-    def read(self, start: int, end: int, *, seek: Seek | None = None,
+    def read(self, start: int, end: int, *, seek: Seek | Restart | None = None,
              discard_limit: int | None = None) -> AsyncIterator[bytes]:
         """Yield the bytes in [start, min(end, size)). A source passes `seek` and
         `discard_limit` on to its parent. A non-seekable source raises
