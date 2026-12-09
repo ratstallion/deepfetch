@@ -1112,7 +1112,7 @@ def _decoded_name(parent: str) -> str:
     lower = name.lower()
     if lower.endswith(".tgz") and len(name) > 4:
         return name[:-4] + ".tar"
-    for suffix in (".gz", ".xz", ".bz2", ".zst"):
+    for suffix in (".gz", ".xz", ".bz2", ".zst", ".lz4"):
         if lower.endswith(suffix) and len(name) > len(suffix):
             return name[: -len(suffix)]
     return name
