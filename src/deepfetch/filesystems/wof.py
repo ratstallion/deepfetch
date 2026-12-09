@@ -9,7 +9,9 @@ plain bytes.
 
 `wof_read` reads only the table entries and chunks a range covers. The decoders
 are pure Python: XPRESS Huffman ([MS-XCA] 2.2) for the XPRESS algorithms and the
-WIM variant of LZX.
+WIM variant of LZX. With `deepfetch[ntfs]`, libfwnt decodes XPRESS Huffman and
+the pure decoder decides any chunk it fails on. LZX stays pure: libfwnt decodes
+some valid LZX chunks wrongly.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import struct
 from array import array
 from typing import AsyncIterator, Callable
 
+from ..codecs import native
 from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
 WOF_TAG = 0x80000017
@@ -425,9 +428,15 @@ def _lzx_undo_e8(out: bytearray) -> None:
         i = out.find(0xE8, i + 5, end)
 
 
+def _xpress(src: bytes, size: int) -> bytes:
+    """One XPRESS Huffman chunk: libfwnt when installed, else or on its failure the pure decoder."""
+    out = native.xpress_huffman(src, size)
+    return xpress_huffman_decompress(src, size) if out is None else out
+
+
 _DECODERS: dict[int, Callable[[bytes, int], bytes]] = {
     LZX: lzx_decompress,
-    XPRESS4K: xpress_huffman_decompress,
-    XPRESS8K: xpress_huffman_decompress,
-    XPRESS16K: xpress_huffman_decompress,
+    XPRESS4K: _xpress,
+    XPRESS8K: _xpress,
+    XPRESS16K: _xpress,
 }

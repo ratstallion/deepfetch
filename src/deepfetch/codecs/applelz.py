@@ -1,4 +1,6 @@
 """Apple's LZ codecs for decmpfs: LZVN, LZFSE and LZBITMAP, in pure Python.
+With `deepfetch[lzfse]`, Apple's C decoder takes LZVN and LZFSE where it loads
+(codecs/native.py), and these decoders are the fallback.
 
 Each decoder takes one whole stream and the most bytes it may produce, and
 returns the decoded bytes. decmpfs hands them one chunk at a time, at most
@@ -76,6 +78,7 @@ import struct
 from operator import itemgetter
 
 from ..errors import CorruptData
+from . import native
 
 _MASKS = [(1 << n) - 1 for n in range(65)]
 
@@ -205,7 +208,12 @@ def _lzvn(data: bytes, out: bytearray, cap: int) -> int:
 
 
 def lzvn_decompress(src: bytes, size: int) -> bytes:
-    """`src`, one LZVN stream, decoded to at most `size` bytes."""
+    """`src`, one LZVN stream, decoded to at most `size` bytes. With
+    `deepfetch[lzfse]` on Linux or macOS, Apple's C decoder tries first, and this
+    decoder decides when it fails or decodes fewer than `size` bytes."""
+    fast = native.lzvn(src, size)
+    if fast is not None:
+        return fast
     out = bytearray()
     _lzvn(bytes(src), out, size)
     return bytes(out)
@@ -436,8 +444,42 @@ def _lzfse_block(data: bytes, pos: int, n: int, out: bytearray, cap: int, magic:
     return lmd_end
 
 
+def _lzfse_declared(src: bytes) -> int:
+    """The decoded bytes an LZFSE stream's block headers declare, walking only the
+    headers, or -1 when they do not chain to the end block. Apple's C decoder does
+    not check a bvx1 or bvx2 block's declared size against what it decodes, and
+    the pure decoder does, so a C result counts only when the two agree."""
+    pos, n, total = 0, len(src), 0
+    while pos + 4 <= n:
+        magic = src[pos : pos + 4]
+        if magic == _BVX_END:
+            return total
+        if magic == _BVX_V2 and pos + 32 <= n:
+            raw, v0, v1, v2 = _V2.unpack_from(src, pos)
+            pos += (v2 & 0xFFFFFFFF) + (v0 >> 20 & 0xFFFFF) + (v1 >> 40 & 0xFFFFF)
+        elif magic == _BVX_V1 and pos + _V1_HEADER <= n:
+            fields = _V1.unpack_from(src, pos)
+            raw = fields[0]
+            pos += _V1_HEADER + fields[4] + fields[5]
+        elif magic == _BVX_LZVN and pos + 12 <= n:
+            raw, payload = struct.unpack_from("<II", src, pos + 4)
+            pos += 12 + payload
+        elif magic == _BVX_RAW and pos + 8 <= n:
+            raw = struct.unpack_from("<I", src, pos + 4)[0]
+            pos += 8 + raw
+        else:
+            return -1
+        total += raw
+    return -1
+
+
 def lzfse_decompress(src: bytes, size: int) -> bytes:
-    """`src`, one LZFSE stream, decoded to at most `size` bytes."""
+    """`src`, one LZFSE stream, decoded to at most `size` bytes. With
+    `deepfetch[lzfse]` on Linux or macOS, Apple's C decoder tries first, and this
+    decoder decides when it fails or decodes fewer than `size` bytes."""
+    fast = native.lzfse(src, size)
+    if fast is not None and _lzfse_declared(src) == size:
+        return fast
     n = len(src)
     data = bytes(src) + bytes(8)  # an FSE refill loads 8 bytes at its read position
     out = bytearray()
