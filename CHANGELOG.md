@@ -4,6 +4,18 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+## 1.6.0 - unreleased
+
+### Added
+- PPMd, with the new extra `deepfetch[ppmd]` (pyppmd, LGPL-2.1-or-later): zip method 98 (PPMd variant I) and the 7z PPMd coder (variant H). A zip PPMd Member stops at its declared size, as 7-Zip's decoder does, so a stream with no end mark reads. A model over 128 MiB raises before it is allocated.
+- BCJ2 in 7z. A BCJ2 Member's pointer lists the folder's four inputs in a new optional `SevenZipLayer.inputs` field (`SevenZipInput`), left out of every other pointer, so no pointer version changes and no Member key changes. A BCJ2 fetch reads its pack streams at once: up to four GETs. A deepfetch older than 1.6 raises `InvalidPointer` on such a pointer; a BCJ2 pointer from 1.5 raises `UnsupportedCompressionMethod` until the Archive is scanned again.
+- The 7z ARM64 and RISC-V filters on every Python, ported to pure Python from liblzma. Python 3.16's own filters take over when present.
+- lz4 frames, with the new extra `deepfetch[lz4]` (BSD-3-Clause): `.lz4` and `.tar.lz4` objects and Members scan as a `stream` with `method: "lz4"`, and the 7-Zip zstd fork's LZ4 coder decodes in 7z. Concatenated and skippable frames read in order.
+- Seek checkpoints on Windows. A scan with `checkpoints=` loads the `zlib1.dll` that python.org Python 3.12 and later install, and `DEEPFETCH_ZLIB` names any other zlib library, on any platform. A library whose `uLong` does not match `ctypes.c_ulong` is skipped.
+
+### Changed
+- A `stream` Layer with a `method` deepfetch does not know raises `InvalidPointer`, not `KeyError`.
+
 ## 1.5.0 - 2026-12-09
 
 ### Added
