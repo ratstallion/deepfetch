@@ -58,11 +58,23 @@ _Avoid_: Hop, segment, path spec
 
 **Seek checkpoint**:
 A point inside compressed bytes where decoding can restart without the bytes before it, with the decoded output it depends on. It lets a read reach a **Member** deep inside a compressed stream.
-_Avoid_: Index point, restart point, access point
+_Avoid_: Index point, access point
 
 **Checkpoint index**:
 The object a scan writes beside the **Manifest** that holds every **Seek checkpoint** of one compressed stream. A **Member pointer** names the entry it needs.
 _Avoid_: Sidecar, gzip index
+
+**Restart point**:
+A point inside compressed bytes where decoding can start with no state at all, such as the start of a bzip2 block. Unlike a **Seek checkpoint** it needs no saved output, so a **Member pointer** holds it whole and no **Checkpoint index** is written.
+_Avoid_: Checkpoint, block offset
+
+**Solid block**:
+The **Member**s that one decode serves: those of one 7z folder, or those of one compressed tar whose **Seek checkpoint** or **Restart point** falls in the same 64 MiB of decoded bytes. `fetch_many` decodes each once.
+_Avoid_: Chunk, batch, group
+
+**Layout**:
+What a client learns when it first mounts an EWF **Image**: its segments with their ETags and sizes, and where each segment's sections and chunk tables lie. A scanner stores it as bytes so that workers skip that work.
+_Avoid_: Image index, segment map
 
 **Compression method**:
 The algorithm a **Member**'s stored bytes are encoded with, such as Deflate, as recorded by the **Archive**.
