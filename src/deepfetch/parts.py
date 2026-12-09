@@ -54,6 +54,15 @@ class Parts:
                 raise
         return self._starts
 
+    def prime(self, source: tuple[SourceObject, ...]) -> None:
+        """Take every object, with its ETag and size, from a stored layout (an EWF
+        Image's, images/ewf.py), so no read HEADs one. Before any read."""
+        self.source = tuple(source)
+        starts = [0]
+        for obj in self.source:
+            starts.append(starts[-1] + obj.size)
+        self._starts = starts
+
     async def _resolve_series(self) -> None:
         """HEAD every object of the series, 16 at a time, and check its digest."""
         series = self.series
