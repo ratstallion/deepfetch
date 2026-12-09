@@ -4,7 +4,15 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+### Documentation
+- The guide explains why solid archives are slow to fetch, why 7z has no checkpoints, and the ways forward. It lists every environment variable deepfetch reads.
+- formats.md lists the zstd fork's Brotli, LZ5 and Lizard coders and legacy lz4 frames as unsupported and not on the roadmap.
+
 ## 1.6.0 - 2026-12-09
+
+### Upgrading
+- Rescan any 7z Archive with BCJ2 folders that 1.5 or earlier scanned. 1.5 could not read BCJ2, so its BCJ2 pointers lack the four inputs and raise `UnsupportedCompressionMethod` on 1.6. Scanning again gives pointers that fetch. The Member keys do not change, so stored records still match.
+- Upgrade workers before scanners. A worker older than 1.6 raises `InvalidPointer` on a 1.6 BCJ2 pointer.
 
 ### Added
 - PPMd, with the new extra `deepfetch[ppmd]` (pyppmd, LGPL-2.1-or-later): zip method 98 (PPMd variant I) and the 7z PPMd coder (variant H). A zip PPMd Member stops at its declared size, as 7-Zip's decoder does, so a stream with no end mark reads. A model over 128 MiB raises before it is allocated.

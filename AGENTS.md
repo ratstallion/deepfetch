@@ -62,6 +62,7 @@ deepfetch.VolumeKey.recovery(digits) | .password(text) | .startup_key(bek_bytes)
 - Default reader: obstore `S3Store`, one per bucket, configured from the `AWS_*` environment variables, with kwargs taking priority. MinIO: `Client(endpoint=..., access_key_id=..., secret_access_key=..., region=..., virtual_hosted_style_request=False, client_options={"allow_http": True})`.
 - `Client(deepfetch.Boto3Reader(s3_client))` uses an existing boto3 client.
 - `Client(deepfetch.LocalReader(root))` reads the file `root/bucket/key`. Use it for tests and local runs.
+- Environment: `AWS_*` for the default reader, `DEEPFETCH_PASSWORD` for the CLI's `--password`, and `DEEPFETCH_ZLIB` for the zlib library a `checkpoints=` scan loads. Full list: docs/guide.md#environment-variables.
 
 ## Errors
 
