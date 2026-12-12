@@ -1,7 +1,9 @@
 """Client.fetch_many and MemberPointer.block: each solid block decoded once. The
 oracle is the bytes put into the Archive, and `fetch` of the same pointer."""
 
+import asyncio
 import bz2
+import gc
 import collections
 import gzip
 import io
@@ -14,7 +16,7 @@ import msgspec
 import pytest
 
 from deepfetch import (
-    Client, CRCMismatch, DeepfetchError, DiscardLimitExceeded, LocalReader, MemberMismatch, SyncClient,
+    Client, CRCMismatch, DeepfetchError, DiscardLimitExceeded, LocalReader, MemberMismatch, ObjectChanged, SyncClient,
 )
 from deepfetch import models
 
@@ -167,6 +169,48 @@ async def test_mixed_pointers_duplicates_and_bad_strings():
                 assert isinstance(data, DeepfetchError)
             else:
                 assert data == expect[models.MemberPointer.decode(str(p)).layers[-1].name]
+
+
+async def test_equal_etags_do_not_merge_distinct_object_versions():
+    class VersionedReader(MemoryReader):
+        async def read_range(self, obj, start, end):
+            if obj.version_id == "expired":
+                raise FileNotFoundError(obj.version_id)
+            async for chunk in super().read_range(obj, start, end):
+                yield chunk
+
+    reader = VersionedReader()
+    reader.put(gzip.compress(tar_of({"a": b"a"})), key="t.tgz")
+    async with Client(reader) as client:
+        p = (await pointers(client, "t.tgz"))["a"]
+
+        def version(name):
+            return msgspec.structs.replace(p, source=(msgspec.structs.replace(p.source[0], version_id=name),))
+
+        current, expired = version("current"), version("expired")
+        assert current.key() == expired.key()
+        assert current.block != expired.block
+        with pytest.raises(FileNotFoundError, match="expired"):
+            await many(client, [current, expired])
+
+
+async def test_concurrent_storage_failures_raise_without_unhandled_tasks():
+    reader = MemoryReader()
+    reader.put(tar_of({"p": b"plain"}), key="p.tar")
+    async with Client(reader) as client:
+        pointer = (await pointers(client, "p.tar"))["p"]
+        reader.put(b"changed", key="p.tar")
+        loop = asyncio.get_running_loop()
+        previous = loop.get_exception_handler()
+        errors = []
+        loop.set_exception_handler(lambda _, context: errors.append(context["message"]))
+        try:
+            with pytest.raises(ObjectChanged):
+                await many(client, [pointer] * 8)
+            gc.collect()
+            assert not errors
+        finally:
+            loop.set_exception_handler(previous)
 
 
 async def test_a_bad_member_fails_alone():

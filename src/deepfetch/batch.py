@@ -37,7 +37,7 @@ async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *,
     storage error raises."""
     from .client import as_pointer
 
-    blocks: dict[str, dict[bytes, _Want]] = {}
+    blocks: dict[str, dict[MemberPointer, _Want]] = {}
     alone: list[tuple[MemberPointer | str, MemberPointer]] = []
     for given in pointers:
         try:
@@ -50,10 +50,9 @@ async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *,
             alone.append((given, pointer))
             continue
         wants = blocks.setdefault(block, {})
-        key = pointer.to_json()
-        if key not in wants:
-            wants[key] = _Want(pointer)
-        wants[key].given.append(given)
+        if pointer not in wants:
+            wants[pointer] = _Want(pointer)
+        wants[pointer].given.append(given)
 
     for wants in blocks.values():
         ordered = sorted(wants.values(), key=lambda w: (w.lo, w.hi))
@@ -79,7 +78,7 @@ class _Want:
         self.lo = layer.offset - self.head
         self.hi = layer.offset + layer.size
         self.given: list[MemberPointer | str] = []
-        self.header = bytearray()
+        self.hcrc = 0
         self.parts: list[bytes] = []
         self.got = 0
         self.done = False
@@ -90,9 +89,9 @@ class _Want:
         if a >= b:
             return
         self.got += b - a
-        n = min(self.head - len(self.header), b - a)
+        n = min(self.layer.offset - (pos + a), b - a)
         if n > 0:
-            self.header += chunk[a : a + n]
+            self.hcrc = zlib.crc32(chunk[a : a + n], self.hcrc)
             a += n
         if a < b:
             self.parts.append(chunk if a == 0 and b == len(chunk) else chunk[a:b])
@@ -103,7 +102,7 @@ class _Want:
         self.parts = []
         layer = self.layer
         if isinstance(layer, TarLayer):
-            if zlib.crc32(self.header) != layer.hcrc:
+            if self.hcrc != layer.hcrc:
                 return MemberMismatch(f"tar header at offset {layer.offset - TAR_HEADER} belongs to a different "
                                       f"Member than {layer.name!r}")
         elif layer.crc32 is not None and zlib.crc32(data) != layer.crc32:
@@ -228,9 +227,13 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
                     break
             if not running:
                 return
-            done, running = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
+            done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            while done:
+                task = done.pop()
+                # Keep the other completed tasks for cleanup if this one raises or the caller stops.
+                running.remove(task)
                 yield task.result()
+                del task
     finally:
         for task in running:
             task.cancel()

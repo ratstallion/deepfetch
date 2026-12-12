@@ -801,8 +801,11 @@ class NtfsFile:
             source = wof_read(algorithm, self.size, packed.size, read_packed, start, end)
         else:
             source = _read_stream(vol, self._stream, start, end, stored=self._stored)
-        async for chunk in source:
-            yield chunk
+        try:
+            async for chunk in source:
+                yield chunk
+        finally:
+            await aclose(source)
 
 
 def _check_decodable(vol: _Volume, data: _Stream, name: str) -> None:
@@ -827,8 +830,11 @@ async def _read_stream(vol: _Volume, data: _Stream, start: int, end: int, stored
     if start < valid:
         compressed = data.flags & _COMPRESSED and not stored
         source = _units(vol, data, start, valid) if compressed else vol.read_mapped(data.runs, start, valid)
-        async for chunk in source:
-            yield chunk
+        try:
+            async for chunk in source:
+                yield chunk
+        finally:
+            await aclose(source)
     n = end - max(start, valid)
     while n > 0:
         k = min(n, len(_ZEROS))
@@ -838,7 +844,7 @@ async def _read_stream(vol: _Volume, data: _Stream, start: int, end: int, stored
 
 # Compressed streams are read in batches of readahead.BATCH logical bytes, up to
 # readahead.DEPTH batches in flight: the stored clusters of a batch's units come in
-# one GET per stretch with gaps under _UNIT_GAP, the stretches read at once.
+# one GET per stretch with gaps under _UNIT_GAP, up to readahead.DEPTH stretches per batch at once.
 _UNIT_GAP = 64 << 10
 
 
@@ -888,7 +894,7 @@ async def _units(vol: _Volume, data: _Stream, start: int, end: int) -> AsyncIter
 
 async def _read_stretches(parent: ByteSource, pieces: list[tuple[int, int]]):
     """Read the (disk offset, length) pieces, merged into stretches whose gaps are
-    under _UNIT_GAP and whose length is at most 2 x readahead.BATCH, all at once.
+    under _UNIT_GAP and whose length is at most 2 x readahead.BATCH, up to readahead.DEPTH at once.
     Returns a function from a piece to its bytes."""
     stretches: list[list[int]] = []
     for off, n in sorted(pieces):
@@ -897,7 +903,20 @@ async def _read_stretches(parent: ByteSource, pieces: list[tuple[int, int]]):
         else:
             stretches.append([off, off + n])
     starts = [s for s, _ in stretches]
-    bufs = await asyncio.gather(*(_read_all(parent, s, e) for s, e in stretches))
+    if len(stretches) == 1:
+        bufs = [await _read_all(parent, *stretches[0])]
+    else:
+        bufs = []
+        for i in range(0, len(stretches), readahead.DEPTH):
+            tasks = [asyncio.create_task(_read_all(parent, s, e))
+                     for s, e in stretches[i : i + readahead.DEPTH]]
+            try:
+                bufs.extend(await asyncio.gather(*tasks))
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
 
     def disk(off: int, n: int) -> bytes:
         k = bisect.bisect_right(starts, off) - 1

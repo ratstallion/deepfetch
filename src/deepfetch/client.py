@@ -60,7 +60,7 @@ from .formats import EWF_LOGICAL, EWF_SIGNATURES, SB_OFFSET, SEVENZIP_SIGNATURE,
 from .formats import is_ext_head as _is_ext_head
 from .formats import is_tar as _is_tar
 from .formats import mount as _mount
-from .source import UNBOUNDED, DecodedSource, read_all
+from .source import UNBOUNDED, DecodedSource, aclose, read_all
 
 if TYPE_CHECKING:
     from .images.bde import VolumeKey
@@ -170,6 +170,7 @@ class Client:
             if hasattr(result, "__await__"):
                 await result
         self._mounted.clear()
+        self._layouts.clear()
 
     # Scan
 
@@ -800,8 +801,10 @@ class Client:
             from .codecs.bzip2 import Indexing
 
             indexing = Indexing(parent)
-            async for record in scan_tar(indexing, chunk_size=chunk_size, restart_at=indexing.restart_at):
-                yield record
+            records = scan_tar(indexing, chunk_size=chunk_size, restart_at=indexing.restart_at)
+            async with contextlib.aclosing(records):
+                async for record in records:
+                    yield record
             return
         kind = getattr(parent, "kind", None)
         if checkpoints is None or kind is None:
@@ -891,9 +894,13 @@ class Client:
             end = min(end, src.size)
         # Every fetch makes at least one GET, even for an empty Member or first=0, so the
         # pin and the wrong-target checks still run and a stale pointer never returns b"".
-        async for chunk in src.read(0, end, discard_limit=discard_limit):
-            for i in range(0, len(chunk), OUTPUT_WINDOW):
-                yield chunk[i : i + OUTPUT_WINDOW]
+        chunks = src.read(0, end, discard_limit=discard_limit)
+        try:
+            async for chunk in chunks:
+                for i in range(0, len(chunk), OUTPUT_WINDOW):
+                    yield chunk[i : i + OUTPUT_WINDOW]
+        finally:
+            await aclose(chunks)
 
     async def fetch_many(self, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None = DEFAULT,
                          password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
