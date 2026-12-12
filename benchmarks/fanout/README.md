@@ -78,3 +78,32 @@ The 24,000-file NTFS disk reached 7,620 files/s as one object and 7,605 as three
 - An E01 mount caches chunk tables up to 64 MiB. A table of 65,534 entries holds 256 KiB, so the cache holds 256 of them. The 2% Image has 4 tables of uneven size, so every lookup hits the cache. A full-size Image has about 107 tables of 65,534 entries, which also fit. `--ewf-tables N` caps the count at N to model a larger Image. With the MFT's table always cached, about 0.4 table loads per fetch would miss. `--ewf-tables 1` gives 0.33 loads per file at 100 workers, the closest setting, and `--ewf-tables 2` gives 0.16. `run` reports table loads per file. `probe` runs one fetch at a time, so concurrent fetches share no loads: at 1 table it makes 1.2 loads per fetch.
 - An E01 mount walks every segment. The 2% Image has 3 segments of 1.4 GiB; a full-size one has about 100. `sources.py` does not build the 97-segment copy that `e01-ntfs-97seg` reads: build it with `ewfacquire -S 30MiB` from the same disk.
 - Each worker fetches 240 files instead of 12,000, so a mount is spread over fewer fetches. `probe` reports the mount cost apart, and `run` reports the middle 80% rate.
+
+## Verify a full archive
+
+Run these commands in the fan-out Linux container at the repository root. Use a fresh directory for each tar run.
+
+```sh
+python benchmarks/fanout/scale.py /tmp/pilot --files 300 --workers 3
+python benchmarks/fanout/scale.py /tmp/scale
+```
+
+The default builds a 177 GB tar with 1,200,000 files. Allow at least 190 GB of free space on both the Docker host and the container filesystem. Docker Desktop can retain the allocated disk space after the container exits. The full run used a 22 GiB container limit.
+
+The generator hashes each file before it enters the archive. The scan checks names and sizes. Workers fetch shuffled pointers and check every SHA-256. The fetch rate includes worker startup and hashing. Build and scan times are separate. This uses the simulated store.
+
+## Compare E01 layouts
+
+Use the benchmark tree at /data/tree and acquisitions of the same disk under /data/src. For example, given disk.dd, disk.E01 and the 30 MiB copy above, create another acquisition in a new directory.
+
+```sh
+mkdir /data/src/scale18
+ewfacquire -u -q -t /data/src/scale18/disk -c deflate:fast -f encase6 -S 2MiB -b 64 -C bench -D scale18 -E 1 -e bench -N none /data/src/disk.dd
+python benchmarks/fanout/scale.py /data --images disk.E01 seg/disk.E01 scale18/disk.E01 --workers 100 --compare
+```
+
+The script checks reads against the local tree. It runs once without saved layouts and once with them. Omit `--compare` for the second run alone. Add `--s3-bucket NAME` to read existing segments at the listed keys with the client's AWS environment settings. The script does not upload data. Request counts cover workers only. The median first result measures each worker's time to its first verified file across all images.
+
+## Check large offsets
+
+Run `python benchmarks/fanout/large_ewf.py` in the same container. It creates EWF data on demand and checks reads across all 1,999 segment boundaries of a virtual 4.26 TB medium. Use this to check offsets and layout reuse. It cannot measure physical storage throughput.
