@@ -18,6 +18,7 @@ Sources, under `<root>/src/`:
   fs.7z             7-Zip LZMA2, solid
   disk.E01 ...      EnCase 6 E01, deflate fast, 32 KiB chunks, of an MBR disk
                     holding one NTFS partition
+  disk.dd           the same disk as one object and in 2 GiB parts (disk.dd.001 ...)
   fs.apfs           an APFS container with one volume, from tests/apfsfix.py
 
 Decoder-heavy sources, where every fetch runs one of deepfetch's own decoders:
@@ -37,6 +38,7 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 FULL_FILES = 1_200_000
@@ -168,7 +170,30 @@ def build_e01(root: Path) -> None:
         os.remove(device)
     sh(f"ewfacquire -u -q -t {src}/disk -c deflate:fast -f encase6 -S 1.4GiB -b 64 "
        f"-C bench -D fanout -E 1 -e bench -N none {disk}")
+    disk.replace(src / "disk.dd")
     shutil.rmtree(work)
+
+
+def build_raw(root: Path) -> None:
+    """Reuse the acquired disk, or export it from an existing E01 sample."""
+    src = root / "src"
+    disk = src / "disk.dd"
+    if not disk.exists():
+        build_e01(root)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        work = Path(tmp)
+        if not disk.exists():
+            # The tool writes its completion message to stdout even with -q.
+            subprocess.run(["ewfexport", "-u", "-q", "-f", "raw", "-S", "1TiB", "-t",
+                            str(work / "disk"), str(src / "disk.E01")], check=True)
+            (work / "disk.raw").replace(disk)
+        if (src / "disk.dd.001").exists():
+            return
+        subprocess.run(["split", "-b", "2G", "-d", "--numeric-suffixes=1", "-a", "3",
+                        str(disk), str(work / "disk.dd.")], check=True)
+        # Publish the first part last so an interrupted build can restart.
+        for part in sorted(work.glob("disk.dd.*"), reverse=True):
+            part.replace(src / part.name)
 
 
 def build_apfs(root: Path) -> None:
@@ -323,7 +348,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", type=Path)
     ap.add_argument("--files", type=int, default=24_000)
-    steps = {"archives": build_archives, "e01": build_e01, "apfs": build_apfs, "ntfs-lznt1": build_ntfs_lznt1,
+    steps = {"archives": build_archives, "e01": build_e01, "raw": build_raw, "apfs": build_apfs,
+             "ntfs-lznt1": build_ntfs_lznt1,
              "ntfs-wof": build_ntfs_wof, "apfs-lzfse": build_apfs_lzfse, "ext4": build_ext4}
     ap.add_argument("--only", nargs="*", choices=tuple(steps), default=tuple(steps))
     args = ap.parse_args()

@@ -51,6 +51,8 @@ FORMATS = {
     "tar.gz+cp": ("fs.tar.gz", {"checkpoints": "s3://idx/fs.tar.gz.dfci"}),
     # the same object with checkpoints every 1 MiB of tar bytes, not the built-in 4 MiB
     "tar.gz+cp1m": ("fs.tar.gz", {"checkpoints": "s3://idx/fs.tar.gz.1m.dfci", "spacing": 1 << 20}),
+    "raw": ("disk.dd", {}),
+    "raw-split": ("disk.dd.001", {}),
     "e01-ntfs": ("disk.E01", {}),
     "e01-ntfs-97seg": ("seg/disk.E01", {}),  # the same disk in 97 segments of 30 MiB, as many as at full scale
     "apfs": ("fs.apfs", {}),
