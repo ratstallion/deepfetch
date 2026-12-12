@@ -41,6 +41,22 @@ async def test_closing_early_cancels_the_loads_in_flight():
     assert cancelled == started[1:]  # every load still running was cancelled
 
 
+async def test_pure_decode_can_be_cancelled_between_chunks():
+    consumed = []
+
+    def chunks():
+        for i in range(16):
+            consumed.append(i)
+            yield bytes(65536)
+
+    task = asyncio.create_task(readahead.decoded(chunks(), 1 << 20, accelerated=False))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert 0 < len(consumed) < 16
+
+
 async def test_an_error_cancels_the_rest():
     cancelled = []
 

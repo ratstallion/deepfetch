@@ -14,7 +14,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - The fan-out benchmark has sources for `tar.bz2`, single and split raw disks, and `run --grouped`, which fetches through `fetch_many`.
 
 ### Changed
-- Compressed files in NTFS, CompactOS (WOF) and macOS compression read 4 batches of chunks at once, and WOF and decmpfs read a file's chunk table in one GET. A 64 MiB file fetches in 0.3 to 0.4 s, from 3.4 s. With the extras, `ntfs-wof` rises from 4,142 to 8,752 files/s, `apfs-lzfse` from 3,605 to 6,936 and `ntfs-lznt1` from 7,344 to 9,028. A batch of 1 MiB or more decodes in a worker thread.
+- Compressed files in NTFS, CompactOS (WOF) and macOS compression read 4 batches of chunks at once, and WOF and decmpfs read a file's chunk table in one GET. With the decoder extras, a 64 MiB file fetches in 0.3 to 0.4 s, from 3.4 s. With the extras, `ntfs-wof` rises from 4,142 to 8,388 files/s, `apfs-lzfse` from 3,605 to 7,000 and `ntfs-lznt1` from 7,344 to 8,808. For large batches native decoders run in a worker thread and Python decoders yield between chunks. Both use the same storage requests.
 
 ### Documentation
 - The glossary defines Restart point, Solid block and Layout. ADRs 0023 to 0025 record the three decisions.

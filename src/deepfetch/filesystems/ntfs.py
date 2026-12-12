@@ -855,6 +855,8 @@ async def _units(vol: _Volume, data: _Stream, start: int, end: int) -> AsyncIter
     unit = vol.cluster << data.cunit
     mapped = (data.runs[-1].vcn + data.runs[-1].length) * vol.cluster if data.runs else 0
 
+    accelerated = native.fwnt() is not None
+
     def batches():
         """Each batch's units as (logical start, logical end, disk pieces)."""
         lo = start - start % unit
@@ -872,23 +874,21 @@ async def _units(vol: _Volume, data: _Stream, start: int, end: int) -> AsyncIter
     def load(units):
         return _read_stretches(vol.parent, [p for _, _, pieces in units for p in pieces if p[0] is not None])
 
-    def plain(units, disk) -> list[bytes]:
-        out = []
+    def plain(units, disk):
         for ulo, uhi, pieces in units:
             s, e = max(start, ulo), min(end, uhi)
             stored = [disk(off, n) for off, n in pieces if off is not None]
             if not stored:
-                out.append(_ZEROS[: e - s])
+                yield _ZEROS[: e - s]
             elif sum(map(len, stored)) == uhi - ulo:
-                out.append(b"".join(stored)[s - ulo : e - ulo])
+                yield b"".join(stored)[s - ulo : e - ulo]
             else:
                 decoded = lznt1_decompress(b"".join(stored), unit)
-                out.append((decoded + bytes(unit - len(decoded)))[s - ulo : e - ulo])
-        return out
+                yield (decoded + bytes(unit - len(decoded)))[s - ulo : e - ulo]
 
     async with contextlib.aclosing(readahead.ahead(batches(), load)) as loaded:
         async for units, disk in loaded:
-            for piece in await readahead.decoded(lambda: plain(units, disk), len(units) * unit):
+            for piece in await readahead.decoded(plain(units, disk), len(units) * unit, accelerated):
                 yield piece
 
 
