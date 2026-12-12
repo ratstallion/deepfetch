@@ -479,7 +479,10 @@ class MemberPointer(msgspec.Struct, **_STRUCT):
         if not self.layers:
             return None
         layer, above = self.layers[-1], self.layers[:-1]
-        ident: dict = {"layers": list(above), "source": [s.identity() for s in self.source]}
+        # Equal ETags can name distinct versions. Each fetch must use its own version pin.
+        sources = [s.identity() if s.version_id is None else {**s.identity(), "version_id": s.version_id}
+                   for s in self.source]
+        ident: dict = {"layers": list(above), "source": sources}
         if self.series is not None:
             ident["series"] = self.series.identity()
         if isinstance(layer, SevenZipLayer):

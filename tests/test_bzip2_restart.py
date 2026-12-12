@@ -128,6 +128,27 @@ class _Decoded:
         self.stored = _Bytes(data)
 
 
+async def test_closing_scan_closes_the_bzip2_source():
+    class Reader(MemoryReader):
+        active = 0
+
+        async def read_range(self, obj, start, end):
+            self.active += 1
+            try:
+                async for chunk in super().read_range(obj, start, end):
+                    yield chunk
+            finally:
+                self.active -= 1
+
+    reader = Reader()
+    headers = b"".join(bz2.compress(tarfile.TarInfo(str(i)).tobuf()) for i in range(20))
+    reader.put(headers + bz2.compress(bytes(1024)), key="t.tar.bz2")
+    async with Client(reader) as client:
+        async with await client.scan("b", "t.tar.bz2") as scan:
+            assert (await anext(aiter(scan))).name == "0"
+        assert reader.active == 0
+
+
 async def blocks(stored: bytes) -> tuple[bytes, list]:
     """The decoded bytes of `stored` and the Restart of every block after the first."""
     indexing = Indexing(_Decoded(stored))

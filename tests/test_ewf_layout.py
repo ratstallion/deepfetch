@@ -10,7 +10,7 @@ from io import BytesIO
 import msgspec
 import pytest
 
-from deepfetch import Client, MemberPointer
+from deepfetch import Client, MemberPointer, SyncClient
 from deepfetch.errors import ObjectChanged
 from deepfetch.images.ewf import EwfContainer
 from deepfetch.models import EwfLayer, make_series
@@ -76,6 +76,27 @@ def series_image(reader: MemoryReader, stem: str, fill: bytes) -> MemberPointer:
     series = make_series(source)
     assert series is not None
     return MemberPointer.of((), (EwfLayer(size=10 * 32768, chunk=32768),), series)
+
+
+async def test_sync_layout_survives_mount_eviction_until_close():
+    from test_ex01 import put
+
+    reader = MemoryReader()
+    jobs = []
+    for name in ("deflate", "bzip2"):
+        put(reader, name, stem=name)
+        pointers, layout = await scanned(reader, name + ".Ex01")
+        async with Client(reader) as client:
+            jobs.append((layout, str(pointers[0]), await client.fetch(pointers[0])))
+
+    reader.calls.clear()
+    with SyncClient(reader, mount_cache_size=1) as worker:
+        for layout, _, _ in jobs:
+            worker.add_layout(layout)
+        for _, pointer, expected in jobs + jobs:
+            assert worker.fetch(pointer) == expected
+        assert not any(call[0] == "head" for call in reader.calls)
+    assert not worker.client._layouts
 
 
 async def test_a_series_layout_skips_every_head_and_is_not_used_for_another_image():
