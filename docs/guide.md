@@ -126,32 +126,41 @@ An E01 is usually split into segment files, often 2 GB each, so a 2 TB Image has
 
 A layout is the result of that work, written down once. The scanner has already done it, so it saves the result as bytes. A worker that is given those bytes skips the HEADs and the section walk: the 97-segment first fetch drops to 5 GETs and no HEADs, about 0.11 s.
 
-1. In the scanner, after the scan, take the layout from any pointer into the Image and store it:
+1. Choose a new `image_id` for each scan. Store the layout when the first record arrives, before sending any jobs. MongoDB stores the bytes as BinData.
 
    ```python
-   scan = await client.scan("evidence", "laptop.E01")
-   records = [r async for r in scan]
-   layout = await client.layout(scan.pointer(records[0]))   # bytes, or None if not an EWF Image
-   if layout is not None:
-       await db.layouts.insert_one({"_id": image_id, "layout": layout})   # Mongo stores bytes as BinData
+   saved = False
+   async for path, record, pointer in client.walk("evidence", "laptop.E01", nested=False):
+       if not saved:
+           layout = await client.layout(pointer)
+           if layout is not None:
+               await db.layouts.update_one({"_id": image_id}, {"$set": {"layout": layout}}, upsert=True)
+           saved = True
+       if record.kind == "file":
+           queue.send({"image_id": image_id, "pointer": str(pointer)})
    ```
 
-   `image_id` is your own name for the Image. Put it in every fetch job for that Image, next to the pointer.
-
-2. In each worker, give the client the layout before the first fetch from that Image, once per process:
+2. Load the layout once per Image in each worker process. Concurrent jobs for that Image share the first lookup. The lock covers setup only, so fetches run in parallel. This example uses one async client per process and the PyMongo async API.
 
    ```python
-   loaded = set()   # Image ids this process's client already has
+   import asyncio
+   from collections import defaultdict
+   from pymongo.errors import PyMongoError
+
+   locks = defaultdict(asyncio.Lock)
+   loaded = set()
 
    async def fetch_job(job):
-       if job["image_id"] not in loaded:
-           doc = await db.layouts.find_one({"_id": job["image_id"]})
-           if doc is not None:
+       image_id = job["image_id"]
+       async with locks[image_id]:
+           if image_id not in loaded:
                try:
-                   client.add_layout(doc["layout"])
-               except ValueError:
-                   pass   # a layout this release does not read: fetch without it
-           loaded.add(job["image_id"])
+                   doc = await db.layouts.find_one({"_id": image_id})
+                   if doc is not None:
+                       client.add_layout(doc["layout"])
+               except (PyMongoError, ValueError):
+                   pass  # Mount directly on the first fetch.
+               loaded.add(image_id)
        return await client.fetch(job["pointer"])
    ```
 
@@ -355,7 +364,7 @@ Not found and denied do not get better with retries. Other storage errors are wo
 - **Tar scans.** A tar has no index, so a scan walks its headers, and each header gives the place of the next. Reading the data between headers costs bandwidth, while hopping over it costs a round trip that must finish before the next header can be read. A scan therefore reads through every gap up to 64 MiB, with 32 windows of 4 MiB in flight, and hops only over larger Members. On a store with 20 ms per GET, an iOS file system extraction of 1 million files and about 740 GB scans in about 8 minutes.
 - **Memory.** Every decoder call produces at most 1 MiB, and scans read in `chunk_size` windows (8 MiB). A tar scan holds up to 128 MiB in flight. A scan's memory grows with the number of directories, and for ext with the number of inodes (about 70 bytes each).
 - **Compressed files in a Filesystem.** A file under NTFS compression, CompactOS (WOF) or macOS compression is read in batches of chunks, 4 MiB decoded each, with 4 batches in flight, so a large file costs about one request latency per 4 batches rather than one per batch. WOF and decmpfs read the chunk table of a file up to 1 GiB in one GET before the chunks. A 64 MiB CompactOS file fetches in 0.3 to 0.4 s on a store with 20 ms per GET, where 1.7 took 3.4 s.
-- **Throughput.** Stream decoders (Deflate, LZMA and the rest) run in worker threads, so one process with several threads decodes in parallel. The chunks of NTFS compression, CompactOS (WOF) and macOS compressed files decode on the client's event loop, except a batch of 1 MiB or more, which decodes in a worker thread. Give each process its own client and run several processes. deepfetch has its own decoders for these, in pure Python. On Linux, one core decodes about 19 MB/s of LZNT1, 7 to 9 MB/s of XPRESS Huffman (CompactOS's default), 10 MB/s of LZX, 10 to 25 MB/s of LZFSE and 25 MB/s of LZVN. At 100 workers on 28 threads, a source whose every file is compressed this way reaches about GATE_PURE_LZNT1 files/s with LZNT1, GATE_PURE_WOF with XPRESS and GATE_PURE_LZFSE with LZFSE, against 9,000 to 11,000 for zip or tar. `deepfetch[ntfs]` decodes LZNT1 and XPRESS Huffman 7 to 28 times as fast, and `deepfetch[lzfse]` LZFSE and LZVN 25 to 50 times, on Linux and macOS. With both installed, the same sources reach about GATE_X_LZNT1, GATE_X_WOF and GATE_X_LZFSE files/s. They give the same bytes. On corrupt data they can differ from the pure decoders: libfwnt's XPRESS can return bytes where a pure decoder raises `CorruptData`, since none of these formats carries a checksum. Whenever a compiled decoder fails, the pure one decides. LZX, LZBITMAP and ADC stay pure Python: libfwnt gets some LZX chunks wrong, and the others have no package.
+- **Throughput.** Stream decoders (Deflate, LZMA and the rest) run in worker threads, so one process with several threads decodes in parallel. The chunks of NTFS compression, CompactOS (WOF) and macOS compressed files decode on the client's event loop, except a batch of 1 MiB or more, which decodes in a worker thread. Give each process its own client and run several processes. deepfetch has its own decoders for these, in pure Python. On Linux, one core decodes about 19 MB/s of LZNT1, 7 to 9 MB/s of XPRESS Huffman (CompactOS's default), 10 MB/s of LZX, 10 to 25 MB/s of LZFSE and 25 MB/s of LZVN. At 100 workers on 28 threads, a source whose every file is compressed this way reaches about 3,782 files/s with LZNT1, 1,476 with XPRESS and 1,655 with LZFSE, against 9,000 to 11,000 for zip or tar. `deepfetch[ntfs]` decodes LZNT1 and XPRESS Huffman 7 to 28 times as fast, and `deepfetch[lzfse]` LZFSE and LZVN 25 to 50 times, on Linux and macOS. With both installed, the same sources reach about 9,028, 8,752 and 6,936 files/s. They give the same bytes. On corrupt data they can differ from the pure decoders: libfwnt's XPRESS can return bytes where a pure decoder raises `CorruptData`, since none of these formats carries a checksum. Whenever a compiled decoder fails, the pure one decides. LZX, LZBITMAP and ADC stay pure Python: libfwnt gets some LZX chunks wrong, and the others have no package.
 
 ## Solid archives
 
@@ -365,7 +374,7 @@ A solid archive compresses many files as one stream. To reach a file, a fetch de
 - A `.tar.xz`, `.tar.bz2`, `.tar.zst` or `.tar.lz4`: the whole tar is one stream.
 - A file inside a bzip2, xz, Zstandard or lz4 Member of a zip, if that Member is itself an archive.
 
-A single `fetch` from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` with a checkpoint index is the exception, because a fetch starts within 1 MiB of its file. `.tar.bz2` is partly an exception: a scan records the bzip2 block each file starts in, so a fetch decodes from there, but bzip2 decodes at about 32 MB/s per core, so single fetches reach about GATE_BZ2_SINGLE files/s at 100 workers.
+A single `fetch` from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` with a checkpoint index is the exception, because a fetch starts within 1 MiB of its file. `.tar.bz2` is partly an exception: a scan records the bzip2 block each file starts in, so a fetch decodes from there, but bzip2 decodes at about 32 MB/s per core, so single fetches reach about 430 files/s at 100 workers.
 
 **Fetch a solid block at once.** `fetch_many` takes many pointers and decodes each solid block once, from its start to its last wanted file, handing each file over as the decode passes it. `pointer.block` names the block a pointer belongs to, or is None for a pointer that is fetched alone. Group the pointers by block on the scan side and send one job per block:
 
@@ -376,8 +385,12 @@ blocks = defaultdict(list)
 async for record in scan:
     if record.kind == "file":
         pointer = scan.pointer(record)
-        blocks[pointer.block].append(str(pointer))   # None collects the pointers with no block
-for block, pointers in blocks.items():
+        block = pointer.block
+        if block is None:
+            queue.send({"pointers": [str(pointer)]})
+        else:
+            blocks[block].append(str(pointer))
+for pointers in blocks.values():
     queue.send({"pointers": pointers})   # one job per block
 
 # in the worker
@@ -388,13 +401,13 @@ async for pointer, data in client.fetch_many(job["pointers"]):
         handle_file(pointer, data)
 ```
 
-- Files come out in archive order, not the order given. Each comes with the pointer as it was given, string or `MemberPointer`. Each pointer given is answered once, so a pointer given twice is answered twice.
+- Files within a block come out in archive order. Files without a block come out as their reads finish. Each comes with the pointer as it was given, string or `MemberPointer`. Each pointer given is answered once, so a pointer given twice is answered twice.
 - A file that fails its own check (CRC, size) is answered with its error in place of bytes, and the rest of the block goes on. When the block's decode itself fails, every file of the block not yet answered gets that error. A storage error, such as `ObjectChanged`, raises.
 - A block is one 7z folder, or for a compressed tar, the files whose seek checkpoint or bzip2 restart point falls in the same 64 MiB of the decoded tar. So a large `.tar.bz2` or `.tar.gz` with checkpoints splits into many blocks for many workers. A `.tar.xz`, `.tar.zst` or `.tar.lz4` and a `.tar.gz` without checkpoints have one block each, which one worker decodes once.
 - `discard_limit` caps only the bytes decoded before a block's first wanted file. Between wanted files, the decode goes on however far apart they are.
-- Pointers with no block are fetched one by one, 8 at once, after the blocks.
+- Within one call, the client fetches pointers without a block up to 8 at a time after the blocks. Give independent files separate jobs to spread them across workers.
 
-At 100 workers on the fan-out benchmark, grouped this way, a solid 7z reaches GATE_G_7Z files/s, `.tar.xz` GATE_G_XZ, `.tar.gz` without checkpoints GATE_G_GZ and `.tar.bz2` GATE_G_BZ2. Ungrouped, each is far below 1,000.
+At 100 workers on the fan-out benchmark, grouped this way, a solid 7z reaches 2,058 files/s, `.tar.xz` 1,835, `.tar.gz` without checkpoints 2,238 and `.tar.bz2` 1,721. Ungrouped, each is far below 1,000.
 
 **Why 7z has no checkpoints.** A gzip checkpoint holds the last 32 KiB of output, which is all Deflate needs to restart. LZMA and LZMA2 need their whole dictionary, 16 to 64 MiB, to restart anywhere except at a dictionary reset. 7-Zip resets the dictionary only when it splits the work across threads. Measured with 7-Zip 24.08 on 262 MiB of text, the resets come every 64 MiB at `-mx5`, every 256 MiB at `-mx9`, and never with `-mmt=1`. LZMA2 decodes at about 106 MiB/s per thread, so at `-mx5` a fetch would still decode 32 MiB on average: about 90 files per second at best, a tenth of zip's rate. Checkpoints would also need a second index format. deepfetch 1.6 therefore leaves 7z without checkpoints.
 
