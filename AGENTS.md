@@ -2,6 +2,12 @@
 
 This page covers what an agent needs to integrate deepfetch, or to change it. Using it: [docs/guide.md](docs/guide.md). Formats and limits: [docs/formats.md](docs/formats.md). Terms: [GLOSSARY.md](GLOSSARY.md).
 
+## Project priorities
+
+- Preserve accuracy. Compare extracted bytes with independent readers or known inputs. Report failed checks explicitly. Preserve stored pointers and Member keys.
+- Measure performance on representative workloads. Track throughput, latency, CPU, memory, requests and bytes transferred. Investigate regressions even above the throughput floor.
+- Keep common tasks simple. Prefer defaults that work across formats. Justify added complexity with measured benefits and keep format details out of the caller's code where possible.
+
 ## What it does
 
 A scan reads the index of an archive or disk image in S3 and lists every file with a pointer. A fetch takes one pointer and returns that file's bytes, usually with one ranged GET, with no scan. Nothing is downloaded whole or extracted to storage.
