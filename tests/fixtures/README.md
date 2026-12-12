@@ -31,3 +31,11 @@ Each folder here reads as one bucket through `LocalReader("tests/fixtures")`: `w
 | HFS+ | `hfs/hfsplus.raw.xz` | |
 
 `applelz/` holds LZVN, LZFSE and LZBITMAP streams for the decoder tests, not files to scan. `rtl/rtl.json.gz` holds LZNT1 and XPRESS Huffman streams that Windows' own `RtlCompressBuffer` wrote, from seeded text, x86-like and mixed inputs (`rtl/make_rtl.py`, run on Windows), for `tests/test_native.py`, which checks the pure and compiled decoders against them. `branch/` holds ARM64 and RISC-V filtered streams from XZ Utils 5.8.4 (`branch/make_branch.py`) for the branch filter tests. `7z-ppmd.zip` comes from `make_compression.py` with 7-Zip 24.08: order 8, a 16 MiB model, restore method 0, with an end mark.
+
+## Independent samples
+
+The optional tests in [independent.py](../independent.py) compare Windows 11 WOF files with Windows hashes, compressed and plain copies on the NPS NTFS disk with fiwalk hashes, and Apple compression streams with the original bytes. They also exercise E01 layout reuse, APFS and HFS+. Each test runs with installed decoders and with the pure Python decoders.
+
+[The manifest](independent.txt) lists SHA-256 and source URL for each file. Save the 18 files (45 MB total) under their original names in a separate directory. Set `DEEPFETCH_SAMPLES` to that directory and run `python -m pytest -q tests/independent.py` from the checkout. The normal suite needs no downloads.
+
+Sources include [qnxprobe](https://github.com/abrignoni/qnxprobe), [Digital Corpora](https://digitalcorpora.org/corpora/disk-images/), [ntfs-forensic](https://github.com/SecurityRonin/ntfs-forensic/tree/main/tests/data), [apfs-forensic](https://github.com/SecurityRonin/apfs-forensic/tree/main/tests/data) and [hfsplus-forensic](https://github.com/SecurityRonin/hfsplus-forensic/blob/main/docs/validation.md).
