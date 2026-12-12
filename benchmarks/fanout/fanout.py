@@ -66,7 +66,7 @@ FORMATS = {
     "apfs-lzfse": ("fs-lzfse.apfs", {}),
     "ext4": ("fs.ext4", {}),
 }
-TREE_FILE = re.compile(r"(^|/)d\d{3}/s\d{2}/f\d{7}_[0-9a-f]{8}\.dat$")
+TREE_FILE = re.compile(r"(^|/)d\d{3,}/s\d{2}/f\d{7}_[0-9a-f]{8}\.dat$")
 RUSTFS = dict(endpoint=os.environ.get("FANOUT_S3", "http://df-rustfs:9000"), access_key_id="deepfetch",
               secret_access_key="deepfetch-secret", region="us-east-1", virtual_hosted_style_request=False,
               client_options={"allow_http": True})
