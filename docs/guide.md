@@ -73,6 +73,19 @@ async with deepfetch.Client() as client:
 
 `fetch` returns the whole file, decoded and checked against its size and CRC. Use `stream` for large files: it yields pieces of at most 1 MiB, and runs the checks when it ends, so treat the bytes as unverified until the loop finishes without an error. `fetch(pointer, first=4096)` returns only the first bytes.
 
+To hash a large file without collecting its contents in memory, consume the stream to completion.
+
+```python
+import hashlib
+
+digest = hashlib.sha256()
+async for piece in client.stream(pointer):
+    digest.update(piece)
+checksum = digest.hexdigest()
+```
+
+Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. For files outside solid blocks it can fetch eight at once. Budget memory for those whole files or use `stream` instead.
+
 ### Synchronous code and dramatiq
 
 `SyncClient` has the same methods, blocking. Create one per process and share it between threads:
@@ -374,7 +387,7 @@ A solid archive compresses many files as one stream. To reach a file, a fetch de
 - A `.tar.xz`, `.tar.bz2`, `.tar.zst` or `.tar.lz4`: the whole tar is one stream.
 - A file inside a bzip2, xz, Zstandard or lz4 Member of a zip, if that Member is itself an archive.
 
-A single `fetch` from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` with a checkpoint index is the exception, because a fetch starts within 1 MiB of its file. `.tar.bz2` is partly an exception: a scan records the bzip2 block each file starts in, so a fetch decodes from there, but bzip2 decodes at about 32 MB/s per core, so single fetches reach about 430 files/s at 100 workers.
+A single `fetch` from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` with a checkpoint index is the exception, because a fetch starts within 1 MiB of its file. For `.tar.bz2`, a scan records the bzip2 block each file starts in. A fetch using a restart checks the whole block CRC even for a small file. Individual reads reached 338 files/s at 100 workers.
 
 **Fetch a solid block at once.** `fetch_many` takes many pointers and decodes each solid block once, from its start to its last wanted file, handing each file over as the decode passes it. `pointer.block` names the block a pointer belongs to, or is None for a pointer that is fetched alone. Group the pointers by block on the scan side and send one job per block:
 
@@ -407,7 +420,7 @@ async for pointer, data in client.fetch_many(job["pointers"]):
 - `discard_limit` caps only the bytes decoded before a block's first wanted file. Between wanted files, the decode goes on however far apart they are.
 - Within one call, the client fetches pointers without a block up to 8 at a time after the blocks. Give independent files separate jobs to spread them across workers.
 
-At 100 workers on the fan-out benchmark, grouped this way, a solid 7z reaches 2,058 files/s, `.tar.xz` 1,835, `.tar.gz` without checkpoints 2,238 and `.tar.bz2` 1,721. Ungrouped, each is far below 1,000.
+At 100 workers on the fan-out benchmark, grouped this way, a solid 7z reaches 2,038 files/s, `.tar.xz` 1,826, `.tar.gz` without checkpoints 2,210 and `.tar.bz2` 1,675. Ungrouped, each is far below 1,000.
 
 **Why 7z has no checkpoints.** A gzip checkpoint holds the last 32 KiB of output, which is all Deflate needs to restart. LZMA and LZMA2 need their whole dictionary, 16 to 64 MiB, to restart anywhere except at a dictionary reset. 7-Zip resets the dictionary only when it splits the work across threads. Measured with 7-Zip 24.08 on 262 MiB of text, the resets come every 64 MiB at `-mx5`, every 256 MiB at `-mx9`, and never with `-mmt=1`. LZMA2 decodes at about 106 MiB/s per thread, so at `-mx5` a fetch would still decode 32 MiB on average: about 90 files per second at best, a tenth of zip's rate. Checkpoints would also need a second index format. deepfetch 1.6 therefore leaves 7z without checkpoints.
 

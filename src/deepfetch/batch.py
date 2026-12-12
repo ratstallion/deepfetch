@@ -176,6 +176,7 @@ async def _block(client: Client, wants: list[_Want], discard_limit: int | None, 
                         result = w.result()
                         for given in w.given:
                             yield given, result
+                        del result
                     else:
                         left.append(w)
                 active = left
@@ -192,6 +193,9 @@ async def _block(client: Client, wants: list[_Want], discard_limit: int | None, 
             for given in w.given:
                 yield given, result
     except Exception as e:
+        # Saved exceptions retain this frame. Drop partial Members before yielding any error.
+        for w in wants:
+            w.parts.clear()
         if _fatal(e):
             raise
         for w in wants:
