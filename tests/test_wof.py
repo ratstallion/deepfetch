@@ -153,6 +153,19 @@ async def wof(algorithm, size, packed, start=0, end=None, short=False) -> bytes:
                                                start, size if end is None else end)])
 
 
+async def test_pure_wof_range_across_decode_slices(monkeypatch):
+    from deepfetch.codecs import native
+
+    monkeypatch.setattr(native, "_fwnt", False)
+    data = random.Random(8).randbytes((1 << 20) + 19)
+    offsets = range(4096, len(data), 4096)
+    packed = struct.pack(f"<{len(offsets)}I", *offsets) + data
+    source = BytesSource(packed)
+    chunks = wof_read(0, len(data), len(packed), source.read, 37, len(data) - 3)
+    assert b"".join([chunk async for chunk in chunks]) == data[37:-3]
+    assert len(source.reads) == 2  # one chunk table, one data read
+
+
 async def test_wof_read_stored_chunks():
     data = random.Random(5).randbytes(4096 * 2 + 10)
     packed = struct.pack("<II", 4096, 8192) + data  # every chunk stored at its full size

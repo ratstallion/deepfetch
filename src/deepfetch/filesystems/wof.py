@@ -71,15 +71,14 @@ async def wof_read(algorithm: int, size: int, packed_size: int, read: Callable[[
     if table > packed_size:
         raise CorruptData(f"WOF chunk table of {table} bytes is larger than its {packed_size}-byte stream")
     body = packed_size - table
+    accelerated = algorithm != LZX and native.fwnt() is not None
     per = max(1, readahead.BATCH // chunk)
 
-    def plain(offs: list[int], i: int, j: int, data: bytes) -> list[bytes]:
-        out = []
+    def plain(offs: list[int], i: int, j: int, data: bytes):
         for k in range(i, j):
             usize = min(chunk, size - k * chunk)
             packed = data[offs[k - i] - offs[0] : offs[k - i + 1] - offs[0]]
-            out.append(packed if len(packed) == usize else decode(packed, usize))
-        return out
+            yield packed if len(packed) == usize else decode(packed, usize)
 
     i, last = start // chunk, (end - 1) // chunk
     while i <= last:
@@ -102,7 +101,8 @@ async def wof_read(algorithm: int, size: int, packed_size: int, read: Callable[[
         async with contextlib.aclosing(readahead.ahead(batches, load)) as loaded:
             async for (b, e), data in loaded:
                 sub = offs[b - i : e - i + 1]
-                for k, out in enumerate(await readahead.decoded(lambda: plain(sub, b, e, data), (e - b) * chunk), b):
+                chunks = await readahead.decoded(plain(sub, b, e, data), (e - b) * chunk, accelerated)
+                for k, out in enumerate(chunks, b):
                     base = k * chunk
                     yield out[max(start, base) - base : min(end, base + len(out)) - base]
         i = t

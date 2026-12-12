@@ -29,7 +29,9 @@ Measures the main way deepfetch is used: one source is scanned once, and each fi
 
 The last four are decoder-heavy: every fetch runs one of deepfetch's own decoders. The image installs the decoder extras (`libfwnt-python`, `lzfse`) in `/opt/extras`, on `PYTHONPATH`. To measure pure Python, run with `-e PYTHONPATH=/repo/src:/repo/tests:/repo/benchmarks/fanout`. `--label` saves a note with each result, and each result lists the extras it could import.
 
-The gate runs the decoder-heavy sources twice. With the extras, each must hold its number in the last release. In pure Python, each must reach 1,000 files/s. In 1.8, with the extras: 9,028 (`ntfs-lznt1`), 8,752 (`ntfs-wof`), 6,936 (`apfs-lzfse`), 9,418 (`ext4`); in pure Python: 3,782, 1,476, 1,655, 9,416.
+The gate runs the decoder-heavy sources twice. With the extras, each must hold its number in the last release. In pure Python, each must reach 1,000 files/s. In 1.8, with the extras: 8,808 (`ntfs-lznt1`), 8,388 (`ntfs-wof`), 7,000 (`apfs-lzfse`), 9,418 (`ext4`); in pure Python: 4,226, 1,518, 2,073, 9,416.
+
+At 100 workers on the same host, alternating 1.7 and 1.8 with the extras disabled, the medians were 4,312 and 4,226 files/s for LZNT1, 1,559 and 1,518 for XPRESS, and 2,080 and 2,073 for LZFSE. The median longest fetch fell from 4.38 to 4.13 s, 14.38 to 12.48 s and 8.54 to 7.96 s respectively. These are whole-run rates on the 24,000-file sample. Pure Python and native decoders use the same read sizes.
 
 The solid sources (`7z`, `tar.xz`, `tar.gz`, `tar.bz2`) reach the floor only through `fetch_many`, so the gate runs them with `run --grouped`. In 1.8: 2,058, 1,835, 2,238 and 1,721 files/s.
 

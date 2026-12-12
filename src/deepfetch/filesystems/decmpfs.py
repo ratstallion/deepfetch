@@ -31,7 +31,7 @@ import zlib
 from typing import AsyncIterator, Awaitable, Callable, NamedTuple
 
 from .. import readahead
-from ..codecs import applelz
+from ..codecs import applelz, native
 from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
 XATTR = "com.apple.decmpfs"
@@ -170,6 +170,7 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         raise InvalidArchive(f"decmpfs type {info.type} file has no resource fork")
     kind = _IN_FORK[info.type]
     count = -(-info.size // _CHUNK)
+    accelerated = kind == "zlib" or (kind in ("LZFSE", "LZVN") and native.has_lzfse())
     per = max(1, readahead.BATCH // _CHUNK)
     i, last = start // _CHUNK, (end - 1) // _CHUNK
     ahead = b""  # bytes [0, len(ahead)) of the fork, read once for a zlib fork
@@ -193,13 +194,11 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         if stored != count:
             raise CorruptData(f"decmpfs zlib resource fork lists {stored} chunks for {info.size} bytes")
 
-    def plain(spans: list[tuple[int, int]], i: int, data: bytes, lo: int) -> list[bytes]:
-        out = []
+    def plain(spans: list[tuple[int, int]], i: int, data: bytes, lo: int):
         for k, (s, e) in enumerate(spans):
             n = i + k
-            out.append(_chunk(kind, data[s - lo : e - lo], min(_CHUNK, info.size - n * _CHUNK),
-                              f"type {info.type} chunk {n}"))
-        return out
+            yield _chunk(kind, data[s - lo : e - lo], min(_CHUNK, info.size - n * _CHUNK),
+                         f"type {info.type} chunk {n}")
 
     while i <= last:
         t = min(last + 1, i + _TABLE_SPAN)  # this table read covers chunks [i, t)
@@ -226,7 +225,8 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         async with contextlib.aclosing(readahead.ahead(batches, load)) as loaded:
             async for (b, e), (data, lo) in loaded:
                 sub = spans[b - i : e - i]
-                for n, out in enumerate(await readahead.decoded(lambda: plain(sub, b, data, lo), (e - b) * _CHUNK), b):
+                chunks = await readahead.decoded(plain(sub, b, data, lo), (e - b) * _CHUNK, accelerated)
+                for n, out in enumerate(chunks, b):
                     base_out = n * _CHUNK
                     yield out[max(start, base_out) - base_out : min(end, base_out + len(out)) - base_out]
         i = t

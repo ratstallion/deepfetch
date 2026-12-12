@@ -48,7 +48,19 @@ async def ahead(items: Iterable[K], load: Callable[[K], Awaitable[T]],
         await asyncio.gather(*(task for _, task in pending), return_exceptions=True)
 
 
-async def decoded(decode: Callable[[], T], size: int) -> T:
-    """`decode()`, in a worker thread when it makes at least 1 MiB, so the event loop
-    keeps the next batches' reads moving while a large batch decodes."""
-    return await asyncio.to_thread(decode) if size >= 1 << 20 else decode()
+async def decoded(chunks: Iterable[bytes], size: int, accelerated: bool) -> list[bytes]:
+    """Keep large reads intact. Native decoders can run alongside the event loop.
+    Pure Python competes for the GIL, so give other reads a turn every 512 KiB."""
+    if size < 1 << 20:
+        return list(chunks)
+    if accelerated:
+        return await asyncio.to_thread(list, chunks)
+    out = []
+    pending = 0
+    for chunk in chunks:
+        out.append(chunk)
+        pending += len(chunk)
+        if pending >= 512 << 10:
+            await asyncio.sleep(0)
+            pending = 0
+    return out
