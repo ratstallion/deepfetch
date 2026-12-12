@@ -391,6 +391,10 @@ class RestartDecoder:
         """Output of the current block. A block that fails before any output has a
         false end: the walk drops it and tries the next magic."""
         d, block = self._d, self._block
+        if self._out and d.eof:
+            # A verified block spans calls. Replay only if the caller needs more.
+            self._d = d = bz2.BZ2Decompressor()
+            d.decompress(block.stream(), self._out)
         data, self._input = self._input, b""
         try:
             out = d.decompress(data, max_length)
@@ -405,6 +409,13 @@ class RestartDecoder:
             self._d = None
             self._walk.reject(block)
             return b""
+        if not self._out and not d.eof:
+            # Even a short range must check the block CRC before returning bytes.
+            # Drain in bounded pieces. A typical block fits in the first call.
+            while not d.eof:
+                _more(d, block)
+            self._out = len(out)
+            return out
         self._out += len(out)
         if d.eof:
             self._d = None

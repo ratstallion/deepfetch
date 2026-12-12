@@ -100,6 +100,29 @@ async def test_a_pointer_without_its_restart_fetches_as_before():
         assert await client.fetch(old, discard_limit=None) == FILES["last"]
 
 
+async def test_short_fetch_checks_the_rest_of_its_restart_block():
+    raw = tar_of({"pad": bytes(512), "small": b"hello", "large": bytes(2 << 20)})
+    first = bz2.compress(raw[:1024])
+    stored = first + bz2.compress(raw[1024:])
+    reader = MemoryReader()
+    reader.put(stored, key="t.tar.bz2")
+    async with Client(reader) as client:
+        found = await scan(client, "t.tar.bz2")
+        pointer = found["small"][1]
+        large = found["large"][1]
+        assert await client.fetch(large) == bytes(2 << 20)
+        assert pointer.layers[-1].restart is not None
+        assert await client.fetch(pointer) == b"hello"
+        bad = bytearray(stored)
+        bad[len(first) + 10] ^= 1  # First byte of the second stream's block CRC.
+        source = reader.put(bytes(bad), key="bad.tar.bz2")
+        pointer = msgspec.structs.replace(pointer, source=(source,))
+        with pytest.raises(CorruptData):
+            await client.fetch(pointer)
+        [(given, error)] = [item async for item in client.fetch_many([pointer])]
+        assert given == pointer and isinstance(error, CorruptData)
+
+
 async def test_a_corrupt_block_fails_the_scan():
     bad = bytearray(ONE)
     bad[len(bad) // 2] ^= 0x40

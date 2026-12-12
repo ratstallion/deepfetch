@@ -16,7 +16,8 @@ import msgspec
 import pytest
 
 from deepfetch import (
-    Client, CRCMismatch, DeepfetchError, DiscardLimitExceeded, LocalReader, MemberMismatch, ObjectChanged, SyncClient,
+    Client, CorruptData, CRCMismatch, DeepfetchError, DiscardLimitExceeded, LocalReader, MemberMismatch, ObjectChanged,
+    SyncClient,
 )
 from deepfetch import models
 
@@ -231,6 +232,34 @@ async def test_a_bad_member_fails_alone():
         got = dict(await many(client, given))
         assert isinstance(got.pop(given[1]), CRCMismatch)
         assert got == {p: await client.fetch(p) for p in got}
+
+
+async def test_saved_errors_release_partial_members():
+    import tracemalloc
+    import zlib
+
+    raw = tar_of({"large": bytes(8 << 20)})
+    encoder = zlib.compressobj(wbits=31)
+    start = encoder.compress(raw[:6 << 20]) + encoder.flush(zlib.Z_FULL_FLUSH)
+    end = encoder.compress(raw[6 << 20:]) + encoder.flush()
+    reader = MemoryReader(chunk=4096)
+    reader.put(start + end, key="good.tgz")
+    # Invalid Deflate block after six MiB of successful output.
+    bad = reader.put(start + b"\x07" + end[1:], key="bad.tgz")
+    async with Client(reader) as client:
+        good = (await pointers(client, "good.tgz"))["large"]
+        pointer = msgspec.structs.replace(good, source=(bad,))
+        tracing = tracemalloc.is_tracing()
+        if not tracing:
+            tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            [(given, error)] = await many(client, [pointer])
+            assert given == pointer and isinstance(error, CorruptData)
+            assert tracemalloc.get_traced_memory()[0] - before < 4 << 20
+        finally:
+            if not tracing:
+                tracemalloc.stop()
 
 
 async def test_a_corrupt_stream_fails_the_rest_of_its_block():
