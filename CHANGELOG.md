@@ -2,7 +2,7 @@
 
 All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): a pointer or Member key that one release writes, every later release reads and fetches (see [CONTRIBUTING.md](CONTRIBUTING.md)). Each release's full behaviour is in [docs/spec/](docs/spec/).
 
-## 1.8.0 - Unreleased
+## 1.8.0 - 2026-12-13
 
 ### Upgrading
 - Upgrade workers before scanners. A 1.8 scanner writes a restart point for each tar header after the first bzip2 block. Workers on deepfetch 1.7 and earlier reject those pointers with `InvalidPointer`. Member keys do not change, and 1.7 pointers still fetch.
