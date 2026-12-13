@@ -15,7 +15,7 @@ from typing import overload, AsyncIterator, BinaryIO, Coroutine, Iterable, Itera
 
 from .client import DEFAULT, Client, Scan
 from .errors import DeepfetchError
-from .destination import Destination, destination, write_all
+from .destination import Destination, OpenFile, destination, write_all
 from .models import ManifestEntry, MemberPointer, Record
 
 T = TypeVar("T")
@@ -92,7 +92,7 @@ class SyncClient:
     def scan_member(self, pointer: MemberPointer | str, **kwargs) -> SyncScan:
         return SyncScan(self, self._run(self._client.scan_member(pointer, **kwargs)))
 
-    def manifest(self, bucket: str, key: str | Sequence[str], *,
+    def manifest(self, bucket: str | MemberPointer, key: str | Sequence[str] | None = None, *,
                  nested: bool | str | tuple[str, ...] = False,
                  skipped: list[tuple[str, DeepfetchError]] | None = None, **options) -> Iterator[ManifestEntry]:
         """See Client.manifest."""
@@ -133,6 +133,17 @@ class SyncClient:
             return None
         return self._run(self._client.fetch(pointer, first=first, raw=raw, discard_limit=discard_limit,
                                             password=password, keys=keys))
+
+    def write_many(self, pointers: Iterable[MemberPointer | str], open_file: OpenFile, **options) -> int:
+        """See Client.write_many. Open and write each destination on the calling thread."""
+        count = 0
+        with closing(self.stream_many(pointers, **options)) as files:
+            for given, chunks in files:
+                with open_file(given) as output:
+                    for chunk in chunks:
+                        write_all(output, chunk)
+                count += 1
+        return count
 
     def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
                password: str | bytes | None = None, keys=()) -> Iterator[bytes]:

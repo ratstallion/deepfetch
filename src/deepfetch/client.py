@@ -13,6 +13,7 @@ import re
 import bisect
 import contextlib
 import hashlib
+import io
 import itertools
 from collections import OrderedDict, deque
 from typing import overload, TYPE_CHECKING, AsyncIterator, BinaryIO, Iterable, Mapping, Sequence
@@ -22,7 +23,7 @@ import msgspec
 from . import __version__
 from . import manifest as _manifest
 from .codecs.decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
-from .destination import Destination, destination, write_all
+from .destination import Destination, OpenFile, destination, write_chunks
 from .errors import DeepfetchError, InvalidArchive, InvalidPointer, NotAnArchive, ObjectChanged
 from .archives.gzip import MAGIC as GZIP_MAGIC
 from .archives.gzip import gzip_record
@@ -227,18 +228,19 @@ class Client:
                                 snapshots=snapshots)
         return await _only_snapshots(scan, snapshots)
 
-    async def manifest(self, bucket: str, key: str | Sequence[str], *,
+    async def manifest(self, bucket: str | MemberPointer, key: str | Sequence[str] | None = None, *,
                        nested: bool | str | tuple[str, ...] = False,
                        skipped: list[tuple[str, DeepfetchError]] | None = None,
                        **options) -> AsyncIterator[ManifestEntry]:
         """Yield files across partitions. Nested archives stay files unless nested is set.
+        Pass a queued pointer alone to list its contents with relative paths.
         Unreadable containers raise at completion unless the caller supplies a skipped list.
         """
         errors = [] if skipped is None else skipped
-        async with contextlib.aclosing(self.walk(bucket, key, nested=nested, skipped=errors, **options)) as records:
-            async for path, record, pointer in records:
+        async with contextlib.aclosing(self._discover(bucket, key, nested=nested, skipped=errors, **options)) as records:
+            async for path, record, pointer, expanded in records:
                 if record.kind == "file":
-                    yield ManifestEntry(path, record.size, str(pointer))
+                    yield ManifestEntry(path, record.size, str(pointer), expanded)
         if skipped is None and errors:
             path, error = errors[0]
             error.add_note(f"Manifest incomplete at {path!r} ({len(errors)} skipped)")
@@ -281,12 +283,25 @@ class Client:
         A bare compressed stream stores no name, so inside another file it is walked
         at that file's path plus its name without the suffix (`a.txt.gz/a.txt`). As
         the object itself, its path is empty."""
+        entries = self._discover(bucket, key, nested=nested, concurrency=concurrency, version_id=version_id,
+                                 password=password, keys=keys, deleted=deleted, snapshots=snapshots, skipped=skipped)
+        async with contextlib.aclosing(entries):
+            async for path, record, pointer, _ in entries:
+                yield path, record, pointer
+
+    async def _discover(self, bucket, key, *, nested, concurrency=16, version_id=None, password=None,
+                        keys=(), deleted=False, snapshots=False, skipped=None):
         if isinstance(nested, str):
             nested = (nested,)
         if isinstance(nested, tuple):
             nested = tuple(s.lower() for s in nested)
         keys = _keys(keys)
-        scan = await self.scan(bucket, key, version_id=version_id, password=password, keys=keys, deleted=deleted)
+        if key is None:
+            if version_id is not None:
+                raise ValueError("a member pointer already identifies its source version")
+            scan = await self.scan_member(bucket, password=password, keys=keys, deleted=deleted)
+        else:
+            scan = await self.scan(bucket, key, version_id=version_id, password=password, keys=keys, deleted=deleted)
         async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
                                                   snapshots, skipped)) as items:
             async for item in items:
@@ -294,7 +309,7 @@ class Client:
 
     async def _walk(self, scan: Scan, base: str, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple,
                     deleted: bool, snapshots: bool, skipped: list | None,
-                    ) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
+                    ) -> AsyncIterator[tuple[str, Record, MemberPointer, bool]]:
         async def inside(record: Record, pointer: MemberPointer, name: str) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
@@ -329,7 +344,7 @@ class Client:
                     name = record.path or (_decoded_name(base) if base else "")
                     path = f"{base}/{name}" if base and name else base or name
                     if not nested and record.kind != "container" and not pending:
-                        yield path, record, pointer
+                        yield path, record, pointer, False
                         continue
                     pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer, name))))
                     while len(pending) >= concurrency:
@@ -365,7 +380,7 @@ class Client:
                         snapshots: bool, skipped: list | None):
         path, record, pointer, task = item
         inner = await task
-        yield path, record, pointer
+        yield path, record, pointer, isinstance(inner, Scan)
         if isinstance(inner, DeepfetchError):
             if skipped is not None:
                 skipped.append((path, inner))
@@ -916,20 +931,32 @@ class Client:
         of returning bytes. Discard a caller-owned stream on any failure."""
         chunks = self._read(pointer, first, raw, discard_limit, password, keys)
         if into is None:
-            return b"".join([chunk async for chunk in chunks])
+            # Keep a single chunk as is. For large members, release consumed
+            # chunks instead of holding them all alongside the joined result.
+            first_chunk = await anext(chunks, b"")
+            output = None
+            async for chunk in chunks:
+                if output is None:
+                    output = io.BytesIO()
+                    output.write(first_chunk)
+                output.write(chunk)
+            return bytes(first_chunk) if output is None else output.getvalue()
         if first is not None:
             raise ValueError("into requires a complete read")
         with destination(into) as output:
             async with contextlib.aclosing(chunks):
-                async for chunk in chunks:
-                    # A cancelled writer must finish before we close or return the stream.
-                    task = asyncio.create_task(asyncio.to_thread(write_all, output, chunk))
-                    try:
-                        await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        await task
-                        raise
+                await write_chunks(output, chunks)
         return None
+
+    async def write_many(self, pointers: Iterable[MemberPointer | str], open_file: OpenFile, **options) -> int:
+        """Write grouped reads to one binary context manager per pointer. Stop on error."""
+        count = 0
+        async with contextlib.aclosing(self.stream_many(pointers, **options)) as files:
+            async for given, chunks in files:
+                with open_file(given) as output:
+                    await write_chunks(output, chunks)
+                count += 1
+        return count
 
     def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
                password: str | bytes | None = None, keys: Sequence[VolumeKey] = ()) -> AsyncIterator[bytes]:

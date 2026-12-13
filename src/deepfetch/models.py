@@ -585,6 +585,7 @@ class ManifestEntry(msgspec.Struct, **_STRUCT):
     path: str
     size: int | None
     pointer: str
+    is_container: bool = False
 
     @property
     def name(self) -> str:

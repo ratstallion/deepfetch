@@ -51,9 +51,18 @@ def prepare_file(client, job, local_path):
 def add_to_bundle(client, job, bundle, output_name):
     with bundle.open(output_name, "w", force_zip64=True) as target:
         client.fetch(job["pointer"], into=target)
+
+
+def write_bundle(client, bundle, output_names):
+    def open_file(pointer):
+        return bundle.open(output_names[pointer], "w", force_zip64=True)
+
+    return client.write_many(output_names, open_file)
 ```
 
-Here `bundle` is a writable Python `zipfile.ZipFile`. Choose unique output names yourself. Paths in the source can repeat and need not be valid local paths. Publish a bundle only after all reads and the final close succeed. A failed write to an open stream can leave partial or unchecked bytes. Discard the unfinished bundle on failure.
+Here `bundle` is a writable Python `zipfile.ZipFile`. For a selection, `output_names` maps each distinct pointer to a unique output name. Use `write_bundle` so Deepfetch can combine nearby reads and share decoding. The callback receives the original pointer and returns a synchronous context manager for an open binary writer. Output order can differ from input order. The first error stops the operation. On success the method returns the number of outputs. With the async client use `await client.write_many(...)` and a writer that accepts writes on a worker thread.
+
+Choose unique output names yourself. Paths in the source can repeat and need not be valid local paths. Publish a bundle only after all reads and the final close succeed. A failed write to an open stream can leave partial or unchecked bytes. Discard the unfinished bundle on failure.
 
 - Use `fetch(pointer)` for a consumer that requires bytes in memory. Use `into=` for a destination that accepts incremental writes, regardless of file size. The return value with `into=` is `None`.
 - A path requires an existing parent directory and space for a temporary file. Deepfetch replaces the path only on success. An open binary writer stays open. Its synchronous `write` must return a byte count. The async client runs writes in a worker thread.
@@ -75,6 +84,20 @@ async def retrieve(client, pointer, path):
 ```
 
 For complete format metadata, directory records or a saved JSON Lines manifest, use the scan APIs below.
+
+### Address a nested file
+
+A worker that recognises an archive can resume discovery with its pointer, even after the ingest client has closed. Paths in this listing are relative to the parent. Store the relationship using the parent job ID. Use the child's own pointer to fetch it.
+
+```python
+def expand(client, parent, queue):
+    for child in client.manifest(parent["pointer"]):
+        queue.send({"parent_id": parent["id"], "path": child.path, "pointer": child.pointer})
+```
+
+For example, two inner ZIPs can each contain `photo.jpg`. The two child pointers identify different files even if the display names are identical. Fetching a compressed child may still require decoding part of its parent. Supply the same decryption secrets to discovery and retrieval. No secret travels in the pointer.
+
+Alternatively, discover all levels in one call with `manifest(bucket, key, nested=True)`. This probes files regardless of suffix. The iterator yields each expanded archive first with `is_container=True`. To queue only the remaining files, skip those entries. An unprobed, unreadable or unrecognised file can have `is_container=False`. Keep it eligible for inspection. The flag describes discovery, not a file type. Do not dispatch a second expansion for every archive if recursive discovery already supplied its children.
 
 ## Recipes
 

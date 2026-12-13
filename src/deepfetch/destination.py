@@ -1,11 +1,15 @@
 """Write a member to an owned path or a caller-owned binary stream."""
 
+import asyncio
 import os
 from contextlib import contextmanager
-from tempfile import TemporaryDirectory
-from typing import BinaryIO
+from tempfile import NamedTemporaryFile
+from typing import BinaryIO, Callable, ContextManager
+
+from .models import MemberPointer
 
 Destination = str | os.PathLike[str] | BinaryIO
+OpenFile = Callable[[MemberPointer | str], ContextManager[BinaryIO]]
 
 
 @contextmanager
@@ -14,11 +18,28 @@ def destination(target: Destination):
         yield target
         return
     path = os.path.abspath(target)
-    with TemporaryDirectory(dir=os.path.dirname(path)) as staging:
-        staged = os.path.join(staging, "member")
-        with open(staged, "wb") as output:
-            yield output
-        os.replace(staged, path)
+    staged = NamedTemporaryFile(dir=os.path.dirname(path), delete=False)
+    try:
+        with staged:
+            yield staged
+        os.replace(staged.name, path)
+    except BaseException:
+        try:
+            os.unlink(staged.name)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+async def write_chunks(output, chunks):
+    async for chunk in chunks:
+        # Wait for an in-flight write before returning the stream to its owner.
+        task = asyncio.create_task(asyncio.to_thread(write_all, output, chunk))
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await task
+            raise
 
 
 def write_all(output: BinaryIO, chunk: bytes) -> None:

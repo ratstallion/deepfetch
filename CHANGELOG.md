@@ -5,6 +5,8 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 ## Unreleased
 
 ### Added
+- `manifest(pointer)` lists a nested archive in a fresh worker. Recursive listings mark expanded files with `is_container`.
+- `write_many(pointers, open_file)` groups reads and writes one binary destination at a time.
 - Both clients offer `manifest(bucket, key)` to list files with encoded pointers across archives and disk partitions.
 - `fetch(pointer, into=...)` writes to a path or an open binary writer without collecting the whole file in memory.
 - `walk` and `manifest` accept a source `version_id`.
@@ -12,6 +14,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
 
 ### Changed
+- Multi-chunk fetches accumulate bytes incrementally. Path destinations stage one file in the destination directory.
 - `fetch-many` streams files to disk and replaces each destination only after its checks pass.
 - NTFS can read scattered fragments concurrently on seekable sources. Large ranges keep streaming.
 - `fetch_many` can read nearby stored and Deflate ZIP Members in one request. Each Member retains its own checks and result.

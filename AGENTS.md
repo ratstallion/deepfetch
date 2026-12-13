@@ -44,6 +44,8 @@ Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard
 SyncClient(...)   # same arguments and methods, blocking; one per process, shared by threads; close() or `with`
 
 client.manifest(bucket, key_or_parts, *, nested=False, skipped=None, **options)  # async iterator of ManifestEntry
+client.manifest(pointer)  # children with their own pointers, paths relative to the supplied member
+await client.write_many(pointers, open_file)  # binary context manager per pointer, returns count
 await client.fetch(pointer, into=path_or_binary_writer)  # complete read, returns None
 
 await client.scan(bucket, key_or_parts, *, version_id=None, chunk_size=8 << 20, concurrency=4, checkpoints=None,

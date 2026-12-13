@@ -41,6 +41,11 @@ def dispatch(client, bucket, key, queue):
         queue.send({"path": file.path, "size": file.size, "pointer": file.pointer})
 
 
+def dispatch_children(client, message, queue):
+    for child in client.manifest(message["pointer"]):
+        queue.send({"parent": message["path"], "path": child.path, "pointer": child.pointer})
+
+
 def read_message(client, message):
     return client.fetch(message["pointer"])
 
@@ -51,9 +56,11 @@ def copy_message(client, message, destination):
 
 Keep a `SyncClient()` open in each worker. Use `read_message` when the consumer requires the whole file in memory. For arbitrary sizes, pass `copy_message` a path you control or an open binary writer. A path changes only after a successful read. Discard a failed writer's output, including any unfinished archive.
 
-The manifest enters partitions and lists nested archives as files. Set `nested=True` to explore their contents too. Finish iteration before marking discovery complete. The [worker guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#dispatch-files-to-workers) covers partial results, direct ZIP output and async clients.
+When a worker recognises an archive, call `dispatch_children`. Each child has its own pointer. Use the same `read_message` for a file at any depth. Store parent relationships separately.
 
-If several files fit in memory, `fetch_many(pointers)` can combine nearby reads and share decompression. It yields each pointer with its bytes or an error, possibly out of order. The [recipes](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#recipes) cover chunk consumers and lower-level scans.
+For recursive discovery at ingest, use `manifest(bucket, key, nested=True)`. Skip entries with `file.is_container` when you only want the files inside expanded archives. Finish iteration before marking discovery complete. The [worker guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#dispatch-files-to-workers) covers partial results, direct ZIP output and async clients.
+
+When writing a selection to a ZIP, `write_many(pointers, open_file)` groups reads and opens one output at a time. If several files fit in memory, `fetch_many(pointers)` can combine nearby reads and share decompression. It yields each pointer with its bytes or an error, possibly out of order. The [recipes](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#recipes) cover chunk consumers and lower-level scans.
 
 ## What it reads
 

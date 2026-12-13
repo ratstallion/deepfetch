@@ -7,7 +7,7 @@ import zipfile
 import pytest
 
 import zipfix
-from deepfetch import Client, CRCMismatch, InvalidArchive, SyncClient
+from deepfetch import Client, CRCMismatch, InvalidArchive, ObjectChanged, SyncClient
 from memory import MemoryReader
 
 
@@ -77,3 +77,91 @@ async def test_open_destination_handles_short_writes():
         out = Writer()
         await client.fetch(entry.pointer, into=out)
         assert out.getvalue() == b"12345"
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_nested_files_keep_their_own_addresses_across_workers(compression):
+    def archive(contents):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", compression) as z:
+            for name, body in contents:
+                z.writestr(name, body)
+        return data.getvalue()
+
+    reader = MemoryReader()
+    left = archive([("same.txt", b"left"), ("empty", b"")])
+    right = archive([("same.txt", b"right")])
+    inner = archive([("a.zip", left), ("b.zip", right)])
+    reader.put(archive([("outer.bin", inner), ("plain.zip", b"plain")]))
+    with SyncClient(reader) as client:
+        parent, plain = client.manifest("b", "a.zip")
+        entries = list(client.manifest("b", "a.zip", nested=True))
+    assert [e.path for e in entries if e.is_container] == [
+        "outer.bin", "outer.bin/a.zip", "outer.bin/b.zip"]
+    leaves = [e for e in entries if not e.is_container]
+    assert len({e.pointer for e in entries}) == len(entries)
+    with SyncClient(reader) as typer:
+        sub = list(typer.manifest(parent.pointer, nested=True))
+        assert [e.pointer for e in sub] == [e.pointer for e in entries[1:-1]]
+        assert sub[1].path == "a.zip/same.txt"
+    with SyncClient(reader) as worker:
+        assert [worker.fetch(e.pointer) for e in leaves] == [b"left", b"", b"right", b"plain"]
+        assert worker.fetch(parent.pointer) == inner
+        assert plain.pointer == leaves[-1].pointer
+
+
+def test_grouped_nested_bundle_uses_each_child_pointer():
+    reader = MemoryReader()
+    inner = zipfix.make([("one", b"1"), ("two", b"2")])
+    reader.put(zipfix.make([("inner.zip", inner), ("outside", b"3")]))
+    with SyncClient(reader) as ingest:
+        files = {e.pointer: e.path for e in ingest.manifest("b", "a.zip", nested=True) if not e.is_container}
+    out = io.BytesIO()
+    with SyncClient(reader) as worker, zipfile.ZipFile(out, "w") as z:
+        assert worker.write_many(files, lambda p: z.open(files[p], "w")) == 3
+    with zipfile.ZipFile(out) as z:
+        assert {n: z.read(n) for n in z.namelist()} == {
+            "inner.zip/one": b"1", "inner.zip/two": b"2", "outside": b"3"}
+
+
+async def test_grouped_writer_stops_on_corruption_and_closes_destination():
+    reader = MemoryReader()
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("bad", b"original")
+        z.writestr("next", b"intact")
+    reader.put(data.getvalue().replace(b"original", b"modified"))
+    async with Client(reader) as client:
+        files = [e.pointer async for e in client.manifest("b", "a.zip")]
+        opened = []
+
+        def target(pointer):
+            opened.append(io.BytesIO())
+            return opened[-1]
+
+        with pytest.raises(CRCMismatch):
+            await client.write_many(files, target)
+        assert len(opened) == 1 and opened[0].closed
+        assert await client.write_many(files[1:], target) == 1
+        assert opened[-1].closed
+
+
+async def test_queued_nested_pointers_keep_the_source_pin_and_duplicate_offsets():
+    reader = MemoryReader()
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        inner = zipfix.make([("same", b"A"), ("same", b"B")])
+    reader.put(zipfix.make([("inner.zip", inner)]))
+    async with Client(reader) as ingest:
+        parent, = [e async for e in ingest.manifest("b", "a.zip")]
+    async with Client(reader) as typer:
+        children = [e async for e in typer.manifest(parent.pointer)]
+        assert [e.path for e in children] == ["same", "same"]
+        assert [await typer.fetch(e.pointer) for e in children] == [b"A", b"B"]
+    reader.put(zipfix.make([("inner.zip", zipfix.make([("same", b"C")]))]))
+    async with Client(reader) as worker:
+        with pytest.raises(ObjectChanged):
+            await worker.fetch(children[0].pointer)
+        with pytest.raises(ObjectChanged):
+            [e async for e in worker.manifest(parent.pointer)]
+        with pytest.raises(ValueError, match="version"):
+            [e async for e in worker.manifest(parent.pointer, version_id="other")]
