@@ -115,6 +115,14 @@ async def fetch_many(client: Client, batch: Batch, *, discard_limit: int | None,
                 else:
                     yield given, result
 
+    # Whole-file batches already own a list. Put neighbouring offsets in the same
+    # window without consuming a streaming iterator or rearranging the caller's list.
+    if stream_at is None and len(batch.alone) > ZIP_WINDOW and not client._decoders:
+        source = batch.alone[0][1].source
+        if len(source) == 1 and all(len(p.layers) == 1 and isinstance(p.layers[0], ZipLayer)
+                                    and p.series is None and p.source == source for _, p in batch.alone):
+            batch.alone.sort(key=lambda item: item[1].layers[0].lho)
+
     async with contextlib.aclosing(_alone(client, batch.alone, discard_limit=discard_limit, password=password,
                                           keys=keys)) as items:
         async for item in items:

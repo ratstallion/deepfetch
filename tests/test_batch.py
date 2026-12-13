@@ -219,6 +219,23 @@ async def test_close_after_one_zip_result_cancels_other_ranges(streaming):
         assert reader.active == 0
 
 
+async def test_shuffled_zip_fetch_many_finds_neighbours_across_windows():
+    reader = MemoryReader()
+    files = {str(i): bytes([i]) * 1024 for i in range(192)}
+    reader.put(zipfix.make(files.items()))
+    async with Client(reader) as client:
+        archive = await pointers(client, "a.zip")
+        jobs = list(archive.values())
+        random.Random(1).shuffle(jobs)
+        original = jobs.copy()
+        reader.calls.clear()
+        got = await many(client, jobs)
+        assert jobs == original
+        assert len(got) == len(files)
+        assert {p.layers[0].name: data for p, data in got} == files
+        assert len(reader.gets()) == 3
+
+
 async def test_zip_selection_keeps_every_occurrence_in_one_shared_read():
     reader = MemoryReader()
     files = {str(i): bytes([i]) * 100 for i in range(48)}

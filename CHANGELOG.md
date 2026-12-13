@@ -10,7 +10,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ### Changed
 - Cold reads near the start of a stored ZIP member can combine its header and payload. Concurrent distant reads share header discovery.
-- Batch reads group nearby ZIP members across up to 64 inputs while retaining the same byte limits.
+- Batch reads group nearby ZIP members across up to 64 inputs while retaining the same byte limits. `fetch_many` also sorts direct members of one ZIP by offset before grouping.
 - ZIP scans reuse the part of the central directory already read with the end record.
 
 ## 1.9.0 - 2026-12-14
