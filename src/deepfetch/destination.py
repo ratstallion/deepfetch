@@ -25,14 +25,20 @@ def batch_output(manager):
     raise failure
 
 
+def direct_output(path: str) -> bool:
+    """Devices, pipes and standard descriptors cannot be replaced with a regular file."""
+    return (path in ("/dev/stdout", "/dev/stderr")
+            or path.startswith(("/dev/fd/", "/proc/self/fd/"))
+            or (os.path.exists(path) and not os.path.isfile(path)))
+
+
 @contextmanager
 def destination(target: Destination):
     if not isinstance(target, (str, os.PathLike)):
         yield target
         return
     path = os.path.abspath(target)
-    # Devices and pipes must be written in place, never replaced by a regular file.
-    if os.path.exists(path) and not os.path.isfile(path):
+    if direct_output(path):
         with open(path, "wb") as stream:
             yield stream
         return

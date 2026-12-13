@@ -649,6 +649,23 @@ def test_sync_stream_many_solid_partial_close_and_final_checks():
         items.close()
 
 
+def test_cli_file_output_follows_links_and_preserves_permissions(tmp_path):
+    import os
+    from deepfetch.cli import _fetch_output
+
+    if os.name != "posix":
+        pytest.skip("POSIX modes and symlinks")
+    path = tmp_path / "target"
+    link = tmp_path / "link"
+    link.symlink_to(path)
+    path.write_bytes(b"original")
+    path.chmod(0o640)
+    with _fetch_output(str(link)) as out:
+        out.write(b"new")
+    assert link.is_symlink() and path.read_bytes() == b"new"
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
 def test_cli_fetch_and_fetch_many_keep_prior_output_on_late_crc_failure(tmp_path, capsys):
     from deepfetch.cli import main
 

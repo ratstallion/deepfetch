@@ -14,10 +14,10 @@ import asyncio
 import json
 import os
 import sys
-from contextlib import aclosing, nullcontext
+from contextlib import aclosing, contextmanager, nullcontext
 from tempfile import TemporaryDirectory
 
-from .destination import destination, write_all
+from .destination import direct_output, write_all
 from .images.bde import VolumeKey
 from .client import Client, parse_s3_url
 from .errors import DeepfetchError, InvalidPointer, ObjectChanged, ShortRead
@@ -235,10 +235,34 @@ async def _write(client, scan, args) -> int:
     return await client.write_manifest(scan, out, gzip=args.gzip)
 
 
+@contextmanager
+def _fetch_output(name: str):
+    if name == "-":
+        yield sys.stdout.buffer
+        return
+    # Follow CLI output links as open(name, "wb") did. Never replace a device or descriptor.
+    if direct_output(name):
+        with open(name, "wb") as out:
+            yield out
+        return
+    path = os.path.realpath(name)
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except FileNotFoundError:
+        mode = None
+    with TemporaryDirectory(dir=os.path.dirname(path)) as staging:
+        temp = os.path.join(staging, "member")
+        with open(temp, "wb") as out:
+            yield out
+        if mode is not None and os.name == "posix":
+            os.chmod(temp, mode)
+        os.replace(temp, path)
+
+
 def _fetch(args) -> int:
     async def run() -> None:
         async with _client(args) as client:
-            with destination(sys.stdout.buffer if args.output == "-" else args.output) as out:
+            with _fetch_output(args.output) as out:
                 if args.first is not None:
                     data = await client.fetch(args.pointer, first=args.first, raw=args.raw, **_secrets(args))
                     write_all(out, data)

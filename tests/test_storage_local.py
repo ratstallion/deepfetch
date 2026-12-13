@@ -113,6 +113,25 @@ async def test_replaced_file_with_same_size_and_timestamp_does_not_reuse_etag(re
         await read(reader, obj, 0, 1)
 
 
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_change_between_stat_and_hash(reader, monkeypatch, pinned):
+    from deepfetch.storage import local
+
+    digest = local._md5
+
+    def replace_before_hash(path, identity):
+        monkeypatch.setattr(local, "_md5", digest)
+        path.write_bytes(b"updated")
+        return digest(path, identity)
+
+    monkeypatch.setattr(local, "_md5", replace_before_hash)
+    if pinned:
+        with pytest.raises(ObjectChanged):
+            await read(reader, source(), 0, 1)
+    info = await reader.head("bkt", "dir/a.bin")
+    assert (info.size, info.etag) == (7, hashlib.md5(b"updated").hexdigest())
+
+
 async def test_upload_visible_only_after_close(reader, tmp_path):
     sink = await reader.open_upload("bkt", "out/m.jsonl")
     await sink.write(b"ab")

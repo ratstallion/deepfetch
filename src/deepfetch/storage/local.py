@@ -29,7 +29,7 @@ class LocalReader:
     def path(self, bucket: str, key: str) -> Path:
         return self.root / bucket / key
 
-    async def _etag(self, path: Path, st: os.stat_result) -> str:
+    async def _etag(self, path: Path, st: os.stat_result) -> str | None:
         identity = _identity(st)
         cached = self._etags.get(path)
         if cached is not None and cached[0] == identity:
@@ -44,15 +44,21 @@ class LocalReader:
             def done(finished):
                 self._pending.pop(key, None)
                 if not finished.cancelled() and finished.exception() is None:
-                    self._etags[path] = (identity, finished.result())
+                    if (digest := finished.result()) is not None:
+                        self._etags[path] = (identity, digest)
 
             task.add_done_callback(done)
         return await asyncio.shield(task)
 
     async def head(self, bucket: str, key: str, version_id: str | None = None) -> ObjectInfo:
         path = self.path(bucket, key)
-        st = path.stat()
-        return ObjectInfo(size=st.st_size, etag=await self._etag(path, st))
+        for _ in range(2):
+            with open(path, "rb") as f:
+                st = os.fstat(f.fileno())
+            digest = await self._etag(path, st)
+            if digest is not None:
+                return ObjectInfo(size=st.st_size, etag=digest)
+        raise OSError(f"file changed while hashing: {path}")
 
     async def read_range(self, obj: SourceObject, start: int, end: int) -> AsyncIterator[bytes]:
         if start >= end:
@@ -106,13 +112,14 @@ def _identity(st: os.stat_result) -> tuple:
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _md5(path: Path, identity: tuple) -> str:
+def _md5(path: Path, identity: tuple) -> str | None:
+    """Return no digest if the file changes between opening and finishing the hash."""
     h = hashlib.md5()
     with open(path, "rb") as f:
         if _identity(os.fstat(f.fileno())) != identity:
-            raise OSError(f"file changed before hashing: {path}")
+            return None
         while block := f.read(CHUNK):
             h.update(block)
         if _identity(os.fstat(f.fileno())) != identity:
-            raise OSError(f"file changed during hashing: {path}")
+            return None
     return h.hexdigest()
