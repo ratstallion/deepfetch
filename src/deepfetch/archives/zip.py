@@ -43,7 +43,7 @@ _LOC64 = struct.Struct("<IIQI")  # 20 bytes
 _LOC64_SIG = 0x07064B50
 _EOCD64 = struct.Struct("<IQHHIIQQQQ")  # 56 bytes
 _EOCD64_SIG = 0x06064B50
-_EOCD64_SIG_BYTES = b"PK"
+_EOCD64_SIG_BYTES = b"PK\x06\x06"
 _CDH = struct.Struct("<IHHHHHHIIIHHHHHII")  # 46 bytes
 _CDH_SIG = 0x02014B50
 _LFH = struct.Struct("<IHHHHHIIIHH")  # 30 bytes
@@ -586,6 +586,7 @@ class ZipMemberSource:
         # waits for all of it, since decryption reads its flags, time and extra field.
         self.header: bytes | None = None
         self._keep_header = layer.encrypted or layer.method == 99
+        self._header_lock: asyncio.Lock | None = None
         self._data: int | None = None  # data offset in the parent once the local header is checked
 
     @property
@@ -596,14 +597,19 @@ class ZipMemberSource:
         """Yield exactly stored bytes [start, end), streamed as they arrive."""
         if not 0 <= start <= end <= self.size:
             raise ValueError(f"range [{start}, {end}) is outside Member of {self.size} bytes")
-        self._limit = discard_limit
         if self._data is None:
-            if start == 0:
-                async for chunk in self._read_with_header(end):
+            # For a nearby nested member, pay at most 4 KiB to avoid a second round trip.
+            if start == 0 or (start < end and start <= 4096 and self._layer.method == 0
+                              and not self._keep_header and self.seekable):
+                async for chunk in self._read_with_header(start, end, discard_limit):
                     yield chunk
                 return
-            async for _ in self._read_with_header(0):
-                pass
+            if self._header_lock is None:
+                self._header_lock = asyncio.Lock()
+            async with self._header_lock:
+                if self._data is None:
+                    async for _ in self._read_with_header(0, 0, discard_limit):
+                        pass
         if start == end:
             return
         want = end - start
@@ -625,7 +631,7 @@ class ZipMemberSource:
         """The error for stored bytes [start, end) of the Parts that came back as `got`."""
         return short_read(self._parts, start, end, got, f"Member {self._layer.name!r}")
 
-    def _check_header(self, buf: bytearray) -> int | None:
+    def _check_header(self, buf: bytes | bytearray) -> int | None:
         """The data offset once `buf` (bytes from lho) holds the local header up to the
         end of its name, else None. Raises on a bad signature or name CRC."""
         layer = self._layer
@@ -641,16 +647,16 @@ class ZipMemberSource:
                 f"local header at offset {layer.lho} names a different Member than {layer.name!r}")
         return layer.lho + 30 + n + m
 
-    async def _read_with_header(self, end: int) -> AsyncIterator[bytes]:
-        """Yield stored bytes [0, end) from one GET that starts at the local header,
+    async def _read_with_header(self, start: int, end: int, discard_limit: int | None) -> AsyncIterator[bytes]:
+        """Yield stored bytes [start, end) from one GET that starts at the local header,
         and keep the header in `header`. When the header runs past the prediction,
         make one tail GET for the rest."""
         layer = self._layer
         lho = layer.lho
-        buf = bytearray()
+        buf = b""
         data = None
         pos = lho  # absolute offset of the next byte from storage
-        sent = 0
+        sent = start
         stop = predicted_end(layer, end)
         if len(getattr(self._parts, "source", ())) > 1 or getattr(self._parts, "series", None) is not None:
             # The over-read is slack for a longer local header. Never let it open a GET
@@ -660,13 +666,18 @@ class ZipMemberSource:
             if predicted <= part_end < stop:
                 stop = part_end
         for tail_get in (False, True):
-            stream = self._parts.read(pos, stop, discard_limit=self._limit)
+            stream = self._parts.read(pos, stop, discard_limit=discard_limit)
             try:
                 async for chunk in stream:
                     cstart = pos
                     pos += len(chunk)
                     if buf is not None:
-                        buf += chunk
+                        if not buf:
+                            buf = bytes(chunk)
+                        else:
+                            if isinstance(buf, bytes):
+                                buf = bytearray(buf)
+                            buf.extend(chunk)
                         if data is None:
                             data = self._check_header(buf)
                             if data is None:
@@ -676,9 +687,9 @@ class ZipMemberSource:
                         if pos >= data:
                             self.header = bytes(buf[: data - lho])
                         chunk, cstart, buf = bytes(buf), lho, None
-                    if pos <= data or sent == end:
+                    if pos <= data + start or sent == end:
                         continue
-                    piece = chunk[max(data - cstart, 0) : data - cstart + end]
+                    piece = chunk[max(data + start - cstart, 0) : data - cstart + end]
                     piece = piece[: end - sent]
                     sent += len(piece)
                     yield piece

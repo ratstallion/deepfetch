@@ -9,6 +9,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - Local reads distinguish replacement files with the same size and modification time. Concurrent first reads on one event loop share a single file hash.
 
 ### Changed
+- Cold reads near the start of a stored ZIP member can combine its header and payload. Concurrent distant reads share header discovery.
 - Batch reads group nearby ZIP members across up to 64 inputs while retaining the same byte limits.
 - ZIP scans reuse the part of the central directory already read with the end record.
 

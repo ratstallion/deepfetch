@@ -163,6 +163,33 @@ async def test_offset_read_then_cached_data_offset():
     assert reader.gets()[-1][2:] == (r.lho + 30 + r.hint, r.lho + 30 + r.hint + r.csize)
 
 
+async def test_first_concurrent_offset_reads_share_the_header():
+    import asyncio
+
+    data = make([("member", bytes(range(256)) * 100)])
+    reader, obj, _, records = await scan(data, chunk=11)
+    src = ZipContainer(Parts(reader, (obj,))).open_stored(records[0].layer())
+    reader.calls.clear()
+
+    async def piece(i):
+        return b"".join([b async for b in src.read(8192 + i, 8193 + i)])
+
+    assert await asyncio.gather(*(piece(i) for i in range(8))) == [bytes([i]) for i in range(8)]
+    assert len(reader.gets()) == 9
+
+
+@pytest.mark.parametrize("start", [1, 4096, 4097])
+async def test_split_local_header_and_data_at_offset(start):
+    payload = bytes(range(256)) * 20
+    data = make([("member", payload)])
+    _, _, _, records = await scan(data)
+    reader = MemoryReader(chunk=7)
+    cuts = [0, 5, 31, 36 + start + 1, len(data)]
+    parts = tuple(reader.put(data[a:b], key=str(a)) for a, b in zip(cuts, cuts[1:]))
+    src = ZipContainer(Parts(reader, parts)).open_stored(records[0].layer())
+    assert b"".join([c async for c in src.read(start, start + 15)]) == payload[start:start + 15]
+
+
 async def test_wrong_name_crc_and_bad_signature():
     data = make(DATA.items())
     reader, obj, _, records = await scan(data)

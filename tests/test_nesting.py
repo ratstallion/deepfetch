@@ -58,6 +58,20 @@ async def test_zip_in_zip(outer):
             assert len(reader.gets()) == 1
 
 
+@pytest.mark.parametrize("offset, requests", [(4096, 1), (1 << 20, 2)])
+async def test_cold_stored_zip_reads_nearby_header_and_member_together(offset, requests):
+    inner = zipfix.make([("pad", bytes(offset - 33)), ("target", b"wanted")])
+    reader = MemoryReader(chunk=13)
+    reader.put(zipfix.make([("inner.zip", inner)]))
+    async with Client(reader) as ingest:
+        target, = [e async for e in ingest.manifest("b", "a.zip", nested=True) if e.name == "target"]
+    reader.calls.clear()
+    async with Client(reader) as worker:
+        assert await worker.fetch(target.pointer) == b"wanted"
+    assert len(reader.gets()) == requests
+    assert sum(b - a for _, _, a, b in reader.gets()) < 4608
+
+
 async def test_plain_tar_and_its_manifest():
     reader = MemoryReader()
     reader.put(tar_of(INNER), key="a.tar")

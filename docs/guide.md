@@ -147,7 +147,7 @@ async for piece in client.stream(pointer):
 checksum = digest.hexdigest()
 ```
 
-Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. It can keep eight independent jobs active. Within each set of 64 inputs, nearby ZIP files can share a read of up to 2 MiB with up to 4 MiB of declared output. Pass files in archive order when practical. Budget memory for those whole files or use `stream` instead.
+Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. It can keep eight independent jobs active. Within each set of 64 inputs, nearby ZIP files can share a read of up to 2 MiB with up to 4 MiB of declared output. Pass files in archive order when practical. On the first read inside a stored ZIP member, Deepfetch may transfer up to 4 KiB of intervening data to avoid a second request. Budget memory for those whole files or use `stream` instead.
 
 ### Stream several files
 
