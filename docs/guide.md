@@ -4,7 +4,7 @@ How to use deepfetch, from install to running it across many workers. The [READM
 
 ## Install
 
-Install deepfetch from PyPI, with the extras you need:
+Start with `python -m pip install deepfetch` on Python 3.11 or later. For the 1.9 development branch, use `python -m pip install -e .` from the checkout. To install all optional decoders from PyPI, run the following command.
 
 ```
 pip install "deepfetch[aes,brotli,deflate64,lz4,lzfse,ntfs,ppmd,zstd]"
@@ -38,20 +38,18 @@ A **Manifest** is a scan written to JSON Lines, so the scan runs once and its po
 
 ### Try it on local files
 
-`LocalReader(root)` reads the object `bucket/key` from the file `root/bucket/key`, so no S3 is needed to try deepfetch:
+The [README example](../README.md#try-it-on-local-files) creates a ZIP and reads one file. For a disk image, use `walk` to enter partitions and filesystems. This example lists the files in `data/evidence/laptop.E01` without probing every file for nested archives.
 
 ```python
 import deepfetch
 
-# data/evidence/laptop.E01 is bucket "evidence", key "laptop.E01"
 with deepfetch.SyncClient(deepfetch.LocalReader("data")) as client:
-    files = {}
-    for path, record, pointer in client.walk("evidence", "laptop.E01"):
-        print(path, record.kind, record.size)
+    for path, record, pointer in client.walk("evidence", "laptop.E01", nested=False):
         if record.kind == "file":
-            files[path] = pointer
-    data = client.fetch(files["partition1/Windows/notepad.exe"])   # decoded and checked
+            print(path, record.size, str(pointer))
 ```
+
+Store the pointer with the display path. Two different archive entries can have the same path. Using the path alone as a dictionary key would lose one of them. To explore only likely nested ZIP and 7z files, pass `nested=(".zip", ".7z")`. Omit the filter when names may be misleading.
 
 The CLI does the same with `--local`: `deepfetch --local data ls s3://evidence/laptop.E01`. In a clone of the repository, `tests/fixtures` holds small samples of most formats, mostly compressed with xz or gzip. deepfetch reads them as they are, through their compression; `vdisk/disk.vhdx.xz` and `ntfs/ntfs.img.gz` hold files.
 

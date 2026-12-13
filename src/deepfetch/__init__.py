@@ -1,10 +1,11 @@
 """deepfetch: fetch single Members out of large Archives and disk Images in S3.
 
     async with deepfetch.Client() as client:
-        scan = await client.scan("bucket", "dump.zip")
-        async for record in scan:
-            pointer = scan.pointer(record)          # str(pointer) is "dfp1.…"
-        data = await client.fetch(pointer)
+        async with await client.scan("bucket", "dump.zip") as scan:
+            async for record in scan:
+                if record.kind == "file":
+                    data = await client.fetch(scan.pointer(record))
+                    break
 
 See README.md and docs/spec/.
 """

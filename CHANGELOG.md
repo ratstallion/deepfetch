@@ -13,7 +13,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - `fetch_many` can read nearby stored and Deflate ZIP Members in one request. Each Member retains its own checks and result.
 - Parallel reads can pass large storage chunks through without first joining them into one range buffer.
 
-## 1.8.0 - Unreleased
+## 1.8.0 - 2026-12-13
 
 ### Upgrading
 - Upgrade workers before scanners. A 1.8 scanner writes a restart point for each tar header after the first bzip2 block. Workers on deepfetch 1.7 and earlier reject those pointers with `InvalidPointer`. Member keys do not change, and 1.7 pointers still fetch.

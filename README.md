@@ -1,41 +1,73 @@
 # deepfetch
 
-Read single files out of large archives and forensic disk images in S3 or S3-compatible storage, without downloading them. One scan lists every file with its metadata and a pointer. Any worker then fetches one file from its pointer alone, usually with one ranged GET.
+List files inside archives and disk images, then read selected files by pointer. A worker can reuse a pointer without scanning the source again. Deepfetch supports local files, S3 and S3-compatible storage.
 
-```
-pip install "deepfetch[aes,brotli,deflate64,lz4,lzfse,ntfs,ppmd,zstd]"
+Python 3.11 or later is required. Install the core package for ordinary ZIP and tar files.
+
+```sh
+python -m pip install deepfetch
 ```
 
-Python 3.11+. MIT license. The extras are optional; the [guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#install) says when each is needed.
+The [installation guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#install) lists optional decoders. To try the development version, run `python -m pip install -e .` in a checkout.
 
 ## Try it on local files
+
+This example creates a ZIP in a temporary directory and reads one file. It needs no cloud account or sample data.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+import deepfetch
+
+with TemporaryDirectory() as root:
+    with ZipFile(Path(root) / "sample.zip", "w") as archive:
+        archive.writestr("notes.txt", "hello")
+    with deepfetch.SyncClient(deepfetch.LocalReader(root)) as client:
+        with client.scan(".", "sample.zip") as scan:
+            record = next(r for r in scan if r.kind == "file")
+            pointer = scan.pointer(record)
+        print(client.fetch(pointer).decode())  # hello
+```
+
+`LocalReader(root)` reads `root/bucket/key`. Here the bucket is `.`. For S3, use `SyncClient()` with a bucket and object key. The async equivalent is `Client()`.
+
+## Choose a read method
+
+| Task | Method |
+|---|---|
+| List the immediate contents of an archive | `scan(bucket, key)` |
+| Find files across partitions and filesystems | `walk(bucket, key, nested=False)` |
+| Explore nested archives too | `walk(bucket, key)` |
+| Read one file into memory | `fetch(pointer)` |
+| Hash or copy a large file in chunks | `stream(pointer)` |
+| Get one bytes object or error per file | `fetch_many(pointers)` |
+| Consume files of different sizes as chunks | `stream_many(pointers)` in 1.9 |
+
+Consume a stream to completion before accepting its contents. A checksum failure can arrive after the first bytes. The [guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#recipes) explains when to group requests and how to handle errors.
+
+## Fan out across workers
+
+Queue the pointer string so the worker can open the same file with a fresh client. The worker needs permission to read the source. Pointers pin the object version or ETag.
 
 ```python
 import deepfetch
 
-with deepfetch.SyncClient(deepfetch.LocalReader("data")) as client:
-    for path, record, pointer in client.walk("evidence", "laptop.E01"):
-        print(path, record.kind, record.size)    # partition3/Users/ann/a.zip/b.txt file 2483
-        if record.kind == "file":
-            data = client.fetch(pointer)          # decoded, size and CRC checked
+
+async def dispatch(queue):
+    async with deepfetch.Client() as client:
+        async with await client.scan("evidence", "mail-export.zip") as scan:
+            async for record in scan:
+                if record.kind == "file":
+                    queue.send(str(scan.pointer(record)))
+
+
+async def read_message(client, message):
+    return await client.fetch(message)
 ```
 
-The file `data/evidence/laptop.E01` is bucket `evidence`, key `laptop.E01`. Against S3, drop the reader: `SyncClient()` reads the `AWS_*` environment variables. `deepfetch.Client` is the async form, with the same methods.
-
-## Fan out across workers
-
-```python
-async with deepfetch.Client() as client:
-    scan = await client.scan("evidence", "mail-export.zip")
-    async for record in scan:
-        if record.kind == "file":
-            queue.send(str(scan.pointer(record)))   # "dfp1.…"
-
-# in any worker, any time later
-data = await client.fetch(pointer)
-```
-
-A pointer names one file through every layer: Image, partition, Filesystem, archive. Fetching needs no scan, and a pointer pins the object's ETag, so it never returns bytes from a replaced object.
+Supply a queue with a synchronous `send` method and keep a client open for the lifetime of each worker. When several selected files share a solid archive block, [send them together](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#solid-archives) to avoid repeating the decode.
 
 ## What it reads
 
