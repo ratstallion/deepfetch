@@ -618,7 +618,7 @@ def test_sync_stream_many_solid_partial_close_and_final_checks():
         items.close()
 
 
-def test_cli_fetch_many_keeps_prior_output_on_late_crc_failure(tmp_path, capsys):
+def test_cli_fetch_and_fetch_many_keep_prior_output_on_late_crc_failure(tmp_path, capsys):
     from deepfetch.cli import main
 
     (tmp_path / "b").mkdir()
@@ -633,6 +633,10 @@ def test_cli_fetch_many_keeps_prior_output_on_late_crc_failure(tmp_path, capsys)
     out = tmp_path / "results"
     out.mkdir()
     (out / bad.key()).write_bytes(b"previous")
+    target = out / bad.key()
+    assert main(["--local", str(tmp_path), "fetch", str(bad), "-o", str(target)]) == 1
+    assert "CRCMismatch" in capsys.readouterr().err
+    assert target.read_bytes() == b"previous"
     queue = tmp_path / "queue"
     queue.write_text(f"{bad}\n{other}\n")
     assert main(["--local", str(tmp_path), "fetch-many", str(queue), "-o", str(out)]) == 1

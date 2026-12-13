@@ -17,6 +17,7 @@ import sys
 from contextlib import aclosing, nullcontext
 from tempfile import TemporaryDirectory
 
+from .destination import destination, write_all
 from .images.bde import VolumeKey
 from .client import Client, parse_s3_url
 from .errors import DeepfetchError, InvalidPointer, ObjectChanged, ShortRead
@@ -237,16 +238,13 @@ async def _write(client, scan, args) -> int:
 def _fetch(args) -> int:
     async def run() -> None:
         async with _client(args) as client:
-            out = sys.stdout.buffer if args.output == "-" else open(args.output, "wb")
-            try:
+            with destination(sys.stdout.buffer if args.output == "-" else args.output) as out:
                 if args.first is not None:
-                    out.write(await client.fetch(args.pointer, first=args.first, raw=args.raw, **_secrets(args)))
+                    data = await client.fetch(args.pointer, first=args.first, raw=args.raw, **_secrets(args))
+                    write_all(out, data)
                 else:
                     async for chunk in client.stream(args.pointer, raw=args.raw, **_secrets(args)):
-                        out.write(chunk)
-            finally:
-                if out is not sys.stdout.buffer:
-                    out.close()
+                        write_all(out, chunk)
 
     asyncio.run(run())
     return 0

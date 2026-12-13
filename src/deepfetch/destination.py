@@ -31,6 +31,11 @@ def destination(target: Destination):
         yield target
         return
     path = os.path.abspath(target)
+    # Devices and pipes must be written in place, never replaced by a regular file.
+    if os.path.exists(path) and not os.path.isfile(path):
+        with open(path, "wb") as stream:
+            yield stream
+        return
     staged = NamedTemporaryFile(dir=os.path.dirname(path), delete=False)
     try:
         with staged:

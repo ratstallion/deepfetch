@@ -418,11 +418,17 @@ async def scan_zip(reader: ObjectReader | None, source: tuple[SourceObject, ...]
         if sig != _LFH_SIG:
             raise InvalidArchive(f"no local header signature for Member {rec.name!r} at offset {rec.lho}")
 
+    async def directory() -> AsyncIterator[bytes]:
+        if cd_start < tail_start:
+            ranges = _ranges(parts, cd_start, min(cd_end, tail_start), chunk_size, concurrency)
+            async with contextlib.aclosing(ranges):
+                async for chunk in ranges:
+                    yield chunk
+        if cd_end > tail_start:
+            yield tail[max(0, cd_start - tail_start) : cd_end - tail_start]
+
     async def records() -> AsyncIterator[ZipRecord]:
-        if cd_start >= tail_start:
-            chunks = _one(tail[cd_start - tail_start : cd_end - tail_start])
-        else:
-            chunks = _ranges(parts, cd_start, cd_end, chunk_size, concurrency)
+        chunks = directory()
         carry = b""
         first = last = None
         out: list[ZipRecord] = []

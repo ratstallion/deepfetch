@@ -4,6 +4,13 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+### Fixed
+- A failed CLI fetch preserves an existing output file.
+- Local reads distinguish replacement files with the same size and modification time. Concurrent first reads on one event loop share a single file hash.
+
+### Changed
+- ZIP scans reuse the part of the central directory already read with the end record.
+
 ## 1.9.0 - 2026-12-14
 
 ### Upgrading

@@ -55,12 +55,28 @@ async def test_scan_matches_zipfile_and_fetch_is_one_get(method, stream):
         assert len(reader.gets()) == 1
 
 
+async def test_nonseekable_directory_reuses_tail_across_a_split_record(monkeypatch):
+    from bytesource import BytesSource
+    from deepfetch.archives import zip as archive
+
+    monkeypatch.setattr(archive, "NESTED_TAIL", 127)
+    data = make(DATA.items())
+    parent = BytesSource(data, seekable=False, chunk=7)
+    _, records = await scan_zip(None, (), parent=parent)
+    assert [r.name async for r in records] == list(DATA)
+    tail, directory, first_header = parent.reads
+    assert directory[1] == tail[0]
+    assert first_header == (0, 4)
+
+
 async def test_large_central_directory_read_in_chunks_and_order():
     members = [(f"some/long/directory/name/member-{i:05d}.bin", b"x" * (i % 7)) for i in range(2000)]
     data = make(members)
     reader, _, facts, records = await scan(data)
     # Central directory (~180 KB) lies before the tail: tail + one CD GET + two local signature GETs.
     assert len(reader.gets()) == 4
+    tail, directory, *_ = reader.gets()
+    assert directory[3] == tail[2]
     assert [r.name for r in records] == [m[0] for m in members]
 
     reader, _, _, small = await scan(data, chunk_size=100, concurrency=3)

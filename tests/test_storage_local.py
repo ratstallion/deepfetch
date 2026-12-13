@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+import os
 
 import pytest
 
@@ -51,6 +53,64 @@ async def test_changed_file_raises_object_changed(reader, tmp_path):
     (tmp_path / "bkt" / "dir" / "a.bin").write_bytes(b"new")
     with pytest.raises(ObjectChanged):
         await read(reader, source(), 0, 10)
+
+
+async def test_shared_first_reads_hash_once(reader, monkeypatch):
+    from deepfetch.storage import local
+
+    digest = local._md5
+    calls = []
+
+    def count(*args):
+        calls.append(1)
+        return digest(*args)
+
+    monkeypatch.setattr(local, "_md5", count)
+    obj = source()
+    results = await asyncio.gather(*(read(reader, obj, i, i + 10) for i in range(8)))
+    assert results == [[DATA[i:i + 10]] for i in range(8)]
+    assert len(calls) == 1
+
+
+async def test_cancelled_waiter_does_not_cancel_the_shared_digest(reader, monkeypatch):
+    import threading
+    from deepfetch.storage import local
+
+    digest = local._md5
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow(*args):
+        calls.append(1)
+        started.set()
+        assert release.wait(5)
+        return digest(*args)
+
+    monkeypatch.setattr(local, "_md5", slow)
+    first = asyncio.create_task(reader.head("bkt", "dir/a.bin"))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        second = asyncio.create_task(read(reader, source(), 1, 3))
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    finally:
+        release.set()
+    assert await second == [DATA[1:3]]
+    assert len(calls) == 1
+
+
+async def test_replaced_file_with_same_size_and_timestamp_does_not_reuse_etag(reader, tmp_path):
+    path = reader.path("bkt", "dir/a.bin")
+    obj = source()
+    assert await read(reader, obj, 0, 1) == [DATA[:1]]
+    st = path.stat()
+    other = tmp_path / "replacement"
+    other.write_bytes(DATA[::-1])
+    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
+    other.replace(path)
+    with pytest.raises(ObjectChanged):
+        await read(reader, obj, 0, 1)
 
 
 async def test_upload_visible_only_after_close(reader, tmp_path):

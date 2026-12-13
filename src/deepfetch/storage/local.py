@@ -18,38 +18,53 @@ CHUNK = 1024 * 1024
 
 class LocalReader:
     """Objects are files at `root/bucket/key`. The ETag is the hex MD5 of the file,
-    cached by (path, size, mtime_ns). Local files have no versions: `version_id`
+    cached by path, file identity, size and timestamps. Local files have no versions: `version_id`
     is ignored and ObjectInfo.version_id is always None."""
 
     def __init__(self, root: str | os.PathLike[str]) -> None:
         self.root = Path(root)
-        self._etags: dict[tuple[str, int, int], str] = {}
+        self._etags: dict[Path, tuple[tuple, str]] = {}
+        self._pending: dict[tuple, asyncio.Task] = {}
 
     def path(self, bucket: str, key: str) -> Path:
         return self.root / bucket / key
 
-    async def _etag(self, path: Path) -> tuple[int, str]:
-        st = path.stat()
-        cache_key = (str(path), st.st_size, st.st_mtime_ns)
-        etag = self._etags.get(cache_key)
-        if etag is None:
-            etag = await asyncio.to_thread(_md5, path)
-            self._etags[cache_key] = etag
-        return st.st_size, etag
+    async def _etag(self, path: Path, st: os.stat_result) -> str:
+        identity = _identity(st)
+        cached = self._etags.get(path)
+        if cached is not None and cached[0] == identity:
+            return cached[1]
+
+        key = (asyncio.get_running_loop(), path, identity)
+        task = self._pending.get(key)
+        if task is None:
+            task = asyncio.create_task(asyncio.to_thread(_md5, path, identity))
+            self._pending[key] = task
+
+            def done(finished):
+                self._pending.pop(key, None)
+                if not finished.cancelled() and finished.exception() is None:
+                    self._etags[path] = (identity, finished.result())
+
+            task.add_done_callback(done)
+        return await asyncio.shield(task)
 
     async def head(self, bucket: str, key: str, version_id: str | None = None) -> ObjectInfo:
-        size, etag = await self._etag(self.path(bucket, key))
-        return ObjectInfo(size=size, etag=etag)
+        path = self.path(bucket, key)
+        st = path.stat()
+        return ObjectInfo(size=st.st_size, etag=await self._etag(path, st))
 
     async def read_range(self, obj: SourceObject, start: int, end: int) -> AsyncIterator[bytes]:
         if start >= end:
             return
         path = self.path(obj.bucket, obj.key)
-        size, etag = await self._etag(path)
-        if obj.etag != UNPINNED and etag != obj.etag:
-            raise ObjectChanged(obj.bucket, obj.key, obj.etag, etag)
-        end = min(end, size)
         with open(path, "rb") as f:
+            st = os.fstat(f.fileno())
+            if obj.etag != UNPINNED:
+                etag = await self._etag(path, st)
+                if etag != obj.etag:
+                    raise ObjectChanged(obj.bucket, obj.key, obj.etag, etag)
+            end = min(end, st.st_size)
             f.seek(start)
             pos = start
             while pos < end:
@@ -87,9 +102,17 @@ class LocalUpload:
         self._tmp.unlink(missing_ok=True)
 
 
-def _md5(path: Path) -> str:
+def _identity(st: os.stat_result) -> tuple:
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _md5(path: Path, identity: tuple) -> str:
     h = hashlib.md5()
     with open(path, "rb") as f:
+        if _identity(os.fstat(f.fileno())) != identity:
+            raise OSError(f"file changed before hashing: {path}")
         while block := f.read(CHUNK):
             h.update(block)
+        if _identity(os.fstat(f.fileno())) != identity:
+            raise OSError(f"file changed during hashing: {path}")
     return h.hexdigest()
