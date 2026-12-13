@@ -200,9 +200,12 @@ async def test_close_after_one_zip_result_cancels_other_ranges(streaming):
                 yield chunk
 
     reader = WaitingReader()
-    reader.put(zipfix.make([(str(i), b"x") for i in range(16)]))
+    members = [(str(i), b"x") for i in range(16)]
+    members.insert(8, ("gap", bytes(4096)))
+    reader.put(zipfix.make(members))
     async with Client(reader) as client:
         archive = await pointers(client, "a.zip")
+        archive.pop("gap")
         reader.wait = True
         if streaming:
             stream = client.stream_many(archive.values())
@@ -214,6 +217,34 @@ async def test_close_after_one_zip_result_cancels_other_ranges(streaming):
         assert reader.active == 1
         await stream.aclose()
         assert reader.active == 0
+
+
+async def test_zip_selection_keeps_every_occurrence_in_one_shared_read():
+    reader = MemoryReader()
+    files = {str(i): bytes([i]) * 100 for i in range(48)}
+    reader.put(zipfix.make(files.items()))
+    async with Client(reader) as client:
+        pointers_by_name = await pointers(client, "a.zip")
+        jobs = list(pointers_by_name.values())
+        jobs.extend(jobs[:16])
+        random.Random(8).shuffle(jobs)
+        reader.calls.clear()
+        got = await many(client, jobs)
+        assert collections.Counter(got) == collections.Counter((p, files[p.layers[0].name]) for p in jobs)
+        assert len(reader.gets()) == 1
+
+
+@pytest.mark.parametrize("method,size", [(zipfile.ZIP_STORED, 40000), (zipfile.ZIP_DEFLATED, 80000)])
+async def test_zip_selection_splits_at_stored_or_decoded_byte_limit(method, size):
+    reader = MemoryReader()
+    files = {str(i): bytes([i]) * size for i in range(64)}
+    reader.put(zipfix.make(files.items(), compression=method))
+    async with Client(reader) as client:
+        jobs = await pointers(client, "a.zip")
+        reader.calls.clear()
+        got = await many(client, list(jobs.values()))
+        assert len(reader.gets()) == 2
+        assert {p.layers[0].name: data for p, data in got} == files
 
 
 async def test_zip_batch_split_source_and_repeated_names():

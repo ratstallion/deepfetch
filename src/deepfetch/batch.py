@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from .client import Client
 
 ALONE = 8  # independent requests in flight
-ZIP_WINDOW = 8  # pointers considered together
+ZIP_WINDOW = 64  # match the independent member batch in streaming mode
 ZIP_SPAN = 2 << 20
 ZIP_OUTPUT = 4 << 20
 ZIP_GAP = 512
@@ -74,7 +74,7 @@ def plan(pointers: Iterable[MemberPointer | str], stream_at: int | None = None):
                 yield given, pointer
                 continue
         alone.append((given, pointer))
-        if stream_at is not None and len(alone) == 64:
+        if stream_at is not None and len(alone) == ZIP_WINDOW:
             yield Batch({}, alone)
             alone = []
     if stream_at is not None and alone:
@@ -320,7 +320,7 @@ def _zip_range(pointer: MemberPointer):
 
 
 def _jobs(items, custom_decoders):
-    """Plan within eight inputs. Bound stored bytes and decoded results separately."""
+    """Plan within one window. Bound stored bytes and decoded results separately."""
     if custom_decoders or len(items) == 1:
         for item in items:
             yield [item], None
