@@ -115,12 +115,14 @@ class SyncClient:
                     discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
                     keys=()) -> Iterator[tuple[MemberPointer | str, Iterator[bytes]]]:
         """See Client.stream_many. Finish each chunk iterator before advancing."""
-        from .batch import buffered_chunks, stream_jobs
+        from .batch import Batch, buffered_chunks, fetch_many, plan
 
-        options = dict(discard_limit=discard_limit, password=password, keys=keys)
-        for job in stream_jobs(pointers, stream_at):
-            if isinstance(job, list):
-                items = self._client._batch(job, stream_at=stream_at, **options)
+        options = self._client._batch_options(discard_limit, password, keys)
+        if stream_at is None:
+            raise ValueError("stream_at must be positive")
+        for job in plan(pointers, stream_at):
+            if isinstance(job, Batch):
+                items = fetch_many(self._client, job, stream_at=stream_at, **options)
                 with closing(self._iterate(items, 1)) as results:
                     for given, result in results:
                         if isinstance(result, (bytes, DeepfetchError)):
@@ -130,8 +132,9 @@ class SyncClient:
                         with closing(stream) as chunks:
                             yield given, chunks
             else:
-                with closing(self.stream(job, **options)) as chunks:
-                    yield job, chunks
+                given, pointer = job
+                with closing(self.stream(pointer, **options)) as chunks:
+                    yield given, chunks
 
     def fetch_many(self, pointers, *, discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
                    keys=()) -> Iterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:

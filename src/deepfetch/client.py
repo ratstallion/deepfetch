@@ -925,12 +925,14 @@ class Client:
         Independent files of unknown size or at least stream_at bytes use stream.
         Small files batch together. Large solid members stream unless repeated
         or overlapping. The threshold is not a limit on total memory."""
-        from .batch import async_chunks, stream_jobs
+        from .batch import Batch, async_chunks, fetch_many, plan
 
-        options = dict(discard_limit=discard_limit, password=password, keys=keys)
-        for job in stream_jobs(pointers, stream_at):
-            if isinstance(job, list):
-                async with contextlib.aclosing(self._batch(job, stream_at=stream_at, **options)) as results:
+        options = self._batch_options(discard_limit, password, keys)
+        if stream_at is None:
+            raise ValueError("stream_at must be positive")
+        for job in plan(pointers, stream_at):
+            if isinstance(job, Batch):
+                async with contextlib.aclosing(fetch_many(self, job, stream_at=stream_at, **options)) as results:
                     async for given, result in results:
                         if isinstance(result, (bytes, DeepfetchError)):
                             async with contextlib.aclosing(async_chunks(result)) as chunks:
@@ -938,8 +940,9 @@ class Client:
                         else:
                             yield given, result
             else:
-                async with contextlib.aclosing(self.stream(job, **options)) as chunks:
-                    yield job, chunks
+                given, pointer = job
+                async with contextlib.aclosing(self.stream(pointer, **options)) as chunks:
+                    yield given, chunks
 
     async def fetch_many(self, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None = DEFAULT,
                          password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
@@ -957,18 +960,21 @@ class Client:
         `discard_limit` caps only the bytes decoded and thrown
         away before a block's first Member; between Members the decode goes on
         whatever the gap. `password` and `keys` are as for `fetch`."""
-        async with contextlib.aclosing(self._batch(pointers, discard_limit=discard_limit,
-                                                   password=password, keys=keys)) as items:
-            async for item in items:
-                yield item
+        from .batch import Batch, fetch_many, plan
 
-    def _batch(self, pointers, *, discard_limit, password, keys, stream_at=None):
-        from .batch import fetch_many
+        options = self._batch_options(discard_limit, password, keys)
+        for job in plan(pointers):
+            if not isinstance(job, Batch):
+                yield job
+                continue
+            async with contextlib.aclosing(fetch_many(self, job, **options)) as items:
+                async for item in items:
+                    yield item
 
+    def _batch_options(self, discard_limit, password, keys):
         if discard_limit is DEFAULT:
             discard_limit = self.discard_limit
-        return fetch_many(self, pointers, discard_limit=discard_limit, password=_password(password),
-                          keys=_keys(keys), stream_at=stream_at)
+        return dict(discard_limit=discard_limit, password=_password(password), keys=_keys(keys))
 
     # EWF Image layouts
 

@@ -476,7 +476,7 @@ class MemberPointer(msgspec.Struct, **_STRUCT):
         SHA-256 over canonical JSON of the source identity, the Layers above in
         full (they name exactly how the parent is decoded, password aside), the
         7z folder's pack offset, and the group number."""
-        if not self.layers:
+        if not self.layers or not isinstance(self.layers[-1], (TarLayer, SevenZipLayer)):
             return None
         layer, above = self.layers[-1], self.layers[:-1]
         # Equal ETags can name distinct versions. Each fetch must use its own version pin.

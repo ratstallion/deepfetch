@@ -34,32 +34,61 @@ ZIP_OUTPUT = 4 << 20
 ZIP_GAP = 512
 
 
-async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None,
-                     password: bytes | None, keys: tuple, stream_at: int | None = None,
-                     ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError | AsyncIterator[bytes]]]:
-    """Yield (pointer as given, bytes or error) once per pointer given: each block's
-    Members in decoded order, then the pointers with no block as they finish. A
-    storage error raises."""
+class Batch(NamedTuple):
+    blocks: dict[str, dict[MemberPointer, _Want]]
+    alone: list[tuple[MemberPointer | str, MemberPointer]]
+
+
+def plan(pointers: Iterable[MemberPointer | str], stream_at: int | None = None):
+    """Decode each pointer and compute its block once. Whole-file batches retain
+    their original block-first order. Streaming flushes small batches as it goes."""
     from .client import as_pointer
 
-    blocks: dict[str, dict[MemberPointer, _Want]] = {}
-    alone: list[tuple[MemberPointer | str, MemberPointer]] = []
+    if stream_at is not None and stream_at <= 0:
+        raise ValueError("stream_at must be positive")
+    blocks = {}
+    alone = []
     for given in pointers:
         try:
             pointer = as_pointer(given)
         except InvalidPointer as e:
+            if stream_at is not None:
+                raise
             yield given, e
             continue
         block = pointer.block
-        if block is None:
-            alone.append((given, pointer))
+        if block is not None:
+            wants = blocks.setdefault(block, {})
+            want = wants.get(pointer)
+            if want is None:
+                want = wants[pointer] = _Want(pointer)
+            want.given.append(given)
             continue
-        wants = blocks.setdefault(block, {})
-        if pointer not in wants:
-            wants[pointer] = _Want(pointer)
-        wants[pointer].given.append(given)
+        if stream_at is not None:
+            layer = pointer.layers[-1] if pointer.layers else None
+            size = layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
+            if size is None or size >= stream_at:
+                if alone:
+                    yield Batch({}, alone)
+                    alone = []
+                yield given, pointer
+                continue
+        alone.append((given, pointer))
+        if stream_at is not None and len(alone) == 64:
+            yield Batch({}, alone)
+            alone = []
+    if stream_at is not None and alone:
+        yield Batch({}, alone)
+        alone = []
+    if blocks or alone:
+        yield Batch(blocks, alone)
 
-    for wants in blocks.values():
+
+async def fetch_many(client: Client, batch: Batch, *, discard_limit: int | None,
+                     password: bytes | None, keys: tuple, stream_at: int | None = None,
+                     ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError | AsyncIterator[bytes]]]:
+    """Read each solid block once, then independent members as they finish."""
+    for wants in batch.blocks.values():
         ordered = sorted(wants.values(), key=lambda w: (w.lo, w.hi))
         if stream_at is not None:
             # A replay or overlapping interval needs retained bytes. Other members
@@ -82,7 +111,7 @@ async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *,
                 else:
                     yield given, result
 
-    async with contextlib.aclosing(_alone(client, alone, discard_limit=discard_limit, password=password,
+    async with contextlib.aclosing(_alone(client, batch.alone, discard_limit=discard_limit, password=password,
                                           keys=keys)) as items:
         async for item in items:
             yield item
@@ -110,6 +139,8 @@ class _Want:
     """One Member of a block: [lo, hi) of the decoded parent, whose first `head`
     bytes are its tar header block. `given` holds each occurrence of its pointer.
     Bytes gather in `parts` until the decode passes `hi`."""
+
+    __slots__ = ("pointer", "layer", "head", "lo", "hi", "given", "hcrc", "crc", "streaming", "parts", "got", "done")
 
     def __init__(self, pointer: MemberPointer):
         layer = pointer.layers[-1]
@@ -355,36 +386,6 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
         for task in running:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
-
-
-def stream_jobs(pointers, stream_at: int):
-    """Batch small independent reads and keep each solid block in one call."""
-    from .client import as_pointer
-
-    if stream_at <= 0:
-        raise ValueError("stream_at must be positive")
-    solid, small = [], []
-    for given in pointers:
-        pointer = as_pointer(given)
-        if pointer.block is not None:
-            solid.append(given)
-            continue
-        layer = pointer.layers[-1] if pointer.layers else None
-        size = layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
-        if size is None or size >= stream_at:
-            if small:
-                yield small
-                small = []
-            yield given
-        else:
-            small.append(given)
-            if len(small) == 64:
-                yield small
-                small = []
-    if small:
-        yield small
-    if solid:
-        yield solid
 
 
 def buffered_chunks(result):
