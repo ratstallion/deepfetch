@@ -25,11 +25,13 @@ chunks a range covers, as `wof.wof_read` does.
 
 from __future__ import annotations
 
+import contextlib
 import struct
 import zlib
-from typing import AsyncIterator, Callable, NamedTuple
+from typing import AsyncIterator, Awaitable, Callable, NamedTuple
 
-from ..codecs import applelz
+from .. import readahead
+from ..codecs import applelz, native
 from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
 XATTR = "com.apple.decmpfs"
@@ -37,7 +39,8 @@ RESOURCE_FORK = "com.apple.ResourceFork"
 UF_COMPRESSED = 0x20  # the BSD flag of a compressed file
 _MAGIC = 0x636D7066  # "cmpf", little-endian
 _CHUNK = 1 << 16
-_BATCH = 1 << 20  # decoded bytes per read of the chunk table and the chunks
+_BATCH = 1 << 20  # zero bytes per piece of an all-zeros file
+_TABLE_SPAN = 1 << 16  # most chunks whose table entries one read takes: 512 KiB of entries at most
 _DATALESS = (0x80000001, 0x80000002)
 _ZLIB_BASE = 0x100  # where Apple puts a zlib resource fork's data
 _AHEAD = 1 << 16  # the most a zlib fork's first read takes to cover its table entries  # the bytes live off the disk, in iCloud or a file provider
@@ -151,10 +154,10 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
                        start: int, end: int) -> AsyncIterator[bytes]:
     """Yield [start, end) of a decmpfs file, 0 <= start < end <= info.size. For a
     resource fork type, `fork(s, e)` yields bytes [s, e) of the resource fork,
-    which holds `fork_size` bytes. Each batch of chunks, up to 1 MiB decoded, costs
-    one read of its table entries and one read of its chunks. A zlib fork's header
-    and chunk count come in the first batch's table read when the data sits where
-    Apple puts it."""
+    which holds `fork_size` bytes. The table entries of up to _TABLE_SPAN chunks
+    come in one read, then their chunks in batches of up to readahead.BATCH decoded
+    bytes, readahead.DEPTH batches in flight. A zlib fork's header and chunk count
+    come in the first table read when the data sits where Apple puts it."""
     check(info)
     if info.type == 5:  # all zeros, perhaps far more than fit in memory at once
         for s in range(start, end, _BATCH):
@@ -167,7 +170,8 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         raise InvalidArchive(f"decmpfs type {info.type} file has no resource fork")
     kind = _IN_FORK[info.type]
     count = -(-info.size // _CHUNK)
-    per = max(1, _BATCH // _CHUNK)
+    accelerated = kind == "zlib" or (kind in ("LZFSE", "LZVN") and native.has_lzfse())
+    per = max(1, readahead.BATCH // _CHUNK)
     i, last = start // _CHUNK, (end - 1) // _CHUNK
     ahead = b""  # bytes [0, len(ahead)) of the fork, read once for a zlib fork
 
@@ -181,7 +185,7 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         # holds the header, the count and this call's first table entries.
         if fork_size < 16:
             raise CorruptData(f"decmpfs zlib resource fork of {fork_size} bytes is shorter than its header")
-        want = _ZLIB_BASE + 8 + 8 * min(last + 1, i + per)
+        want = _ZLIB_BASE + 8 + 8 * min(last + 1, i + _TABLE_SPAN)
         ahead = await _gather(fork, 0, min(fork_size, want if want <= _AHEAD else 16))
         base = struct.unpack_from(">I", ahead)[0] + 4
         if base + 4 > fork_size:
@@ -189,31 +193,51 @@ async def decmpfs_read(info: Decmpfs, fork: Callable[[int, int], AsyncIterator[b
         stored = struct.unpack("<I", await table(base, base + 4))[0]
         if stored != count:
             raise CorruptData(f"decmpfs zlib resource fork lists {stored} chunks for {info.size} bytes")
+
+    def plain(spans: list[tuple[int, int]], i: int, data: bytes, lo: int):
+        for k, (s, e) in enumerate(spans):
+            n = i + k
+            yield _chunk(kind, data[s - lo : e - lo], min(_CHUNK, info.size - n * _CHUNK),
+                         f"type {info.type} chunk {n}")
+
     while i <= last:
-        j = min(last + 1, i + per)  # this batch decodes chunks [i, j)
-        # The table entries this batch needs must lie inside the fork.
-        table_end = base + 4 + 8 * j if info.type == 4 else 4 * (j + 1)
+        t = min(last + 1, i + _TABLE_SPAN)  # this table read covers chunks [i, t)
+        # The table entries this read needs must lie inside the fork.
+        table_end = base + 4 + 8 * t if info.type == 4 else 4 * (t + 1)
         if table_end > fork_size:
             raise CorruptData(f"decmpfs chunk table ends at {table_end}, past its {fork_size}-byte resource fork")
         if info.type == 4:
-            raw = await table(base + 4 + 8 * i, base + 4 + 8 * j)
-            pairs = struct.unpack(f"<{2 * (j - i)}I", raw)
-            spans = [(base + pairs[2 * k], base + pairs[2 * k] + pairs[2 * k + 1]) for k in range(j - i)]
+            raw = await table(base + 4 + 8 * i, base + 4 + 8 * t)
+            pairs = struct.unpack(f"<{2 * (t - i)}I", raw)
+            spans = [(base + pairs[2 * k], base + pairs[2 * k] + pairs[2 * k + 1]) for k in range(t - i)]
         else:
-            raw = await _gather(fork, 4 * i, 4 * (j + 1))
-            offs = struct.unpack(f"<{j - i + 1}I", raw)
-            spans = [(offs[k], offs[k + 1]) for k in range(j - i)]
+            raw = await _gather(fork, 4 * i, 4 * (t + 1))
+            offs = struct.unpack(f"<{t - i + 1}I", raw)
+            spans = [(offs[k], offs[k + 1]) for k in range(t - i)]
         for k, (s, e) in enumerate(spans):
             if not 0 <= s <= e <= fork_size or e - s > _CHUNK + 1:
                 raise CorruptData(f"decmpfs chunk {i + k} spans [{s}, {e}) of a {fork_size}-byte resource fork")
-        lo, hi = min(s for s, _ in spans), max(e for _, e in spans)
-        if hi - lo > (j - i) * (_CHUNK + 1):
-            raise CorruptData(f"decmpfs chunks {i} to {j - 1} spread over {hi - lo} bytes of the resource fork")
-        data = await _gather(fork, lo, hi)
-        for k, (s, e) in enumerate(spans):
-            n = i + k
-            usize = min(_CHUNK, info.size - n * _CHUNK)
-            plain = _chunk(kind, data[s - lo : e - lo], usize, f"type {info.type} chunk {n}")
-            base_out = n * _CHUNK
-            yield plain[max(start, base_out) - base_out : min(end, base_out + usize) - base_out]
-        i = j
+        batches = [(b, min(t, b + per)) for b in range(i, t, per)]
+
+        def load(batch: tuple[int, int], spans=spans, i=i) -> Awaitable[tuple[bytes, int]]:
+            return _batch(fork, spans[batch[0] - i : batch[1] - i], batch[0])
+
+        async with contextlib.aclosing(readahead.ahead(batches, load)) as loaded:
+            async for (b, e), (data, lo) in loaded:
+                sub = spans[b - i : e - i]
+                chunks = await readahead.decoded(plain(sub, b, data, lo), (e - b) * _CHUNK, accelerated)
+                for n, out in enumerate(chunks, b):
+                    base_out = n * _CHUNK
+                    yield out[max(start, base_out) - base_out : min(end, base_out + len(out)) - base_out]
+        i = t
+
+
+async def _batch(fork: Callable[[int, int], AsyncIterator[bytes]], spans: list[tuple[int, int]],
+                 i: int) -> tuple[bytes, int]:
+    """The stored bytes of chunks i to i + len(spans) - 1 in one read of the fork, and
+    the fork offset they start at. CorruptData when the chunks spread over more of
+    the fork than they could fill, which would make one read far too large."""
+    lo, hi = min(s for s, _ in spans), max(e for _, e in spans)
+    if hi - lo > len(spans) * (_CHUNK + 1):
+        raise CorruptData(f"decmpfs chunks {i} to {i + len(spans) - 1} spread over {hi - lo} bytes of the resource fork")
+    return await _gather(fork, lo, hi), lo

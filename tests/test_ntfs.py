@@ -2,6 +2,7 @@
 ntfs-3g (tests/fixtures/ntfs/make_ntfs.sh). ntfs.json is the listing the mount
 reported: paths, kinds, sizes, mtimes, record numbers and SHA-256 of each file."""
 
+import asyncio
 import gzip
 import hashlib
 import json
@@ -258,6 +259,56 @@ async def test_name_with_a_lone_surrogate_fits_in_a_pointer():
     layer = records[path].layer()
     assert MemberPointer.decode(str(MemberPointer.of((), (layer,)))).layers[0] == layer
     assert await fetch(NtfsContainer(BytesSource(bytes(img))), layer) == b"hello"
+
+
+async def test_failed_stretch_closes_other_reads():
+    from deepfetch.filesystems.ntfs import _read_stretches
+
+    started = asyncio.Event()
+    closed = asyncio.Event()
+
+    class Fragmented(BytesSource):
+        async def read(self, start, end, **kw):
+            if start == 0:
+                await started.wait()
+                raise OSError("read failed")
+            started.set()
+            try:
+                await asyncio.sleep(10)
+                yield b"x"
+            finally:
+                closed.set()
+
+    with pytest.raises(OSError, match="read failed"):
+        await _read_stretches(Fragmented(bytes(1 << 20)), [(0, 1), (128 << 10, 1)])
+    assert closed.is_set()
+
+
+async def test_closing_compressed_stream_drains_read_ahead(monkeypatch):
+    from deepfetch.filesystems import ntfs
+
+    unit = 8192
+    monkeypatch.setattr(ntfs.readahead, "BATCH", unit)
+    pending = set()
+
+    class Slow(BytesSource):
+        async def read(self, start, end, **kw):
+            if start:
+                pending.add(start)
+                try:
+                    await asyncio.sleep(10)
+                finally:
+                    pending.remove(start)
+            yield self.data[start:end]
+
+    size = 4 * unit
+    vol = ntfs._Volume(Slow(bytes(size)), 4096, 1024, [], 0)
+    data = ntfs._Stream(None, [ntfs.Run(0, 8, 0)], size, size, ntfs._COMPRESSED, 1)
+    stream = ntfs._read_stream(vol, data, 0, size, stored=False)
+    assert await anext(stream) == bytes(unit)
+    assert pending
+    await stream.aclose()
+    assert not pending
 
 
 async def test_compressed_reads_merge_into_bounded_stretches():

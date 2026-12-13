@@ -27,6 +27,10 @@ A logical evidence file (L01, or Lx01 on EWF2) is the same container whose media
 is the collected files laid end to end. Its file list, the `ltree` section (L01)
 or section type 0x20 (Lx01), is UTF-16 text that `deepfetch.archives.l01` reads; the scan
 here only finds it and takes the media size from its `rec` category.
+
+A layout (`encode_layout`, `decode_layout`) is the scan's result and every
+segment's key, ETag and size as compact bytes a caller stores. A container primed
+with one (`EwfContainer.prime`) mounts with no HEAD and no section read.
 """
 
 from __future__ import annotations
@@ -41,10 +45,11 @@ from array import array
 from collections import OrderedDict
 from typing import AsyncIterator
 
+import msgspec
 from isal import isal_zlib
 
 from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch
-from ..models import EwfLayer, Seek
+from ..models import EwfLayer, Seek, SourceObject, SourceSeries, series_digest, series_keys
 from ..parts import Parts
 
 SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
@@ -574,6 +579,143 @@ def decode_chunk(stored: bytes, compressed: bool, want: int, i: int, *, method: 
     return out[:want] if len(out) > want else out
 
 
+LAYOUT_MAGIC = b"dfl1"
+_MAX_LAYOUT = 64 << 20  # most bytes a layout decompresses to
+
+
+class _LTable(msgspec.Struct, array_like=True):
+    """One chunk table in a layout: entry count, offset of the entries in the
+    segment, table base offset (E01) and whether an Adler-32 follows the entries."""
+
+    count: int
+    at: int
+    base: int
+    footer: bool
+
+
+class _LSegment(msgspec.Struct, array_like=True):
+    """One segment in a layout: its object's key, ETag and size, its section
+    descriptor offsets (E01; None for Ex01) and its chunk tables in order."""
+
+    key: str
+    etag: str
+    size: int
+    bounds: list[int] | None
+    tables: list[_LTable]
+
+
+class _LDoc(msgspec.Struct, array_like=True):
+    """A layout as stored, after LAYOUT_MAGIC and zlib: the root a pointer reads
+    (its series or source objects), the segments, and the EwfFacts fields."""
+
+    root: SourceSeries | tuple[SourceObject, ...]
+    segments: list[_LSegment]
+    size: int
+    chunk: int
+    chunk_count: int
+    version: int
+    method: int
+    md5: str | None
+    sha1: str | None
+    info: dict[str, str]
+    ltree: tuple[int, int, int, bytes | None, int] | None  # Ltree's fields in order
+
+
+_layout_encoder = msgspec.msgpack.Encoder()
+_layout_decoder = msgspec.msgpack.Decoder(_LDoc)
+
+
+class EwfLayout:
+    """A decoded layout: `root`, the series or source tuple it was taken for (the
+    client's key), `objects`, every segment with its ETag and size, and `facts`."""
+
+    __slots__ = ("root", "objects", "facts")
+
+    def __init__(self, root, objects: tuple[SourceObject, ...], facts: EwfFacts):
+        self.root, self.objects, self.facts = root, objects, facts
+
+
+def encode_layout(root: SourceSeries | tuple[SourceObject, ...], parts: Parts, facts: EwfFacts) -> bytes:
+    """The layout of a mounted Image as bytes: LAYOUT_MAGIC, then zlib (whose
+    Adler-32 catches corruption) of a msgpack _LDoc. `parts` has resolved its
+    objects and sizes, as it has once `facts` is known."""
+    starts = parts._starts
+    tables: list[list[_LTable]] = [[] for _ in parts.source]
+    bounds: list[list[int] | None] = [None if facts.version == 2 else [] for _ in parts.source]
+    for t in facts.tables:
+        n = bisect.bisect_right(starts, t.at) - 1
+        tables[n].append(_LTable(t.count, t.at - t.seg_start, t.base, t.footer))
+        if t.bounds is not None:
+            bounds[n] = t.bounds[:-1]  # the last bound is the segment's size, stored once
+    segments = [_LSegment(o.key, o.etag, starts[n + 1] - starts[n], bounds[n], tables[n])
+                for n, o in enumerate(parts.source)]
+    lt = facts.ltree
+    doc = _LDoc(root, segments, facts.size, facts.chunk, facts.chunk_count, facts.version, facts.method,
+                facts.md5, facts.sha1, facts.info,
+                None if lt is None else (lt.at, lt.size, lt.hashed, lt.md5, lt.version))
+    return LAYOUT_MAGIC + zlib.compress(_layout_encoder.encode(doc), 9)
+
+
+def decode_layout(blob: bytes) -> EwfLayout:
+    """The layout `encode_layout` wrote. ValueError for bytes that are cut short,
+    corrupt, of another version, or not consistent: segments that are not the
+    root's objects (for a series, keys from its naming and pairs that match its
+    digest), or tables that do not fit their segments or the chunk count."""
+    if not isinstance(blob, (bytes, bytearray, memoryview)) or bytes(blob[:4]) != LAYOUT_MAGIC:
+        raise ValueError(f"not a deepfetch EWF layout: does not start with {LAYOUT_MAGIC!r}")
+    try:
+        z = zlib.decompressobj()
+        raw = z.decompress(bytes(blob[4:]), _MAX_LAYOUT)
+        if not z.eof or z.unused_data:
+            raise ValueError("EWF layout is cut short, too large or followed by other bytes")
+        doc = _layout_decoder.decode(raw)
+    except (zlib.error, msgspec.DecodeError) as e:
+        raise ValueError(f"EWF layout does not decode: {e}") from None
+    return EwfLayout(doc.root, _layout_objects(doc), _layout_facts(doc))
+
+
+def _layout_objects(doc: _LDoc) -> tuple[SourceObject, ...]:
+    """The segments' objects with their sizes, checked against the root."""
+    segs = doc.segments
+    if isinstance(doc.root, SourceSeries):
+        s = doc.root
+        if s.count != len(segs):
+            raise ValueError(f"EWF layout lists {len(segs)} segments for a series of {s.count}")
+        keys = series_keys(s.first, s.count, s.naming)  # ValueError for a bad naming
+        if [g.key for g in segs] != keys or series_digest([(g.key, g.etag) for g in segs]) != s.digest:
+            raise ValueError("EWF layout segments do not match its series digest")
+        return tuple(SourceObject(bucket=s.bucket, key=g.key, etag=g.etag, size=g.size) for g in segs)
+    if len(segs) != len(doc.root) or not segs or any(
+            (o.key, o.etag) != (g.key, g.etag) or o.size not in (None, g.size) for o, g in zip(doc.root, segs)):
+        raise ValueError("EWF layout segments are not its source objects")
+    return tuple(msgspec.structs.replace(o, size=g.size) for o, g in zip(doc.root, segs))
+
+
+def _layout_facts(doc: _LDoc) -> EwfFacts:
+    """The EwfFacts a scan would return, rebuilt from the layout, with its checks."""
+    if doc.version not in (1, 2) or doc.method not in (0, 1, 2) or doc.chunk <= 0 or not (
+            0 <= doc.size <= doc.chunk_count * doc.chunk):
+        raise ValueError("EWF layout geometry is not valid")
+    tables, first, start = [], 0, 0
+    for n, g in enumerate(doc.segments):
+        if g.size < 0 or (g.bounds is None) != (doc.version == 2) or g.bounds is not None and (
+                sorted(g.bounds) != g.bounds or g.bounds and not 0 <= g.bounds[0] <= g.bounds[-1] < g.size):
+            raise ValueError(f"EWF layout segment {n + 1} is not consistent")
+        bounds = None if g.bounds is None else [*g.bounds, g.size]  # shared by the segment's tables, as scan does
+        for t in g.tables:
+            entries = (16 if doc.version == 2 else 4) * t.count
+            if t.count < 0 or t.base < 0 or not 0 <= t.at <= g.size - entries:
+                raise ValueError(f"EWF layout segment {n + 1} has a table outside it")
+            tables.append(TableInfo(first, t.count, start + t.at, t.base, start, bounds, t.footer, g.size))
+            first += t.count
+        start += g.size
+    if first != doc.chunk_count:
+        raise ValueError(f"EWF layout tables list {first} chunks, not {doc.chunk_count}")
+    lt = doc.ltree
+    return EwfFacts(doc.size, doc.chunk, doc.chunk_count, tables, version=doc.version, method=doc.method,
+                    md5=doc.md5, sha1=doc.sha1, info=doc.info, ltree=None if lt is None else Ltree(*lt))
+
+
 class EwfContainer:
     """A mounted EWF Image (ADR 0007). The segment scan runs once, on the first
     read, and is cached with the container. Loaded chunk tables (_TABLE_BYTES of
@@ -605,6 +747,15 @@ class EwfContainer:
                     self._scan = None  # a failed scan is retried by the next read
                 raise
         return self._facts
+
+    def prime(self, layout: EwfLayout) -> None:
+        """Take the facts and the segments' sizes from `layout` (decode_layout), on a
+        container no read has used: the mount then HEADs no segment and reads no
+        section chain. Each GET still sends the ETag the layout lists (If-Match),
+        so a segment replaced since the layout was taken raises ObjectChanged on its
+        first read, and EwfMedia.read still checks the Layer's size and chunk."""
+        self.parts.prime(layout.objects)
+        self._facts = layout.facts
 
     @property
     def nbytes(self) -> int:

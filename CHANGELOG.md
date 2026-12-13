@@ -2,6 +2,27 @@
 
 All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): a pointer or Member key that one release writes, every later release reads and fetches (see [CONTRIBUTING.md](CONTRIBUTING.md)). Each release's full behaviour is in [docs/spec/](docs/spec/).
 
+## 1.8.0 - 2026-12-13
+
+### Upgrading
+- Upgrade workers before scanners. A 1.8 scanner writes a restart point for each tar header after the first bzip2 block. Workers on deepfetch 1.7 and earlier reject those pointers with `InvalidPointer`. Member keys do not change, and 1.7 pointers still fetch.
+
+### Added
+- `Client.fetch_many(pointers)` decodes each solid block once and yields each file as the decode passes it, in archive order, with its error in place of bytes when its own check fails. `MemberPointer.block` names the block a pointer belongs to: one 7z folder, or the files of a compressed tar that share a 64 MiB checkpoint or restart group. Without checkpoints or restarts the whole tar is one block. Grouped by block at 100 workers, a solid 7z reaches 2,038 files/s, `.tar.xz` 1,826, `.tar.gz` without checkpoints 2,210 and `.tar.bz2` 1,675, from about 1. The command is `deepfetch fetch-many`. See the guide's [Solid archives](docs/guide.md#solid-archives).
+- bzip2 restart points, written by default. A `.tar.bz2` scan records the bzip2 block each file starts in, in a new optional `restart` field (`Restart`) on `TarLayer` and `TarRecord`, and a fetch decodes from that block, with no index object. At 100 workers, individual reads reached 338 files/s. Group by block to avoid repeating the decode and CRC check.
+- Stored EWF layouts. `Client.layout(pointer)` returns the layout of an E01, Ex01, L01 or Lx01 Image as bytes to store, and `Client.add_layout(bytes)` gives it to a worker's client, whose first fetch from that Image then sends no HEAD and walks no segment. At 97 segments the first fetch falls from 97 HEADs, 494 GETs and 0.99 s to 5 GETs and 0.11 s. See the guide's [Store an E01 layout](docs/guide.md#store-an-e01-layout).
+- The fan-out benchmark has sources for `tar.bz2`, single and split raw disks, and `run --grouped`, which fetches through `fetch_many`.
+
+### Changed
+- Compressed files in NTFS, CompactOS (WOF) and macOS compression read 4 batches of chunks at once, and WOF and decmpfs read chunk tables in batches. With the decoder extras, a 64 MiB file fetches in 0.3 to 0.4 s, from 3.4 s. With the extras, `ntfs-wof` rises from 4,142 to 8,388 files/s, `apfs-lzfse` from 3,605 to 7,000 and `ntfs-lznt1` from 7,344 to 8,808. For large batches native decoders run in a worker thread and Python decoders yield between chunks. Both use the same storage requests.
+
+### Fixed
+- A fetch that starts at a bzip2 restart point checks the entire block CRC before returning even a small Member.
+- Keeping errors from failed solid blocks no longer keeps the partially decoded files in memory.
+
+### Documentation
+- The glossary defines Restart point, Solid block and Layout. ADRs 0023 to 0025 record the three decisions.
+
 ## 1.7.0 - 2026-12-09
 
 ### Added

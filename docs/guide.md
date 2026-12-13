@@ -73,6 +73,19 @@ async with deepfetch.Client() as client:
 
 `fetch` returns the whole file, decoded and checked against its size and CRC. Use `stream` for large files: it yields pieces of at most 1 MiB, and runs the checks when it ends, so treat the bytes as unverified until the loop finishes without an error. `fetch(pointer, first=4096)` returns only the first bytes.
 
+To hash a large file without collecting its contents in memory, consume the stream to completion.
+
+```python
+import hashlib
+
+digest = hashlib.sha256()
+async for piece in client.stream(pointer):
+    digest.update(piece)
+checksum = digest.hexdigest()
+```
+
+Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. For files outside solid blocks it can fetch eight at once. Budget memory for those whole files or use `stream` instead.
+
 ### Synchronous code and dramatiq
 
 `SyncClient` has the same methods, blocking. Create one per process and share it between threads:
@@ -119,6 +132,62 @@ A pipeline that spreads work over many workers scans one level per message inste
 3. In the scan worker, `client.scan_member(pointer)` scans what a file or partition holds. Catch `NotAnArchive` and treat the item as a plain file: its first bytes only looked like an Archive.
 
 [examples/worker-pipeline](../examples/worker-pipeline) is this pipeline, complete, on dramatiq, RabbitMQ, an S3-compatible server and Mongo.
+
+### Store an E01 layout
+
+An E01 is usually split into segment files, often 2 GB each, so a 2 TB Image has about 1,000 of them. Before a client can fetch from such an Image for the first time, it must learn where every chunk lives. It sends one HEAD per segment and walks each segment's chain of sections. At 97 segments on a store with 20 ms per request, that is 97 HEADs and 494 GETs, about 1 s, and each worker process pays it once per Image. At 1,000 segments a mount is about 6,000 requests, so 150 worker processes make about 900,000 per Image before they fetch their first files.
+
+A layout is the result of that work, written down once. The scanner has already done it, so it saves the result as bytes. A worker that is given those bytes skips the HEADs and the section walk: the 97-segment first fetch drops to 5 GETs and no HEADs, about 0.11 s.
+
+1. Choose a new `image_id` for each scan. Store the layout when the first record arrives, before sending any jobs. MongoDB stores the bytes as BinData.
+
+   ```python
+   saved = False
+   async for path, record, pointer in client.walk("evidence", "laptop.E01", nested=False):
+       if not saved:
+           layout = await client.layout(pointer)
+           if layout is not None:
+               await db.layouts.update_one({"_id": image_id}, {"$set": {"layout": layout}}, upsert=True)
+           saved = True
+       if record.kind == "file":
+           queue.send({"image_id": image_id, "pointer": str(pointer)})
+   ```
+
+2. Load the layout once per Image in each worker process. Concurrent jobs for that Image share the first lookup. The lock covers setup only, so fetches run in parallel. This example uses one async client per process and the PyMongo async API.
+
+   ```python
+   import asyncio
+   from collections import defaultdict
+   from pymongo.errors import PyMongoError
+
+   locks = defaultdict(asyncio.Lock)
+   loaded = set()
+
+   async def fetch_job(job):
+       image_id = job["image_id"]
+       async with locks[image_id]:
+           if image_id not in loaded:
+               try:
+                   doc = await db.layouts.find_one({"_id": image_id})
+                   if doc is not None:
+                       client.add_layout(doc["layout"])
+               except (PyMongoError, ValueError):
+                   pass  # Mount directly on the first fetch.
+               loaded.add(image_id)
+       return await client.fetch(job["pointer"])
+   ```
+
+   `SyncClient` has the same `layout` and `add_layout`.
+
+What to know:
+
+- A layout is made once per Image, at scan time. Pointers and Member keys do not change, and a fetch never writes or needs a new layout. Make a new one only when you scan the Image again.
+- It is small: 3.6 KB at 97 segments, and about 260 KB at 2,000 segments, well under Mongo's 16 MB document limit. It holds the segments' names, ETags and sizes, and where each segment's sections and chunk tables lie. It holds no file data and no file names.
+- A layout is checked, so a wrong one is never used. It names its Image's segments exactly, so a client uses it only for pointers into that same set of segments; a layout of another Image is ignored. Each GET still sends the ETag the layout lists, so a segment replaced since the scan raises `ObjectChanged` on its first read, as a pointer does.
+- Without a layout, everything works as before: the worker mounts the Image the slow way on its first fetch. A missing document, a failed lookup, or `ValueError` from `add_layout` costs speed only.
+- `add_layout` takes effect at the client's next mount of that Image. A client that has already mounted it keeps its mount.
+- A client keeps every layout it is given for its lifetime, one per Image.
+- Layouts cover EWF Images: E01, Ex01, L01 and Lx01. `layout` returns None for any other pointer.
 
 ### Keep a Manifest
 
@@ -193,12 +262,13 @@ deepfetch ls s3://bucket/disk.E01 [--flat] [--deleted] [--snapshots]
 deepfetch manifest s3://bucket/dump.zip -o dump.jsonl [--gzip]
 deepfetch manifest pointers dump.jsonl
 deepfetch fetch dfp1.… -o out.bin [--first N] [--raw]
+deepfetch fetch-many pointers.txt -o DIR
 deepfetch pointer decode dfp1.…
 deepfetch pointer key dfp1.…
 deepfetch check-store s3://bucket/prefix
 ```
 
-`ls` prints every file at every depth, tab-separated: path, kind, size and pointer. `ls`, `manifest`, `fetch` and `check-store` take `--local ROOT`, `--password` and `--key KIND:VALUE` (repeatable: `recovery:DIGITS`, `password:TEXT`, `startup-key:FILE.BEK`, `fvek:HEX`), before or after the command name. `DEEPFETCH_PASSWORD` stands in for `--password` and keeps the password out of the shell history.
+`ls` prints every file at every depth, tab-separated: path, kind, size and pointer. `fetch-many` reads one pointer per line, from a file or `-` for stdin, and writes each Member to DIR under its Member key ([Solid archives](#solid-archives)). `ls`, `manifest`, `fetch`, `fetch-many` and `check-store` take `--local ROOT`, `--password` and `--key KIND:VALUE` (repeatable: `recovery:DIGITS`, `password:TEXT`, `startup-key:FILE.BEK`, `fvek:HEX`), before or after the command name. `DEEPFETCH_PASSWORD` stands in for `--password` and keeps the password out of the shell history.
 
 ## Records and metadata
 
@@ -302,11 +372,12 @@ Not found and denied do not get better with retries. Other storage errors are wo
 
 ## Cost and tuning
 
-- **Requests.** A fetch from a plain zip is one GET, up to 32 MiB. A longer range is read as 8 MiB ranges, 4 at a time, in order, because one S3 stream is far slower than several; an E01 likewise loads up to 3 runs of chunks ahead of the one it returns. The first fetch from an Image also reads its layout (one small GET per section per segment, then the needed tables), and a `Client` keeps mounted Images, so later fetches from the same Image pay only for their data. Keep one Client per process for that reason.
+- **Requests.** A fetch from a plain zip is one GET, up to 32 MiB. A longer range is read as 8 MiB ranges, 4 at a time, in order, because one S3 stream is far slower than several; an E01 likewise loads up to 3 runs of chunks ahead of the one it returns. The first fetch from an Image also reads its layout (one HEAD per segment, one small GET per section per segment, then the needed tables), and a `Client` keeps mounted Images, so later fetches from the same Image pay only for their data. Keep one Client per process for that reason. A stored E01 layout skips the HEADs and the section GETs ([Store an E01 layout](#store-an-e01-layout)).
 - **Files inside compressed streams.** A file in a `.tar.gz`, or in a zip inside a deflated zip, can only be reached by decoding from the stream's start. deepfetch decodes and discards up to `discard_limit` bytes (64 MiB by default) and raises `DiscardLimitExceeded` past it. Set `Client(discard_limit=None)` to allow any amount, or scan with `checkpoints="s3://bucket/key.dfi"` to write an index that lets a fetch start near its file. The index holds a checkpoint every 1 MiB of decoded bytes, about 2.6% of the tar's size, so a fetch decodes on average 0.5 MiB before its file. An index written before 1.4.2, at 4 MiB, keeps working. Checkpoints cover gzip and Deflate only; [Solid archives](#solid-archives) covers the rest. Building an index needs a zlib library: the system libz on Linux and macOS, and on Windows the `zlib1.dll` that python.org Python 3.12 and later install. Other Windows builds need `DEEPFETCH_ZLIB` ([Environment variables](#environment-variables)). A fetch that uses an index needs no zlib library, on every platform: it inflates with isal.
 - **Tar scans.** A tar has no index, so a scan walks its headers, and each header gives the place of the next. Reading the data between headers costs bandwidth, while hopping over it costs a round trip that must finish before the next header can be read. A scan therefore reads through every gap up to 64 MiB, with 32 windows of 4 MiB in flight, and hops only over larger Members. On a store with 20 ms per GET, an iOS file system extraction of 1 million files and about 740 GB scans in about 8 minutes.
 - **Memory.** Every decoder call produces at most 1 MiB, and scans read in `chunk_size` windows (8 MiB). A tar scan holds up to 128 MiB in flight. A scan's memory grows with the number of directories, and for ext with the number of inodes (about 70 bytes each).
-- **Throughput.** Stream decoders (Deflate, LZMA and the rest) run in worker threads, so one process with several threads decodes in parallel. The chunks of NTFS compression, CompactOS (WOF) and macOS compressed files decode on the client's event loop instead, so give each process its own client and run several processes. deepfetch has its own decoders for these, in pure Python. On Linux, one core decodes about 19 MB/s of LZNT1, 7 to 9 MB/s of XPRESS Huffman (CompactOS's default), 10 MB/s of LZX, 10 to 25 MB/s of LZFSE and 25 MB/s of LZVN. At 100 workers on 28 threads, a source whose every file is compressed this way reaches about 4,600 files/s with LZNT1, 1,550 with XPRESS and 2,150 with LZFSE, against 9,000 to 11,000 for zip or tar. `deepfetch[ntfs]` decodes LZNT1 and XPRESS Huffman 7 to 28 times as fast, and `deepfetch[lzfse]` LZFSE and LZVN 25 to 50 times, on Linux and macOS. With both installed, the same sources reach about 7,300, 4,100 and 3,600 files/s. They give the same bytes. On corrupt data they can differ from the pure decoders: libfwnt's XPRESS can return bytes where a pure decoder raises `CorruptData`, since none of these formats carries a checksum. Whenever a compiled decoder fails, the pure one decides. LZX, LZBITMAP and ADC stay pure Python: libfwnt gets some LZX chunks wrong, and the others have no package.
+- **Compressed files in a Filesystem.** A file under NTFS compression, CompactOS (WOF) or macOS compression is read in batches of chunks, up to 4 MiB decoded each, with up to 4 batches in flight, so a large file costs about one request latency per 4 batches rather than one per batch. WOF and decmpfs read the chunk table of a file up to 1 GiB in one GET before the chunks. With `deepfetch[ntfs]`, a 64 MiB CompactOS XPRESS file fetches in 0.3 to 0.4 s on a store with 20 ms per GET, where 1.7 took 3.4 s.
+- **Throughput.** Stream decoders (Deflate, LZMA and the rest) run in worker threads, so one process with several threads decodes in parallel. For NTFS compression, CompactOS (WOF) and macOS compressed files, the client sends batches of 1 MiB or more to a worker thread when a native decoder is available. Pure Python decoders yield between chunks in large batches so other reads can progress. Give each process its own client and run several processes. deepfetch has its own decoders for these, in pure Python. On Linux, one core decodes about 19 MB/s of LZNT1, 7 to 9 MB/s of XPRESS Huffman (CompactOS's default), 10 MB/s of LZX, 10 to 25 MB/s of LZFSE and 25 MB/s of LZVN. At 100 workers on 28 threads, a source whose every file is compressed this way reaches about 4,226 files/s with LZNT1, 1,518 with XPRESS and 2,073 with LZFSE, against 9,000 to 11,000 for zip or tar. `deepfetch[ntfs]` decodes LZNT1 and XPRESS Huffman 7 to 28 times as fast, and `deepfetch[lzfse]` LZFSE and LZVN 25 to 50 times, on Linux and macOS. With both installed, the same sources reach about 8,808, 8,388 and 7,000 files/s. They give the same bytes. On corrupt data they can differ from the pure decoders: libfwnt's XPRESS can return bytes where a pure decoder raises `CorruptData`, since none of these formats carries a checksum. Whenever a compiled decoder fails, the pure one decides. LZX, LZBITMAP and ADC stay pure Python: libfwnt gets some LZX chunks wrong, and the others have no package.
 
 ## Solid archives
 
@@ -316,11 +387,44 @@ A solid archive compresses many files as one stream. To reach a file, a fetch de
 - A `.tar.xz`, `.tar.bz2`, `.tar.zst` or `.tar.lz4`: the whole tar is one stream.
 - A file inside a bzip2, xz, Zstandard or lz4 Member of a zip, if that Member is itself an archive.
 
-A fetch from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` is the exception, because a checkpoint index lets a fetch start within 1 MiB of its file.
+A single `fetch` from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` with a checkpoint index is the exception, because a fetch starts within 1 MiB of its file. For `.tar.bz2`, a scan records the bzip2 block each file starts in. A fetch using a restart checks the whole block CRC even for a small file. Individual reads reached 338 files/s at 100 workers.
+
+**Fetch a solid block at once.** `fetch_many` takes many pointers and decodes each solid block once, from its start to its last wanted file, handing each file over as the decode passes it. `pointer.block` names the block a pointer belongs to, or is None for a pointer that is fetched alone. Group the pointers by block on the scan side and send one job per block:
+
+```python
+from collections import defaultdict
+
+blocks = defaultdict(list)
+async for record in scan:
+    if record.kind == "file":
+        pointer = scan.pointer(record)
+        block = pointer.block
+        if block is None:
+            queue.send({"pointers": [str(pointer)]})
+        else:
+            blocks[block].append(str(pointer))
+for pointers in blocks.values():
+    queue.send({"pointers": pointers})   # one job per block
+
+# in the worker
+async for pointer, data in client.fetch_many(job["pointers"]):
+    if isinstance(data, deepfetch.DeepfetchError):
+        handle_error(pointer, data)   # this Member failed; the others go on
+    else:
+        handle_file(pointer, data)
+```
+
+- Files within a block come out in archive order. Files without a block come out as their reads finish. Each comes with the pointer as it was given, string or `MemberPointer`. Each pointer given is answered once, so a pointer given twice is answered twice.
+- A file that fails its own check (CRC, size) is answered with its error in place of bytes, and the rest of the block goes on. When the block's decode itself fails, every file of the block not yet answered gets that error. A storage error, such as `ObjectChanged`, raises.
+- A block is one 7z folder, or for a compressed tar, the files whose seek checkpoint or bzip2 restart point falls in the same 64 MiB of the decoded tar. So a large `.tar.bz2` or `.tar.gz` with checkpoints splits into many blocks for many workers. A `.tar.xz`, `.tar.zst` or `.tar.lz4` and a `.tar.gz` without checkpoints have one block each, which one worker decodes once.
+- `discard_limit` caps only the bytes decoded before a block's first wanted file. Between wanted files, the decode goes on however far apart they are.
+- Within one call, the client fetches pointers without a block up to 8 at a time after the blocks. Give independent files separate jobs to spread them across workers.
+
+At 100 workers on the fan-out benchmark, grouped this way, a solid 7z reaches 2,038 files/s, `.tar.xz` 1,826, `.tar.gz` without checkpoints 2,210 and `.tar.bz2` 1,675. Ungrouped, each is far below 1,000.
 
 **Why 7z has no checkpoints.** A gzip checkpoint holds the last 32 KiB of output, which is all Deflate needs to restart. LZMA and LZMA2 need their whole dictionary, 16 to 64 MiB, to restart anywhere except at a dictionary reset. 7-Zip resets the dictionary only when it splits the work across threads. Measured with 7-Zip 24.08 on 262 MiB of text, the resets come every 64 MiB at `-mx5`, every 256 MiB at `-mx9`, and never with `-mmt=1`. LZMA2 decodes at about 106 MiB/s per thread, so at `-mx5` a fetch would still decode 32 MiB on average: about 90 files per second at best, a tenth of zip's rate. Checkpoints would also need a second index format. deepfetch 1.6 therefore leaves 7z without checkpoints.
 
-**Ways forward.** Two changes could fix this, and neither is on the roadmap. The first, and the only one that matches zip's rate, is an in-order pass: one worker decodes a solid block once, from start to end, and hands each file to the caller as it passes. That needs a new call, because the caller gives a whole block's worth of pointers at once and receives files in archive order, not request order. The same call would serve tar.xz, tar.bz2, tar.zst and tar.lz4. The second is 7z checkpoints at dictionary resets, which would reach about 90 files per second on multi-threaded archives and change nothing on single-threaded ones. Until then, repack solid archives as zip, non-solid 7z (`7z a -ms=off`) or `.tar.gz` with a checkpoint index when fetch speed matters.
+For one file at a time from a solid 7z or `.tar.xz`, repack it as zip, non-solid 7z (`7z a -ms=off`) or `.tar.gz` with a checkpoint index.
 
 ## Environment variables
 

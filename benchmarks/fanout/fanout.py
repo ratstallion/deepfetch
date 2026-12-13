@@ -3,6 +3,7 @@ pool of worker processes that fetch it. See README.md.
 
     python fanout.py pointers zip            # scan once, keep the tree's file pointers
     python fanout.py run zip --workers 100   # 100 processes, 8 fetches in flight each
+    python fanout.py run 7z --grouped        # fetch_many, one solid block per call
     python fanout.py probe zip               # mount cost and per-fetch breakdown, one fetch at a time
     python fanout.py profile zip             # cProfile of the fetch path, one process
 
@@ -10,6 +11,12 @@ Each worker process holds one SyncClient and runs 8 threads that each fetch one
 pointer at a time, as a dramatiq worker process with 8 threads would. A fetch
 only fetches: no typing or hashing. Every fetch's length is checked against its
 record's size; deepfetch itself checks the CRC.
+
+`run --grouped` groups the pointers by MemberPointer.block (a pointer with no
+block is a group of one), shuffles the groups and deals them round-robin. Each
+thread takes one group at a time and fetches it with one `fetch_many` call. A
+Member's fetch time is then the time since the Member before it in its group
+came out, or since the call began.
 """
 
 from __future__ import annotations
@@ -44,11 +51,14 @@ FORMATS = {
     "tar.gz+cp": ("fs.tar.gz", {"checkpoints": "s3://idx/fs.tar.gz.dfci"}),
     # the same object with checkpoints every 1 MiB of tar bytes, not the built-in 4 MiB
     "tar.gz+cp1m": ("fs.tar.gz", {"checkpoints": "s3://idx/fs.tar.gz.1m.dfci", "spacing": 1 << 20}),
+    "raw": ("disk.dd", {}),
+    "raw-split": ("disk.dd.001", {}),
     "e01-ntfs": ("disk.E01", {}),
     "e01-ntfs-97seg": ("seg/disk.E01", {}),  # the same disk in 97 segments of 30 MiB, as many as at full scale
     "apfs": ("fs.apfs", {}),
     "7z": ("fs.7z", {}),
     "tar.xz": ("fs.tar.xz", {}),
+    "tar.bz2": ("fs.tar.bz2", {}),
     "tar.gz": ("fs.tar.gz", {}),
     # decoder-heavy: every fetch runs one of deepfetch's own decoders
     "ntfs-lznt1": ("fs-lznt1.ntfs", {}),
@@ -56,7 +66,7 @@ FORMATS = {
     "apfs-lzfse": ("fs-lzfse.apfs", {}),
     "ext4": ("fs.ext4", {}),
 }
-TREE_FILE = re.compile(r"(^|/)d\d{3}/s\d{2}/f\d{7}_[0-9a-f]{8}\.dat$")
+TREE_FILE = re.compile(r"(^|/)d\d{3,}/s\d{2}/f\d{7}_[0-9a-f]{8}\.dat$")
 RUSTFS = dict(endpoint=os.environ.get("FANOUT_S3", "http://df-rustfs:9000"), access_key_id="deepfetch",
               secret_access_key="deepfetch-secret", region="us-east-1", virtual_hosted_style_request=False,
               client_options={"allow_http": True})
@@ -201,6 +211,17 @@ def cmd_pointers(args) -> None:
     print(json.dumps(info))
 
 
+def group_rows(args, rows: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
+    """Rows grouped by MemberPointer.block, a row with no block alone, in a seeded shuffle."""
+    groups: dict = {}
+    for size, ptr in rows:
+        block = deepfetch.MemberPointer.decode(ptr).block
+        groups.setdefault(block if block is not None else ptr, []).append((size, ptr))
+    out = list(groups.values())
+    random.Random(args.seed).shuffle(out)
+    return out
+
+
 def _worker(n, args, rows, clock, barrier, results) -> None:
     tune(args)
     reader = make_reader(args, clock)
@@ -210,6 +231,40 @@ def _worker(n, args, rows, clock, barrier, results) -> None:
     done: list[tuple[float, float, bool]] = []  # (finished at, seconds, succeeded)
     errors: dict[str, int] = {}
     got = 0
+
+    def failed(name: str) -> None:
+        with lock:
+            errors[name] = errors.get(name, 0) + 1
+
+    def run_groups() -> None:
+        nonlocal got
+        while True:
+            with lock:
+                if not queue:
+                    return
+                group = queue.popleft()
+            sizes = dict((ptr, size) for size, ptr in group)
+            left = len(group)
+            t = time.perf_counter()
+            try:
+                for ptr, data in client.fetch_many([ptr for _, ptr in group]):
+                    left -= 1
+                    ok = False
+                    if isinstance(data, Exception):
+                        failed(type(data).__name__)
+                    elif len(data) != sizes[ptr]:
+                        failed("AssertionError")
+                    else:
+                        with lock:
+                            got += len(data)
+                        ok = True
+                    now = time.perf_counter()
+                    done.append((time.monotonic(), now - t, ok))
+                    t = now
+            except Exception as e:  # a storage error ends the call: count each Member it did not return
+                for _ in range(left):
+                    failed(type(e).__name__)
+                    done.append((time.monotonic(), time.perf_counter() - t, False))
 
     def run() -> None:
         nonlocal got
@@ -235,7 +290,7 @@ def _worker(n, args, rows, clock, barrier, results) -> None:
     barrier.wait()
     started = time.monotonic()
     cpu0 = time.process_time()
-    threads = [threading.Thread(target=run) for _ in range(args.threads)]
+    threads = [threading.Thread(target=run_groups if args.grouped else run) for _ in range(args.threads)]
     for th in threads:
         th.start()
     for th in threads:
@@ -253,7 +308,8 @@ def cmd_run(args) -> None:
     clock = shared_clock()
     barrier = ctx.Barrier(args.workers + 1)
     results = ctx.Queue()
-    shares = [rows[i :: args.workers] for i in range(args.workers)]
+    deal = group_rows(args, rows) if args.grouped else rows
+    shares = [deal[i :: args.workers] for i in range(args.workers)]
     procs = [ctx.Process(target=_worker, args=(i, args, shares[i], clock, barrier, results))
              for i in range(args.workers)]
     for p in procs:
@@ -282,7 +338,7 @@ def cmd_run(args) -> None:
         "format": args.format, "store": args.store, "workers": args.workers, "threads": args.threads,
         "latency_ms": args.latency * 1000, "stream_mbps": args.stream_mbps, "total_gbps": args.total_gbps,
         "discard_limit": args.discard_limit, "ewf_tables": args.ewf_tables, "seed": args.seed, "limit": args.limit,
-        "files": files, "ok": ok, "errors": errors, "wall_s": round(wall, 2),
+        "grouped": args.grouped, "files": files, "ok": ok, "errors": errors, "wall_s": round(wall, 2),
         "files_per_s": round(ok / wall, 1),
         "files_per_s_mid80": round((len(ends) * 8 // 10) / (hi - lo), 1) if hi > lo else None,
         "fetch_ms": {"mean": round(statistics.mean(secs) * 1e3, 1), "p50": round(q[49] * 1e3, 1),
@@ -435,6 +491,7 @@ def main() -> None:
     ap.add_argument("--discard-limit", type=lambda v: None if v == "none" else int(v), default=64 << 20)
     ap.add_argument("--ewf-tables", type=int, default=0, help="chunk tables an E01 mount caches (default 64)")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--grouped", action="store_true", help="run: one fetch_many call per solid block")
     ap.add_argument("--cold", type=int, default=10, help="probe: cold clients")
     ap.add_argument("--warmup", type=int, default=50)
     ap.add_argument("--n", type=int, default=300, help="probe and profile: fetches measured")

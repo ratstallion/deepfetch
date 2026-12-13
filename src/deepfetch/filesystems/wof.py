@@ -16,10 +16,12 @@ some valid LZX chunks wrongly.
 
 from __future__ import annotations
 
+import contextlib
 import struct
 from array import array
-from typing import AsyncIterator, Callable
+from typing import AsyncIterator, Awaitable, Callable
 
+from .. import readahead
 from ..codecs import native
 from ..errors import CorruptData, InvalidArchive, UnsupportedCompressionMethod
 
@@ -29,7 +31,7 @@ _FILE_PROVIDER = 2  # WOF_PROVIDER_FILE; provider 1 (WIMBoot) keeps the data in 
 XPRESS4K, LZX, XPRESS8K, XPRESS16K = 0, 1, 2, 3
 CHUNK = {XPRESS4K: 4096, LZX: 32768, XPRESS8K: 8192, XPRESS16K: 16384}
 NAMES = {XPRESS4K: "XPRESS4K", LZX: "LZX", XPRESS8K: "XPRESS8K", XPRESS16K: "XPRESS16K"}
-_BATCH = 1 << 20  # decoded bytes per read of the chunk table and the chunks
+_TABLE_SPAN = 1 << 18  # most chunks whose table entries one read takes: 1 or 2 MiB of entries
 
 
 def wof_algorithm(reparse: bytes) -> int | None:
@@ -56,8 +58,9 @@ async def wof_read(algorithm: int, size: int, packed_size: int, read: Callable[[
                    start: int, end: int) -> AsyncIterator[bytes]:
     """Yield [start, end) of a WOF file of `size` decoded bytes, 0 <= start < end
     <= size. `read(s, e)` yields bytes [s, e) of its WofCompressedData stream,
-    which holds `packed_size` bytes. Each batch of chunks, up to 1 MiB decoded,
-    costs one read of its table entries and one read of its chunks."""
+    which holds `packed_size` bytes. The table entries of up to _TABLE_SPAN
+    chunks come in one read, then their chunks in batches of up to
+    readahead.BATCH decoded bytes, readahead.DEPTH batches in flight."""
     chunk = CHUNK.get(algorithm)
     decode = _DECODERS.get(algorithm)
     if chunk is None or decode is None:
@@ -68,28 +71,41 @@ async def wof_read(algorithm: int, size: int, packed_size: int, read: Callable[[
     if table > packed_size:
         raise CorruptData(f"WOF chunk table of {table} bytes is larger than its {packed_size}-byte stream")
     body = packed_size - table
-    per = max(1, _BATCH // chunk)
-    i, last = start // chunk, (end - 1) // chunk
-    while i <= last:
-        j = min(last + 1, i + per)  # this batch decodes chunks [i, j)
-        # Table entry k holds where chunk k + 1 starts; chunk 0 starts at 0, and the
-        # end of the stream ends the last chunk.
-        lo, hi = max(i - 1, 0), min(j, count - 1)
-        raw = await _gather(read, lo * entry, hi * entry) if hi > lo else b""
-        entries = struct.unpack(f"<{hi - lo}{fmt}", raw)
-        offs = [0 if k == 0 else body if k == count else entries[k - 1 - lo] for k in range(i, j + 1)]
-        for k in range(i, j):
-            n = offs[k - i + 1] - offs[k - i]
-            if n < 0 or n > min(chunk, size - k * chunk) or offs[k - i + 1] > body:
-                raise CorruptData(f"WOF chunk {k} spans [{offs[k - i]}, {offs[k - i + 1]}) of a {body}-byte body")
-        data = await _gather(read, table + offs[0], table + offs[-1])
+    accelerated = algorithm != LZX and native.fwnt() is not None
+    per = max(1, readahead.BATCH // chunk)
+
+    def plain(offs: list[int], i: int, j: int, data: bytes):
         for k in range(i, j):
             usize = min(chunk, size - k * chunk)
             packed = data[offs[k - i] - offs[0] : offs[k - i + 1] - offs[0]]
-            plain = packed if len(packed) == usize else decode(packed, usize)
-            base = k * chunk
-            yield plain[max(start, base) - base : min(end, base + usize) - base]
-        i = j
+            yield packed if len(packed) == usize else decode(packed, usize)
+
+    i, last = start // chunk, (end - 1) // chunk
+    while i <= last:
+        t = min(last + 1, i + _TABLE_SPAN)  # this table read covers chunks [i, t)
+        # Table entry k holds where chunk k + 1 starts; chunk 0 starts at 0, and the
+        # end of the stream ends the last chunk.
+        lo, hi = max(i - 1, 0), min(t, count - 1)
+        raw = await _gather(read, lo * entry, hi * entry) if hi > lo else b""
+        entries = struct.unpack(f"<{hi - lo}{fmt}", raw)
+        offs = [0 if k == 0 else body if k == count else entries[k - 1 - lo] for k in range(i, t + 1)]
+        for k in range(i, t):
+            n = offs[k - i + 1] - offs[k - i]
+            if n < 0 or n > min(chunk, size - k * chunk) or offs[k - i + 1] > body:
+                raise CorruptData(f"WOF chunk {k} spans [{offs[k - i]}, {offs[k - i + 1]}) of a {body}-byte body")
+        batches = [(b, min(t, b + per)) for b in range(i, t, per)]
+
+        def load(batch: tuple[int, int], offs=offs, i=i) -> Awaitable[bytes]:  # the stored bytes of a batch
+            return _gather(read, table + offs[batch[0] - i], table + offs[batch[1] - i])
+
+        async with contextlib.aclosing(readahead.ahead(batches, load)) as loaded:
+            async for (b, e), data in loaded:
+                sub = offs[b - i : e - i + 1]
+                chunks = await readahead.decoded(plain(sub, b, e, data), (e - b) * chunk, accelerated)
+                for k, out in enumerate(chunks, b):
+                    base = k * chunk
+                    yield out[max(start, base) - base : min(end, base + len(out)) - base]
+        i = t
 
 
 # XPRESS Huffman ([MS-XCA] 2.2)

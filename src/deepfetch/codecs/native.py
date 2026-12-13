@@ -108,6 +108,11 @@ def _load_lzfse():
     return _lzfse or None
 
 
+def has_lzfse() -> bool:
+    """Whether this platform can use the compiled LZFSE and LZVN decoder."""
+    return _load_lzfse() is not None
+
+
 def lzfse(src: bytes, size: int) -> bytes | None:
     """One LZFSE stream decoded to exactly `size` bytes; None when the C decoder is
     unavailable, fails, or decodes any other size. Its output buffer holds

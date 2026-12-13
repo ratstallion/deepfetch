@@ -15,7 +15,7 @@ import contextlib
 import hashlib
 import itertools
 from collections import OrderedDict, deque
-from typing import TYPE_CHECKING, AsyncIterator, BinaryIO, Mapping, Sequence
+from typing import TYPE_CHECKING, AsyncIterator, BinaryIO, Iterable, Mapping, Sequence
 
 import msgspec
 
@@ -60,7 +60,7 @@ from .formats import EWF_LOGICAL, EWF_SIGNATURES, SB_OFFSET, SEVENZIP_SIGNATURE,
 from .formats import is_ext_head as _is_ext_head
 from .formats import is_tar as _is_tar
 from .formats import mount as _mount
-from .source import UNBOUNDED, DecodedSource, read_all
+from .source import UNBOUNDED, DecodedSource, aclose, read_all
 
 if TYPE_CHECKING:
     from .images.bde import VolumeKey
@@ -155,6 +155,7 @@ class Client:
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
         self._mount_cache_size = mount_cache_size
+        self._layouts: dict = {}  # EWF Image layouts from add_layout, by the root they read
 
     async def __aenter__(self) -> Client:
         return self
@@ -169,6 +170,7 @@ class Client:
             if hasattr(result, "__await__"):
                 await result
         self._mounted.clear()
+        self._layouts.clear()
 
     # Scan
 
@@ -793,7 +795,17 @@ class Client:
 
     async def _tar_records(self, parent: ByteSource, chunk_size: int, checkpoints: str | None) -> AsyncIterator[Record]:
         """scan_tar over `parent`, building a seek checkpoint index when asked and the
-        parent is a Deflate or gzip stream."""
+        parent is a Deflate or gzip stream. A bzip2 parent that can restart gives each
+        record the restart point of its block, with no index and no option."""
+        if getattr(parent, "restart", None) is not None:
+            from .codecs.bzip2 import Indexing
+
+            indexing = Indexing(parent)
+            records = scan_tar(indexing, chunk_size=chunk_size, restart_at=indexing.restart_at)
+            async with contextlib.aclosing(records):
+                async for record in records:
+                    yield record
+            return
         kind = getattr(parent, "kind", None)
         if checkpoints is None or kind is None:
             async for record in scan_tar(parent, chunk_size=chunk_size):
@@ -882,9 +894,65 @@ class Client:
             end = min(end, src.size)
         # Every fetch makes at least one GET, even for an empty Member or first=0, so the
         # pin and the wrong-target checks still run and a stale pointer never returns b"".
-        async for chunk in src.read(0, end, discard_limit=discard_limit):
-            for i in range(0, len(chunk), OUTPUT_WINDOW):
-                yield chunk[i : i + OUTPUT_WINDOW]
+        chunks = src.read(0, end, discard_limit=discard_limit)
+        try:
+            async for chunk in chunks:
+                for i in range(0, len(chunk), OUTPUT_WINDOW):
+                    yield chunk[i : i + OUTPUT_WINDOW]
+        finally:
+            await aclose(chunks)
+
+    async def fetch_many(self, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None = DEFAULT,
+                         password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
+                         ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
+        """Fetch many Members, decoding each solid block once (see MemberPointer.block).
+        Yields (pointer, bytes) for each pointer given, as the pointer was given, in the
+        order the bytes come out: a block's Members in archive order. A Member whose own
+        check fails (CRC, size, a wrong target) is yielded with its error in place of
+        bytes, and the rest go on. When a block's decode fails, each of its Members
+        not yet yielded is yielded with that error, and the next block goes on. A
+        storage error (ObjectChanged, ShortRead, the reader's own) raises. Each
+        pointer given is yielded once per time it is given. Pointers with no block
+        are fetched as `fetch` does, up to 8 at once, and yielded as they finish,
+        after the blocks. `discard_limit` caps only the bytes decoded and thrown
+        away before a block's first Member; between Members the decode goes on
+        whatever the gap. `password` and `keys` are as for `fetch`."""
+        from .batch import fetch_many
+
+        if discard_limit is DEFAULT:
+            discard_limit = self.discard_limit
+        async with contextlib.aclosing(fetch_many(self, pointers, discard_limit=discard_limit,
+                                                  password=_password(password), keys=_keys(keys))) as items:
+            async for item in items:
+                yield item
+
+    # EWF Image layouts
+
+    async def layout(self, pointer: MemberPointer | str) -> bytes | None:
+        """The layout of the EWF Image (E01, Ex01, L01, Lx01) that `pointer` reads, as
+        bytes to store and pass to `add_layout` on other clients; None when the
+        pointer's first Layer is not an EWF Image. It names the Image's segments with
+        their ETags and where each chunk table lies. Mounts the Image when this client
+        has not, so call it on the client that scanned, which already has."""
+        pointer = as_pointer(pointer)
+        if not pointer.layers or not isinstance(pointer.layers[0], EwfLayer):
+            return None
+        from .images.ewf import encode_layout
+
+        container = self._container(_root(pointer), (), pointer.layers[0])
+        return encode_layout(_root(pointer), container.parts, await container.facts())
+
+    def add_layout(self, layout: bytes) -> None:
+        """Give this client an EWF Image's layout from `layout`: its next mount of
+        that Image reads the layout in place of every segment's section chain, and
+        HEADs no segment. ValueError when the bytes are not a layout this release
+        reads. A layout is used only for pointers whose source or series it names
+        exactly, so a layout of another Image, or of a segment set since replaced,
+        is never used."""
+        from .images.ewf import decode_layout
+
+        known = decode_layout(layout)
+        self._layouts[known.root] = known
 
     # Layers and mounted Containers
 
@@ -923,6 +991,8 @@ class Client:
         """Mount the Container for `layer` on `parent` and cache it."""
         key = _mount_key(source, above, layer, password, keys)
         container = _mount(layer, parent, self, keys)
+        if not above and isinstance(layer, EwfLayer) and source in self._layouts:
+            container.prime(self._layouts[source])
         self._keep(key, container)
         return container
 

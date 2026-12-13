@@ -151,14 +151,13 @@ async def test_fork_read_touches_only_the_chunks_and_entries_it_needs():
     assert reads == [(4, 12), (first + len(TEXT_LZVN), first + len(TEXT_LZVN) + len(BIN) + 1)]
 
 
-async def test_one_table_read_and_one_chunk_read_per_batch():
+async def test_one_table_read_then_the_chunks():
     plain = bytes(17 * K64 + 3)
     chunks = [vector("zeros-64k.lzvn")[0]] * 17 + [b"\x06\x00\x00\x00"]
     info = parse(attr(8, len(plain)))
     out, reads = await read(info, fork_table(chunks))
     assert out == plain
-    assert len(reads) == 4  # 16 chunks, then 2
-    assert reads[0] == (0, 4 * 17) and reads[2] == (4 * 16, 4 * 19)
+    assert reads[0] == (0, 4 * 19) and len(reads) == 2  # every table entry, then all 18 chunks in one batch
 
 
 # Hostile tables and chunks

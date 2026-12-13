@@ -2,6 +2,12 @@
 
 This page covers what an agent needs to integrate deepfetch, or to change it. Using it: [docs/guide.md](docs/guide.md). Formats and limits: [docs/formats.md](docs/formats.md). Terms: [GLOSSARY.md](GLOSSARY.md).
 
+## Project priorities
+
+- Preserve accuracy. Compare extracted bytes with independent readers or known inputs. Report failed checks explicitly. Preserve stored pointers and Member keys.
+- Measure performance on representative workloads. Track throughput, latency, CPU, memory, requests and bytes transferred. Investigate regressions even above the throughput floor.
+- Keep common tasks simple. Prefer defaults that work across formats. Justify added complexity with measured benefits and keep format details out of the caller's code where possible.
+
 ## What it does
 
 A scan reads the index of an archive or disk image in S3 and lists every file with a pointer. A fetch takes one pointer and returns that file's bytes, usually with one ranged GET, with no scan. Nothing is downloaded whole or extracted to storage.
@@ -44,6 +50,9 @@ await client.scan_member(pointer, *, chunk_size=8 << 20, concurrency=4, checkpoi
 client.walk(bucket, key, *, nested=True, concurrency=16, password=None, keys=(), deleted=False,
             snapshots=False, skipped=None) -> AsyncIterator[tuple[str, Record, MemberPointer]]
 await client.fetch(pointer, *, first=None, raw=False, discard_limit=..., password=None, keys=()) -> bytes
+client.fetch_many(pointers, *, discard_limit=..., password=None, keys=()) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]
+await client.layout(pointer) -> bytes | None
+client.add_layout(layout: bytes) -> None
 client.stream(pointer, *, raw=False, discard_limit=..., password=None, keys=()) -> AsyncIterator[bytes]
 await client.write_manifest(scan, out, *, gzip=False) -> int
 await client.read_manifest(source) -> Scan
@@ -57,6 +66,9 @@ deepfetch.VolumeKey.recovery(digits) | .password(text) | .startup_key(bek_bytes)
 
 - `pointer` arguments take a `MemberPointer` or its string.
 - `fetch` and `stream` check size and CRC. `stream` checks at the end, so its bytes are unverified until the loop ends cleanly.
+- Group pointers with the same non-null `pointer.block` into one `fetch_many` job. Each block yields results in archive order. Check each result for `DeepfetchError`. Storage errors raise. Dispatch pointers with no block independently.
+- For EWF Images, store the scanner's `await client.layout(pointer)` bytes and call `client.add_layout(blob)` once per worker before the first fetch. See [Store an E01 layout](docs/guide.md#store-an-e01-layout).
+- Upgrade workers before scanners. A 1.7 worker rejects a tar.bz2 pointer with a bzip2 restart point.
 - `walk` joins paths with `/`, such as `partition2/Users/a.zip/b.txt`. Pass `skipped=[]` to collect `(path, error)` for partitions, volumes and Archives it listed and could not enter. An encrypted file with no password is listed and not reported; `record.encrypted` says so.
 - A pointer never holds a password or key: pass the same `password=` or `keys=` to `fetch`.
 - Times are ISO 8601 strings: `Z` is UTC, `+HH:MM` is local with an offset, no suffix is local with an unknown zone.

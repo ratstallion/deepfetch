@@ -9,7 +9,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 from . import _moved
 
@@ -72,6 +72,7 @@ from .models import (
     PartitionLayer,
     PartitionRecord,
     Record,
+    Restart,
     Seek,
     SevenZipCoder,
     SevenZipInput,
@@ -157,6 +158,7 @@ __all__ = [
     "Record",
     "RecordingReader",
     "Scan",
+    "Restart",
     "Seek",
     "SevenZipCoder",
     "SevenZipInput",
