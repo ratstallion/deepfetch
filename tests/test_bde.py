@@ -477,3 +477,19 @@ async def test_client_scans_a_volume_in_gzip(tmp_path):
         inner = await c.scan_member(scan.pointer([r async for r in scan][0]), keys=keys)
         got = sorted([[r.path, r.size] async for r in inner if r.kind == "file"])
     assert got == sorted([f[0], f[1]] for f in TRUTH["bde_aes128"]["files"])
+
+
+async def test_stored_aes_image_reopens_in_a_fresh_worker():
+    from deepfetch import Client
+    from memory import MemoryReader
+    from test_e01_fs import segment, truth
+
+    reader = MemoryReader()
+    reader.put(_aes_zip("inner.E01", segment("fat.E01"), b"test"))
+    async with Client(reader) as client:
+        image, = [e async for e in client.manifest("b", "a.zip", password="test")]
+        files = [e async for e in client.manifest(image.pointer, password="test")]
+    entry = files[0]
+    async with Client(reader) as worker:
+        data = await worker.fetch(entry.pointer, password="test")
+        assert hashlib.sha256(data).hexdigest() == truth("fat")[entry.path]

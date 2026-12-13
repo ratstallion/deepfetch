@@ -51,6 +51,8 @@ from isal import isal_zlib
 from ..errors import CorruptData, EncryptedMember, InvalidArchive, MemberMismatch
 from ..models import EwfLayer, Seek, SourceObject, SourceSeries, series_digest, series_keys
 from ..parts import Parts
+from ..source import read_exact
+from ..storage.base import ByteSource
 
 SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
 HEADER = 13  # signature, fields start, segment number (u16), fields end
@@ -208,6 +210,8 @@ async def _scan_segment(parts: Parts, n: int, seg_start: int, seg_end: int) -> d
     the geometry if this segment has it, and the tables in segment order."""
     seg_size = seg_end - seg_start
     head = await parts.get(seg_start, seg_start + min(HEADER + _PEEK, seg_size))
+    if len(head) < HEADER:
+        raise InvalidArchive("EWF segment is shorter than its header")
     if head[:8] in (SIGNATURE2, LOGICAL[1]):
         return await _scan_segment2(parts, n, seg_start, seg_size, head)
     if head[:8] not in (SIGNATURE, LOGICAL[0]):
@@ -263,6 +267,8 @@ async def _scan_segment(parts: Parts, n: int, seg_start: int, seg_end: int) -> d
             md5 = data[:16] if any(data[:16]) else None
             found["ltree"] = Ltree(seg_start + pos + DESCRIPTOR + LTREE_HEADER, text, text, md5, 1)
         if kind in (b"done", b"next") or nxt == pos:
+            if isinstance(parts, _MemberSegment) and kind != b"done":
+                raise InvalidArchive("a nested EWF image must be a complete single segment")
             break
         if not pos < nxt < seg_size:
             raise InvalidArchive(f"EWF segment {n + 1}: section at {pos} points to {nxt}")
@@ -422,6 +428,8 @@ async def _scan_segment2(parts: Parts, n: int, seg_start: int, seg_size: int, he
         if flags & 2 or kind == _KEYS:
             raise EncryptedMember(f"Ex01 segment {n + 1} is encrypted by EnCase, which deepfetch does not read",
                                   password_helps=False)
+        if last and isinstance(parts, _MemberSegment) and kind == _NEXT:
+            raise InvalidArchive("a nested EWF image must be a complete single segment")
         if last != (kind in (_NEXT, _DONE)):
             raise InvalidArchive(f"Ex01 segment {n + 1} does not end in exactly one next or done section")
         if kind == _DEVICE and device is None or kind == _CASE and case is None:
@@ -477,7 +485,7 @@ async def scan_ewf(parts: Parts) -> EwfFacts:
         async with sem:
             return await _scan_segment(parts, n, starts[n], starts[n + 1])
 
-    results = await asyncio.gather(*(one(n) for n in range(len(parts.source))))
+    results = await asyncio.gather(*(one(n) for n in range(len(starts) - 1)))
     version, logical = results[0]["version"], results[0]["logical"]
     if any(r["version"] != version for r in results):
         raise InvalidArchive("EWF Image mixes E01 and Ex01 segments")
@@ -716,6 +724,26 @@ def _layout_facts(doc: _LDoc) -> EwfFacts:
                     md5=doc.md5, sha1=doc.sha1, info=doc.info, ltree=None if lt is None else Ltree(*lt))
 
 
+class _MemberSegment:
+    """One complete segment held inside another format, with member-relative offsets."""
+
+    def __init__(self, parent: ByteSource):
+        if parent.size is None:
+            raise InvalidArchive("a nested EWF image needs a seekable member of known size")
+        self.parent = parent
+
+    async def starts(self):
+        if not self.parent.seekable:
+            # Stored AES members resolve their method on the first read.
+            await read_exact(self.parent, 0, 1, "nested EWF segment")
+            if not self.parent.seekable:
+                raise InvalidArchive("a nested EWF image needs a seekable member of known size")
+        return (0, self.parent.size)
+
+    async def get(self, start: int, end: int) -> bytes:
+        return await read_exact(self.parent, start, end, "nested EWF segment")
+
+
 class EwfContainer:
     """A mounted EWF Image (ADR 0007). The segment scan runs once, on the first
     read, and is cached with the container. Loaded chunk tables (_TABLE_BYTES of
@@ -724,8 +752,8 @@ class EwfContainer:
     that need the same table or the same run of chunks wait for one load instead
     of each reading it."""
 
-    def __init__(self, parts: Parts, *, chunks: int = 64, tables: int | None = None):
-        self.parts = parts
+    def __init__(self, parts: Parts | ByteSource, *, chunks: int = 64, tables: int | None = None):
+        self.parts = parts if isinstance(parts, Parts) else _MemberSegment(parts)
         self._facts: EwfFacts | None = None
         self._scan: asyncio.Future | None = None
         self._tables: OrderedDict[int, ChunkTable | ChunkTable2] = OrderedDict()
@@ -885,19 +913,21 @@ class EwfMedia:
         # storage, a pattern fill) leaves chunks between, which load on demand.
         step = max(1, _MAX_RUN // chunk)
         ahead: dict[int, asyncio.Future] = {}
+        next_start = i + step
         try:
             while i <= last:
-                for k in range(1, _AHEAD + 1):
-                    j = i + k * step
-                    if j <= last and j not in ahead:
-                        ahead[j] = asyncio.ensure_future(self._c._fetch_run(facts, j, last))
-                data = self._c._cached(i)
-                if data is not None:
-                    run = [data]
-                elif i in ahead:
+                while len(ahead) < _AHEAD and next_start <= min(last, i + _AHEAD * step):
+                    j = next_start
+                    next_start += step
+                    if self._c._cached(j) is None:
+                        ahead[j] = asyncio.ensure_future(self._c._fetch_run(facts, j, min(last, j + step - 1)))
+                if i in ahead:
                     run = await ahead.pop(i)
+                elif (data := self._c._cached(i)) is not None:
+                    run = [data]
                 else:
-                    run = await self._c._fetch_run(facts, i, last)
+                    stop = next(iter(ahead), last + 1)
+                    run = await self._c._fetch_run(facts, i, stop - 1)
                 # A run shared with another read (_shared) may go past this read's last chunk.
                 for data in run[: last - i + 1]:
                     base = i * chunk

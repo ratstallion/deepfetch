@@ -548,3 +548,7 @@ Releases follow semantic versioning. From 1.0, a minor release adds and a major 
 - Pointer strings and Member keys stay valid across deepfetch releases. Tests pin their exact bytes, and a change to either needs a new version prefix.
 - A worker reads every pointer an equal or older deepfetch made. Upgrade workers before the scanners that send them pointers.
 - Manifests are versioned in their first line. This release writes version 3 and reads 1 to 3.
+
+## Nested EWF images
+
+Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, use `nested=False` and defer explicit expansion of those images. Only the outer image can reuse a saved layout. See [formats](formats.md) for limits.

@@ -23,7 +23,7 @@ import msgspec
 from . import __version__
 from . import manifest as _manifest
 from .codecs.decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
-from .destination import Destination, OpenFile, destination, write_chunks
+from .destination import Destination, OpenFile, batch_output, destination, write_chunks
 from .errors import DeepfetchError, InvalidArchive, InvalidPointer, NotAnArchive, ObjectChanged
 from .archives.gzip import MAGIC as GZIP_MAGIC
 from .archives.gzip import gzip_record
@@ -540,7 +540,7 @@ class Client:
             return Scan(header("7z", member_count=sz.member_count), _each(sevenzip_records(sz)))
         if head[:2] == GZIP_MAGIC:
             gz_layer = GzipLayer()
-            decoded = self._container_on(source, prefix, gz_layer, parent, password).open(gz_layer)
+            decoded = self._container_on(root, prefix, gz_layer, parent, password, keys).open(gz_layer)
             if _is_tar(await read_all(decoded, 0, 512)):
                 records = self._tar_records(decoded, chunk_size, checkpoints)
                 return Scan(header("tar", layers=(*prefix, gz_layer)), records)
@@ -550,21 +550,17 @@ class Client:
             method = None  # a UDIF whose first chunk is bzip2 or LZMA: the koly check below takes it
         if method is not None:
             layer = StreamLayer(method=method)
-            decoded = self._container_on(source, prefix, layer, parent, password).open(layer)
+            decoded = self._container_on(root, prefix, layer, parent, password, keys).open(layer)
             if _is_tar(await read_all(decoded, 0, 512)):
                 return Scan(header("tar", layers=(*prefix, layer)), self._tar_records(decoded, chunk_size, None))
             return Scan(header("stream"), _one(stream_record(method)))
         if _is_tar(head):
             return Scan(header("tar"), self._tar_records(parent, chunk_size, checkpoints))
         if head[:8] in (*EWF_SIGNATURES, *EWF_LOGICAL):
-            if prefix:
-                # A scan finds an Image's segments by their object names, and a pointer
-                # names storage objects, so an Image inside a Member is not read.
-                raise InvalidArchive("an EWF Image (E01, Ex01, L01 or Lx01) inside another format, which deepfetch "
-                                     "does not read")
-            if discover and len(source) == 1:
+            if not prefix and discover and len(source) == 1:
                 source = await self._ewf_segments(source[0], head[:8])
-            return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots, keys)
+            return await self._scan_ewf(source, series, chunk_size, header, deleted, snapshots, keys,
+                                        prefix, parent, password)
         kind = vdisk_kind(head)
         if kind is not None:
             return await self._scan_vdisk(source, root, prefix, parent, kind, chunk_size, header, deleted, password,
@@ -649,18 +645,19 @@ class Client:
         return None
 
     async def _scan_ewf(self, source: tuple[SourceObject, ...], series, chunk_size: int, header,
-                        deleted: bool = False, snapshots: bool = False, keys: tuple = ()) -> Scan:
+                        deleted: bool, snapshots: bool, keys: tuple,
+                        above, parent, password) -> Scan:
         """An EWF Image: mount its segments, then scan the media it holds, the way a
         gzip scan descends into its tar ("Decide the Image Layers and what they check")."""
         from .images.ewf import EwfContainer
 
-        container = EwfContainer(self._parts(series if series is not None else source))
+        container = EwfContainer(parent if above else self._parts(series if series is not None else source))
         facts = await container.facts()
         layer = EwfLayer(size=facts.size, chunk=facts.chunk)
         root = series if series is not None else (make_series(source) or source)
-        self._keep(_mount_key(root, (), layer, None), container)
+        self._keep(_mount_key(root, above, layer, password, keys), container)
         media = container.open(layer)
-        prefix = (layer,)
+        prefix = (*above, layer)
 
         image = ImageFacts(md5=facts.md5, sha1=facts.sha1, info=facts.info)
 
@@ -675,10 +672,10 @@ class Client:
             return Scan(ewf_header("l01"), scan_l01(container.parts, facts.ltree, facts.size))
 
         scan = await self._scan_media(root, media, await read_all(media, 0, 512), prefix, chunk_size, ewf_header,
-                                      deleted=deleted, snapshots=snapshots, keys=keys)
+                                      deleted=deleted, snapshots=snapshots, keys=keys, password=password)
         if scan is not None:
             return scan
-        return Scan(ewf_header("ewf", layers=()), _one(EwfRecord(kind="file", size=facts.size, chunk=facts.chunk)))
+        return Scan(ewf_header("ewf", layers=above), _one(EwfRecord(kind="file", size=facts.size, chunk=facts.chunk)))
 
     async def _scan_vdisk(self, source, root, prefix, parent: ByteSource, kind: str, chunk_size: int, header,
                           deleted: bool, password, snapshots: bool = False, keys: tuple = ()) -> Scan:
@@ -703,7 +700,7 @@ class Client:
 
             def header(container_type: str, **facts) -> ManifestHeader:
                 return first_header(container_type, src=source, **facts)
-        self._keep(_mount_key(root, prefix, layer, password), container)
+        self._keep(_mount_key(root, prefix, layer, password, keys), container)
         media = container.open(layer)
         layers = (*prefix, layer)
         scan = await self._scan_media(root, media, await read_all(media, 0, 512), layers, chunk_size, header,
@@ -953,7 +950,7 @@ class Client:
         count = 0
         async with contextlib.aclosing(self.stream_many(pointers, **options)) as files:
             async for given, chunks in files:
-                with open_file(given) as output:
+                with batch_output(open_file(given)) as output:
                     await write_chunks(output, chunks)
                 count += 1
         return count
@@ -1112,8 +1109,8 @@ class Client:
         parent = self._parts(source) if not above else self._opened(source, above, password=password, keys=keys)
         return self._container_on(source, above, layer, parent, password, keys)
 
-    def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None = None,
-                      keys: tuple = ()):
+    def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None,
+                      keys: tuple):
         """Mount the Container for `layer` on `parent` and cache it."""
         key = _mount_key(source, above, layer, password, keys)
         container = _mount(layer, parent, self, keys)
@@ -1222,7 +1219,7 @@ _APFS_VOLUME = ApfsVolumeLayer(volume="")
 _HFS_FILE = HfsLayer(node=0, cnid=0, created=0, name="", size=0)
 
 
-def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None, keys: tuple = ()) -> tuple:
+def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None, keys: tuple) -> tuple:
     """The mount cache key: (source, Layers above, format, secrets). The secrets are
     the SHA-256 of the password when a Layer above is encrypted, and of the volume
     keys when the Layer or one above is BitLocker, so a Container mounted on

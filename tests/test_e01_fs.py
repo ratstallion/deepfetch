@@ -72,3 +72,34 @@ async def test_every_file_of_an_e01_holding_a_filesystem_matches_the_mount(name,
         for path, pointer in files.items():
             data = await client.fetch(MemberPointer.decode(pointer))
             assert hashlib.sha256(data).hexdigest() == want[path], path
+
+
+async def test_nested_e01_fetches_in_a_fresh_client_and_rejects_an_incomplete_set():
+    import zipfix
+    from deepfetch import InvalidArchive
+
+    reader = MemoryReader()
+    reader.put(zipfix.make([("full.E01", segment("fat.E01")), ("partial.E01", segment("disk.E01"))]))
+    async with Client(reader) as ingest:
+        full, partial = [entry async for entry in ingest.manifest("b", "a.zip")]
+        files = [entry async for entry in ingest.manifest(full.pointer)]
+        with pytest.raises(InvalidArchive):
+            [entry async for entry in ingest.manifest(partial.pointer)]
+    expected = truth("fat")
+    assert {e.path for e in files} == set(expected)
+    async with Client(reader) as worker:
+        for entry in files:
+            assert hashlib.sha256(await worker.fetch(entry.pointer)).hexdigest() == expected[entry.path]
+
+
+async def test_deflated_image_needs_a_seekable_member():
+    import zipfile
+    import zipfix
+    from deepfetch import InvalidArchive
+
+    reader = MemoryReader()
+    reader.put(zipfix.make([("disk.E01", segment("fat.E01"))], compression=zipfile.ZIP_DEFLATED))
+    async with Client(reader) as client:
+        image, = [e async for e in client.manifest("b", "a.zip")]
+        with pytest.raises(InvalidArchive, match="seekable"):
+            [e async for e in client.manifest(image.pointer)]

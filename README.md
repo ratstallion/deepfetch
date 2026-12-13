@@ -43,7 +43,7 @@ def dispatch(client, bucket, key, queue):
 
 def dispatch_children(client, message, queue):
     for child in client.manifest(message["pointer"]):
-        queue.send({"parent": message["path"], "path": child.path, "pointer": child.pointer})
+        queue.send({"parent_pointer": message["pointer"], "path": child.path, "pointer": child.pointer})
 
 
 def read_message(client, message):

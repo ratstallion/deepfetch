@@ -15,7 +15,7 @@ from typing import overload, AsyncIterator, BinaryIO, Coroutine, Iterable, Itera
 
 from .client import DEFAULT, Client, Scan
 from .errors import DeepfetchError
-from .destination import Destination, OpenFile, destination, write_all
+from .destination import Destination, OpenFile, batch_output, destination, write_all
 from .models import ManifestEntry, MemberPointer, Record
 
 T = TypeVar("T")
@@ -139,7 +139,7 @@ class SyncClient:
         count = 0
         with closing(self.stream_many(pointers, **options)) as files:
             for given, chunks in files:
-                with open_file(given) as output:
+                with batch_output(open_file(given)) as output:
                     for chunk in chunks:
                         write_all(output, chunk)
                 count += 1

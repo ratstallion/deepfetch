@@ -455,7 +455,7 @@ async def test_walk_reports_what_it_lists_and_does_not_enter():
     ("disk.E01", b"EVF\x09\x0d\x0a\xff\x00"), ("disk.Ex01", b"EVF2\r\n\x81\x00"),
     ("files.L01", b"LVF\x09\x0d\x0a\xff\x00"), ("files.Lx01", b"LEF2\r\n\x81\x00"),
 ])
-async def test_an_ewf_image_inside_another_format_is_reported_not_read(name, signature):
+async def test_an_invalid_nested_ewf_header_is_reported(name, signature):
     from deepfetch import InvalidArchive
 
     reader = MemoryReader()

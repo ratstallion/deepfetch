@@ -142,6 +142,14 @@ async def test_grouped_writer_stops_on_corruption_and_closes_destination():
         with pytest.raises(CRCMismatch):
             await client.write_many(files, target)
         assert len(opened) == 1 and opened[0].closed
+
+        class SuppressingWriter(io.BytesIO):
+            def __exit__(self, *args):
+                self.close()
+                return True
+
+        with pytest.raises(CRCMismatch):
+            await client.write_many(files, lambda _: SuppressingWriter())
         assert await client.write_many(files[1:], target) == 1
         assert opened[-1].closed
 

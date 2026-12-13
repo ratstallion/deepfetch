@@ -13,6 +13,19 @@ OpenFile = Callable[[MemberPointer | str], ContextManager[BinaryIO]]
 
 
 @contextmanager
+def batch_output(manager):
+    """Let the writer clean up, but never count a suppressed failure as success."""
+    with manager as output:
+        try:
+            yield output
+        except BaseException as exc:
+            failure = exc
+            raise
+        return
+    raise failure
+
+
+@contextmanager
 def destination(target: Destination):
     if not isinstance(target, (str, os.PathLike)):
         yield target

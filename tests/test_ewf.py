@@ -230,3 +230,34 @@ async def test_tables_stay_cached_up_to_a_limit_in_bytes(monkeypatch):
     await touch_every_table(container)
     assert 1 <= len(container._tables) < len(facts.tables)
     assert container._table_bytes <= biggest
+
+
+async def test_cached_prefix_does_not_multiply_read_ahead(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from deepfetch.images import ewf
+
+    monkeypatch.setattr(ewf, "_MAX_RUN", 8)
+    facts = SimpleNamespace(size=64, chunk=1)
+    runs = []
+
+    class Container:
+        async def facts(self):
+            return facts
+
+        def _cached(self, i):
+            return bytes([i]) if i < 8 else None
+
+        async def _fetch_run(self, facts, start, last):
+            runs.append((start, last))
+            return [bytes([i]) for i in range(start, last + 1)]
+
+    media = ewf.EwfMedia(Container(), facts)
+    data = bytearray()
+    async for piece in media.read(0, 64):
+        data.extend(piece)
+        await asyncio.sleep(0)
+        if len(data) <= 8:
+            assert len(runs) <= ewf._AHEAD
+    assert data == bytes(range(64))
+    assert sorted(runs) == [(i, i + 7) for i in range(8, 64, 8)]
