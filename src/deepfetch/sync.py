@@ -11,11 +11,12 @@ import asyncio
 import os
 import threading
 from contextlib import closing
-from typing import AsyncIterator, BinaryIO, Coroutine, Iterable, Iterator, Sequence, TypeVar
+from typing import overload, AsyncIterator, BinaryIO, Coroutine, Iterable, Iterator, Sequence, TypeVar
 
 from .client import DEFAULT, Client, Scan
 from .errors import DeepfetchError
-from .models import MemberPointer, Record
+from .destination import Destination, destination, write_all
+from .models import ManifestEntry, MemberPointer, Record
 
 T = TypeVar("T")
 RECORD_BATCH = 1000  # records pulled per hop to the loop thread
@@ -91,6 +92,13 @@ class SyncClient:
     def scan_member(self, pointer: MemberPointer | str, **kwargs) -> SyncScan:
         return SyncScan(self, self._run(self._client.scan_member(pointer, **kwargs)))
 
+    def manifest(self, bucket: str, key: str | Sequence[str], *,
+                 nested: bool | str | tuple[str, ...] = False,
+                 skipped: list[tuple[str, DeepfetchError]] | None = None, **options) -> Iterator[ManifestEntry]:
+        """See Client.manifest."""
+        entries = self._client.manifest(bucket, key, nested=nested, skipped=skipped, **options)
+        return self._iterate(entries, RECORD_BATCH)
+
     def walk(self, bucket: str, key: str | Sequence[str], **kwargs) -> Iterator[tuple[str, Record, MemberPointer]]:
         """See Client.walk."""
         return self._iterate(self._client.walk(bucket, key, **kwargs), RECORD_BATCH)
@@ -101,8 +109,28 @@ class SyncClient:
     def read_manifest(self, source: str | os.PathLike | BinaryIO) -> SyncScan:
         return SyncScan(self, self._run(self._client.read_manifest(source)))
 
+    @overload
     def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
-              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=()) -> bytes:
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=(),
+              into: None = None) -> bytes: ...
+
+    @overload
+    def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=(),
+              into: Destination) -> None: ...
+
+    def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=(),
+              into: Destination | None = None) -> bytes | None:
+        """Return bytes or write to a path or open binary stream on the calling thread."""
+        if into is not None:
+            if first is not None:
+                raise ValueError("into requires a complete read")
+            chunks = self.stream(pointer, raw=raw, discard_limit=discard_limit, password=password, keys=keys)
+            with destination(into) as output, closing(chunks):
+                for chunk in chunks:
+                    write_all(output, chunk)
+            return None
         return self._run(self._client.fetch(pointer, first=first, raw=raw, discard_limit=discard_limit,
                                             password=password, keys=keys))
 

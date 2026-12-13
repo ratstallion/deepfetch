@@ -5,6 +5,9 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 ## Unreleased
 
 ### Added
+- Both clients offer `manifest(bucket, key)` to list files with encoded pointers across archives and disk partitions.
+- `fetch(pointer, into=...)` writes to a path or an open binary writer without collecting the whole file in memory.
+- `walk` and `manifest` accept a source `version_id`.
 - Both clients offer `stream_many` to iterate file chunks while batching small reads and grouping solid blocks.
 - `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
 

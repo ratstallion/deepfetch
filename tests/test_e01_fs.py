@@ -62,6 +62,8 @@ async def test_every_file_of_an_e01_holding_a_filesystem_matches_the_mount(name,
             # The mount listed no named streams (ads.txt:secret); test_ntfs.py reads those.
             if record.kind == "file" and path == prefix + record.path and ":" not in record.path:
                 files[record.path] = str(pointer)
+        manifest = {e.path: e.pointer async for e in client.manifest("b", f"{name}.E01")}
+        assert {p: manifest[prefix + p] for p in files} == files
         scan = await client.scan("b", f"{name}.E01")
         assert scan.header.image.md5 == META["md5"][name]
         await scan.aclose()

@@ -579,6 +579,18 @@ class ManifestHeader(msgspec.Struct, **_STRUCT):
     image: ImageFacts | None = None  # the scan of an EWF Image (format version 3)
 
 
+class ManifestEntry(msgspec.Struct, **_STRUCT):
+    """One file ready to dispatch. The pointer is already encoded for transport."""
+
+    path: str
+    size: int | None
+    pointer: str
+
+    @property
+    def name(self) -> str:
+        return self.path.rpartition("/")[2]
+
+
 class _Record(msgspec.Struct, **_STRUCT):
     """A Manifest record: its LAYER's fields plus facts only the Manifest carries."""
 

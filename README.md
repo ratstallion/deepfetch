@@ -12,7 +12,7 @@ The [installation guide](https://github.com/ratstallion/deepfetch/blob/main/docs
 
 ## Try it on local files
 
-This example creates a ZIP in a temporary directory and reads one file. It needs no cloud account or sample data.
+These examples require 1.9. Until it ships, use the development install above. This example creates a ZIP in a temporary directory and reads one file. It needs no cloud account or sample data.
 
 ```python
 from pathlib import Path
@@ -25,49 +25,35 @@ with TemporaryDirectory() as root:
     with ZipFile(Path(root) / "sample.zip", "w") as archive:
         archive.writestr("notes.txt", "hello")
     with deepfetch.SyncClient(deepfetch.LocalReader(root)) as client:
-        with client.scan(".", "sample.zip") as scan:
-            record = next(r for r in scan if r.kind == "file")
-            pointer = scan.pointer(record)
-        print(client.fetch(pointer).decode())  # hello
+        for file in client.manifest(".", "sample.zip"):
+            print(client.fetch(file.pointer).decode())  # hello
 ```
 
 `LocalReader(root)` reads `root/bucket/key`. Here the bucket is `.`. For S3, use `SyncClient()` with a bucket and object key. The async equivalent is `Client()`.
 
-## Choose a read method
+## Dispatch files to workers
 
-| Task | Method |
-|---|---|
-| List the immediate contents of an archive | `scan(bucket, key)` |
-| Find files across partitions and filesystems | `walk(bucket, key, nested=False)` |
-| Explore nested archives too | `walk(bucket, key)` |
-| Read one file into memory | `fetch(pointer)` |
-| Hash or copy a large file in chunks | `stream(pointer)` |
-| Get one bytes object or error per file | `fetch_many(pointers)` |
-| Consume files of different sizes as chunks | `stream_many(pointers)` in 1.9 |
-
-Consume a stream to completion before accepting its contents. A checksum failure can arrive after the first bytes. The [guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#recipes) explains when to group requests and how to handle errors.
-
-## Fan out across workers
-
-Queue the pointer string so the worker can open the same file with a fresh client. The worker needs permission to read the source. Pointers pin the object version or ETag.
+In 1.9, use `manifest` to discover files and `fetch` to read them. Each entry has a display path, a name, a size in bytes when known and a pointer string. Queue the pointer even if two paths match. A separate worker can read it without the original manifest.
 
 ```python
-import deepfetch
+def dispatch(client, bucket, key, queue):
+    for file in client.manifest(bucket, key):
+        queue.send({"path": file.path, "size": file.size, "pointer": file.pointer})
 
 
-async def dispatch(queue):
-    async with deepfetch.Client() as client:
-        async with await client.scan("evidence", "mail-export.zip") as scan:
-            async for record in scan:
-                if record.kind == "file":
-                    queue.send(str(scan.pointer(record)))
+def read_message(client, message):
+    return client.fetch(message["pointer"])
 
 
-async def read_message(client, message):
-    return await client.fetch(message)
+def copy_message(client, message, destination):
+    client.fetch(message["pointer"], into=destination)
 ```
 
-Supply a queue with a synchronous `send` method and keep a client open for the lifetime of each worker. When several selected files share a solid archive block, [send them together](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#solid-archives) to avoid repeating the decode.
+Keep a `SyncClient()` open in each worker. Use `read_message` when the consumer requires the whole file in memory. For arbitrary sizes, pass `copy_message` a path you control or an open binary writer. A path changes only after a successful read. Discard a failed writer's output, including any unfinished archive.
+
+The manifest enters partitions and lists nested archives as files. Set `nested=True` to explore their contents too. Finish iteration before marking discovery complete. The [worker guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#dispatch-files-to-workers) covers partial results, direct ZIP output and async clients.
+
+If several files fit in memory, `fetch_many(pointers)` can combine nearby reads and share decompression. It yields each pointer with its bytes or an error, possibly out of order. The [recipes](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#recipes) cover chunk consumers and lower-level scans.
 
 ## What it reads
 

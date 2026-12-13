@@ -32,7 +32,49 @@ Capitalized words such as Archive, Member and Layer are terms with one meaning e
 - **Member pointer.** A Member is one file inside an Archive, Image or Filesystem. Its pointer, a `MemberPointer` whose `str()` is `dfp1.…`, says exactly where its bytes are, through every Layer: E01, then partition, then NTFS, then zip, then the file. A worker fetches the file from the pointer alone, with no scan and usually one ranged GET. A pointer pins the object's ETag, so it never returns bytes from a replaced object.
 - **Member key.** `pointer.key()`, a `dfk1.…` string that names the file, not its location details. Use it as a database key: it is the same for every pointer to the same file, including every hard-linked name of one file.
 
-A **Manifest** is a scan written to JSON Lines, so the scan runs once and its pointers can be dispatched later.
+A **Manifest** lists the files available for retrieval. Use `manifest()` for queue-ready entries. To save a full scan as JSON Lines for later dispatch, use `write_manifest()`.
+
+## Dispatch files to workers
+
+In 1.9, keep one client open per worker process. A manifest yields only files, including files inside partitions and volumes. The pointer is a string ready for JSON, a queue or a database. It pins the source. A worker needs access to that source and any required decryption secrets. It does not need a copy of the listing.
+
+```python
+def ingest(client, bucket, key, queue):
+    for file in client.manifest(bucket, key):
+        queue.send({"path": file.path, "size": file.size, "pointer": file.pointer})
+
+
+def prepare_file(client, job, local_path):
+    client.fetch(job["pointer"], into=local_path)
+
+
+def add_to_bundle(client, job, bundle, output_name):
+    with bundle.open(output_name, "w", force_zip64=True) as target:
+        client.fetch(job["pointer"], into=target)
+```
+
+Here `bundle` is a writable Python `zipfile.ZipFile`. Choose unique output names yourself. Paths in the source can repeat and need not be valid local paths. Publish a bundle only after all reads and the final close succeed. A failed write to an open stream can leave partial or unchecked bytes. Discard the unfinished bundle on failure.
+
+- Use `fetch(pointer)` for a consumer that requires bytes in memory. Use `into=` for a destination that accepts incremental writes, regardless of file size. The return value with `into=` is `None`.
+- A path requires an existing parent directory and space for a temporary file. Deepfetch replaces the path only on success. An open binary writer stays open. Its synchronous `write` must return a byte count. The async client runs writes in a worker thread.
+- An entry's `name` is the final component of its display `path`. A bare compressed stream can have an empty path and a size of `None`.
+- By default, an archive within a file appears once as a file. Use `nested=True` or a tuple of suffixes to include both nested archives and their contents. This probes eligible files and can cost extra reads. See [nested discovery](#list-everything-at-every-depth) for the limits.
+- Finish iteration before marking ingestion complete. If a container scan fails, the default reports the first recorded skip at the end. To accept partial listings, create `errors = []`, pass `skipped=errors` and inspect its path and error pairs. Storage failures can interrupt iteration. A listed file can still fail to decode. Make retries safe for already queued jobs.
+- For a compressed archive, separate fetches can repeat decompression or hit the discard limit. When the selection is available together, [group the pointers](#solid-archives).
+
+The async client uses the same arguments. Use an async queue in this example.
+
+```python
+async def dispatch(client, bucket, key, queue):
+    async for file in client.manifest(bucket, key):
+        await queue.put(file.pointer)
+
+
+async def retrieve(client, pointer, path):
+    await client.fetch(pointer, into=path)
+```
+
+For complete format metadata, directory records or a saved JSON Lines manifest, use the scan APIs below.
 
 ## Recipes
 

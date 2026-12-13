@@ -35,13 +35,16 @@ An installed extra that cannot be used (`lzfse` on Windows, a broken install) em
 - `Record`: one scanned entry. `kind` is `file`, `dir`, `link`, `container` (partition, volume, snapshot) or `other`. `path` is relative to its parent. `size` is int, or None when unknown until decoded.
 - `MemberPointer`: where a Member's bytes are, through every Layer. `str(pointer)` is `dfp1.…`, the string to queue or store. `MemberPointer.decode(s)` parses one. It pins the object's ETag.
 - Member key: `pointer.key()`, `dfk1.…`. Stable across releases and the same for every hard-linked name. Use it as the database key.
-- Manifest: a scan as JSON Lines. A Scan iterates once.
+- `manifest()` yields files with encoded pointers. `write_manifest()` saves a full Scan as JSON Lines. A Scan iterates once.
 
 ## API
 
 ```python
 Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard_limit=64 << 20, **s3store_kwargs)
 SyncClient(...)   # same arguments and methods, blocking; one per process, shared by threads; close() or `with`
+
+client.manifest(bucket, key_or_parts, *, nested=False, skipped=None, **options)  # async iterator of ManifestEntry
+await client.fetch(pointer, into=path_or_binary_writer)  # complete read, returns None
 
 await client.scan(bucket, key_or_parts, *, version_id=None, chunk_size=8 << 20, concurrency=4, checkpoints=None,
                   password=None, keys=(), deleted=False, snapshots=False) -> Scan
