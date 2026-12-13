@@ -4,8 +4,7 @@ A solid block is the Members one decode serves: the tar Members of one group of 
 compressed stream, or the Members of one 7z folder (`MemberPointer.block`). Its
 decoded parent is read once, from the latest restart point or seek checkpoint at
 or before its first Member to the end of its last, and each Member's bytes are
-cut from that read as it passes them. Pointers with no block are fetched one by
-one, as `fetch` does.
+cut from that read as it passes them. Nearby direct zip Members can share a stored range.
 """
 
 from __future__ import annotations
@@ -16,17 +15,23 @@ import zlib
 from typing import TYPE_CHECKING, AsyncIterator, Iterable
 
 from .archives.tar import BLOCK as TAR_HEADER
+from .archives.zip import ZipContainer, ZipRange, predicted_end
 from .errors import (
     CorruptData, CRCMismatch, DeepfetchError, InvalidArchive, InvalidPointer, MemberMismatch, ObjectChanged,
     ShortRead, SizeMismatch, WrongPassword,
 )
-from .models import MemberPointer, SevenZipLayer, TarLayer
-from .source import short_read
+from .models import MemberPointer, SevenZipLayer, TarLayer, ZipLayer
+from .source import read_all, short_read
+from .storage.base import UNPINNED
 
 if TYPE_CHECKING:
     from .client import Client
 
-ALONE = 8  # pointers with no block fetched at once
+ALONE = 8  # independent requests in flight
+ZIP_WINDOW = 8  # pointers considered together
+ZIP_SPAN = 2 << 20
+ZIP_OUTPUT = 4 << 20
+ZIP_GAP = 512
 
 
 async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None,
@@ -209,35 +214,95 @@ async def _block(client: Client, wants: list[_Want], discard_limit: int | None, 
             await stream.aclose()
 
 
+def _zip_range(pointer: MemberPointer):
+    if len(pointer.layers) != 1 or len(pointer.source) != 1 or pointer.series is not None:
+        return None
+    layer, obj = pointer.layers[0], pointer.source[0]
+    if (not isinstance(layer, ZipLayer) or layer.encrypted or layer.strong or layer.method not in (0, 8)
+            or obj.etag == UNPINNED or obj.size is None):
+        return None
+    end = predicted_end(layer, layer.csize)
+    if (min(layer.lho, layer.hint, layer.csize, layer.usize) < 0 or end > obj.size
+            or end - layer.lho > ZIP_SPAN or layer.usize > ZIP_OUTPUT):
+        return None
+    return obj, layer.lho, end, layer.usize
+
+
+def _jobs(items, custom_decoders):
+    """Plan within eight inputs. Bound stored bytes and decoded results separately."""
+    if custom_decoders or len(items) == 1:
+        for item in items:
+            yield [item], None
+        return
+    for i in range(0, len(items), ZIP_WINDOW):
+        sources = {}
+        for item in items[i:i + ZIP_WINDOW]:
+            span = _zip_range(item[1])
+            if span is None:
+                yield [item], None
+            else:
+                obj, start, end, size = span
+                sources.setdefault(obj, []).append((start, end, size, item))
+        for spans in sources.values():
+            group = []
+            for start, end, size, item in sorted(spans, key=lambda s: s[0]):
+                if group and (start > hi + ZIP_GAP or end - lo > ZIP_SPAN or total + size > ZIP_OUTPUT):
+                    yield group, (lo, hi)
+                    group = []
+                if not group:
+                    lo = hi = start
+                    total = 0
+                hi = max(hi, end)
+                total += size
+                group.append(item)
+            yield group, (lo, hi)
+
+
 async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPointer]], **kw,
                  ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
-    """Fetch pointers with no block, ALONE at a time, yielding each as it finishes."""
+    """Keep at most ALONE independent reads or bounded ZIP ranges in flight."""
 
-    async def one(given, pointer):
-        try:
-            return given, await client.fetch(pointer, **kw)
-        except Exception as e:
-            if _fatal(e):
-                raise
-            return given, e
+    async def one(group, span):
+        archive = None
+        if len(group) > 1:
+            parts = client._parts(group[0][1].source)
+            lo, hi = span
+            archive = ZipContainer(ZipRange(parts, lo, await parts.get(lo, hi)))
+        for given, pointer in group:
+            try:
+                if archive is None:
+                    data = await client.fetch(pointer, **kw)
+                else:
+                    layer = pointer.layers[0]
+                    data = await read_all(archive.open(layer), 0, layer.usize)
+            except Exception as e:
+                if _fatal(e):
+                    raise
+                data = e.with_traceback(None)
+            ready.put_nowait((given, data))
 
-    todo = iter(items)
-    running: set[asyncio.Future] = set()
+    # Each task's completion follows all its results in the same queue. Refill a slot
+    # only after those results have been consumed, even when the caller is slow.
+    ready = asyncio.Queue()
+    todo = _jobs(items, client._decoders)
+    running = set()
     try:
         while True:
-            for given, pointer in todo:
-                running.add(asyncio.ensure_future(one(given, pointer)))
-                if len(running) >= ALONE:
+            while len(running) < ALONE:
+                job = next(todo, None)
+                if job is None:
                     break
+                task = asyncio.create_task(one(*job))
+                running.add(task)
+                task.add_done_callback(ready.put_nowait)
             if not running:
                 return
-            done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
-            while done:
-                task = done.pop()
-                # Keep the other completed tasks for cleanup if this one raises or the caller stops.
-                running.remove(task)
-                yield task.result()
-                del task
+            result = await ready.get()
+            if not isinstance(result, tuple):
+                running.remove(result)
+                result.result()
+            else:
+                yield result
     finally:
         for task in running:
             task.cancel()

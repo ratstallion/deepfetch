@@ -84,7 +84,23 @@ async for piece in client.stream(pointer):
 checksum = digest.hexdigest()
 ```
 
-Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. For files outside solid blocks it can fetch eight at once. Budget memory for those whole files or use `stream` instead.
+Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. It can keep eight independent jobs active, each of which may contain several nearby ZIP files. Budget memory for those whole files or use `stream` instead.
+
+### Fetch nearby ZIP files together
+
+When you already have several pointers, pass them together in scan order. Nearby stored or Deflate Members of the same pinned ZIP can share a storage request. Each Member still gets its own header, size and CRC checks. Scattered files may see little change. You do not need to sort offsets or wait for more work.
+
+```python
+async for pointer, result in client.fetch_many(pointers):
+    if isinstance(result, deepfetch.DeepfetchError):
+        print(pointer, result)
+        continue
+    print(pointer, len(result))
+```
+
+Results can arrive out of order. Match each result by its pointer. A storage error raises and ends the call. For large sets, submit bounded batches. Keep all the pointers for a [solid block](#solid-archives) together.
+
+[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to collect the pointers and read all files, or `--async` to use the async client. It prints the Member key, byte count and SHA-256. Use small inputs for the example because it collects the full list in batch mode.
 
 ### Synchronous code and dramatiq
 
@@ -122,6 +138,8 @@ for path, error in skipped:            # walk appends (path, error) for each
 ```
 
 `deepfetch ls` prints these to stderr as `not entered` lines. A file whose own bytes cannot be read, such as an encrypted zip Member with no password, is listed as a file and not reported: its record's `encrypted` says so.
+
+To inspect only selected names, use `client.walk(bucket, key, nested=(".zip", ".tar.gz"))`. A single suffix such as `nested=".zip"` also works. Matching ignores case. The walk still lists every file and enters partitions. It skips the content probe for nonmatching files, so it can miss renamed or extensionless archives. Use `nested=False` to skip all file probes.
 
 ### Fan out across workers
 
@@ -389,7 +407,7 @@ A solid archive compresses many files as one stream. To reach a file, a fetch de
 
 A single `fetch` from these formats works, within `discard_limit`. It is slow: a file 1 GB into a solid 7z block costs about 10 s of CPU, where a zip or plain tar serves over 1,000 files per second at 100 workers. `.tar.gz` with a checkpoint index is the exception, because a fetch starts within 1 MiB of its file. For `.tar.bz2`, a scan records the bzip2 block each file starts in. A fetch using a restart checks the whole block CRC even for a small file. Individual reads reached 338 files/s at 100 workers.
 
-**Fetch a solid block at once.** `fetch_many` takes many pointers and decodes each solid block once, from its start to its last wanted file, handing each file over as the decode passes it. `pointer.block` names the block a pointer belongs to, or is None for a pointer that is fetched alone. Group the pointers by block on the scan side and send one job per block:
+**Fetch a solid block at once.** `fetch_many` takes many pointers and decodes each solid block once, from its start to its last wanted file, handing each file over as the decode passes it. `pointer.block` names the block a pointer belongs to, or is None for a pointer outside a solid block. Group the pointers by block on the scan side and send one job per block:
 
 ```python
 from collections import defaultdict
@@ -418,7 +436,7 @@ async for pointer, data in client.fetch_many(job["pointers"]):
 - A file that fails its own check (CRC, size) is answered with its error in place of bytes, and the rest of the block goes on. When the block's decode itself fails, every file of the block not yet answered gets that error. A storage error, such as `ObjectChanged`, raises.
 - A block is one 7z folder, or for a compressed tar, the files whose seek checkpoint or bzip2 restart point falls in the same 64 MiB of the decoded tar. So a large `.tar.bz2` or `.tar.gz` with checkpoints splits into many blocks for many workers. A `.tar.xz`, `.tar.zst` or `.tar.lz4` and a `.tar.gz` without checkpoints have one block each, which one worker decodes once.
 - `discard_limit` caps only the bytes decoded before a block's first wanted file. Between wanted files, the decode goes on however far apart they are.
-- Within one call, the client fetches pointers without a block up to 8 at a time after the blocks. Give independent files separate jobs to spread them across workers.
+- After the solid blocks, the client schedules up to eight independent jobs at a time. A job can read several nearby ZIP Members.
 
 At 100 workers on the fan-out benchmark, grouped this way, a solid 7z reaches 2,038 files/s, `.tar.xz` 1,826, `.tar.gz` without checkpoints 2,210 and `.tar.bz2` 1,675. Ungrouped, each is far below 1,000.
 

@@ -66,7 +66,7 @@ deepfetch.VolumeKey.recovery(digits) | .password(text) | .startup_key(bek_bytes)
 
 - `pointer` arguments take a `MemberPointer` or its string.
 - `fetch` and `stream` check size and CRC. `stream` checks at the end, so its bytes are unverified until the loop ends cleanly.
-- Group pointers with the same non-null `pointer.block` into one `fetch_many` job. Each block yields results in archive order. Check each result for `DeepfetchError`. Storage errors raise. Dispatch pointers with no block independently.
+- Group pointers with the same non-null `pointer.block` into one `fetch_many` job. Each block yields results in archive order. Check each result for `DeepfetchError`. Storage errors raise. Pass nearby ZIP pointers together when available. A batch can share their storage reads. Use walk with nested=False to skip file probes or a suffix tuple to select them.
 - For EWF Images, store the scanner's `await client.layout(pointer)` bytes and call `client.add_layout(blob)` once per worker before the first fetch. See [Store an E01 layout](docs/guide.md#store-an-e01-layout).
 - Upgrade workers before scanners. A 1.7 worker rejects a tar.bz2 pointer with a bzip2 restart point.
 - `walk` joins paths with `/`, such as `partition2/Users/a.zip/b.txt`. Pass `skipped=[]` to collect `(path, error)` for partitions, volumes and Archives it listed and could not enter. An encrypted file with no password is listed and not reported; `record.encrypted` says so.

@@ -151,6 +151,122 @@ async def test_tar_bz2_restart_groups(monkeypatch):
         assert {p.layers[-1].name: data for p, data in got} == files
 
 
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+async def test_nearby_zip_reads_share_storage_and_check_each_member(method):
+    reader = MemoryReader(chunk=17)
+    files = {"one": b"first", "two": b"second" * 512, "empty": b""}
+    reader.put(zipfix.make(files.items(), compression=method, stream=True, force_zip64=True))
+    async with Client(reader) as client:
+        p = await pointers(client, "a.zip")
+        bad = with_layer(p["two"], crc32=p["two"].layers[0].crc32 ^ 1)
+        reader.calls.clear()
+        items = await many(client, [p["empty"], str(p["one"]), bad, p["one"]])
+        assert len(reader.gets()) == 1
+        assert len(items) == 4
+        got = dict(items)
+        assert isinstance(got[bad], CRCMismatch)
+        assert got[str(p["one"])] == got[p["one"]] == files["one"]
+        assert got[p["empty"]] == b""
+
+
+async def test_zip_batch_reads_long_local_extra_and_checks_names():
+    reader = MemoryReader()
+    data = zipfix.make([("first", b"abc"), ("second", b"z" * 512)])
+    reader.put(zipfix.grow_local_extra(data, b"second", 256))
+    async with Client(reader) as client:
+        p = await pointers(client, "a.zip")
+        wrong = with_layer(p["first"], name_crc=p["first"].layers[0].name_crc ^ 1)
+        reader.calls.clear()
+        results = dict(await many(client, [wrong, p["second"]]))
+        assert isinstance(results[wrong], MemberMismatch)
+        assert results[p["second"]] == b"z" * 512
+        assert len(reader.gets()) == 2  # combined request and one tail GET
+
+
+async def test_close_after_one_zip_result_cancels_other_ranges():
+    class WaitingReader(MemoryReader):
+        wait = False
+        active = 0
+
+        async def read_range(self, obj, start, end):
+            if self.wait and start:
+                self.active += 1
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    self.active -= 1
+            async for chunk in super().read_range(obj, start, end):
+                yield chunk
+
+    reader = WaitingReader()
+    reader.put(zipfix.make([(str(i), b"x") for i in range(16)]))
+    async with Client(reader) as client:
+        archive = await pointers(client, "a.zip")
+        reader.wait = True
+        stream = client.fetch_many(archive.values())
+        assert await anext(stream) == (archive["0"], b"x")
+        assert reader.active == 1
+        await stream.aclose()
+        assert reader.active == 0
+
+
+async def test_zip_batch_split_source_and_repeated_names():
+    reader = MemoryReader()
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        data = zipfix.make([("same", b"left"), ("same", b"right")], force_zip64=True)
+    reader.put(data, key="whole.zip")
+    reader.put(data[:34], key="first")
+    reader.put(data[34:], key="second")
+    async with Client(reader) as client:
+        for source in ("whole.zip", ["first", "second"]):
+            scan = await client.scan("b", source)
+            ptrs = [scan.pointer(record) async for record in scan]
+            assert ptrs[0].key() != ptrs[1].key()
+            assert dict(await many(client, ptrs)) == dict(zip(ptrs, [b"left", b"right"]))
+
+
+async def test_zip_batch_delivers_completed_member_before_a_failed_tail_read():
+    class TailReader(MemoryReader):
+        fail = False
+
+        async def read_range(self, obj, start, end):
+            if self.fail and start:
+                raise OSError("tail")
+            async for chunk in super().read_range(obj, start, end):
+                yield chunk
+
+    reader = TailReader()
+    data = zipfix.make([("first", b"a"), ("second", b"b" * 512)])
+    reader.put(zipfix.grow_local_extra(data, b"second", 256))
+    async with Client(reader) as client:
+        p = await pointers(client, "a.zip")
+        reader.fail = True
+        results = client.fetch_many(p.values())
+        assert await anext(results) == (p["first"], b"a")
+        with pytest.raises(OSError, match="tail"):
+            await anext(results)
+
+
+async def test_zip_range_respects_versions_and_gaps():
+    class Versions(MemoryReader):
+        async def read_range(self, obj, start, end):
+            if obj.version_id == "expired":
+                raise FileNotFoundError("expired")
+            async for chunk in super().read_range(obj, start, end):
+                yield chunk
+
+    reader = Versions()
+    reader.put(zipfix.make([("a", b"a"), ("b", b"b"), ("skip", bytes(10000)), ("c", b"c")]))
+    async with Client(reader) as client:
+        p = await pointers(client, "a.zip")
+        other = msgspec.structs.replace(p["b"].source[0], version_id="expired")
+        with pytest.raises(FileNotFoundError, match="expired"):
+            await many(client, [p["a"], msgspec.structs.replace(p["b"], source=(other,))])
+        reader.calls.clear()
+        assert dict(await many(client, [p["a"], p["c"]])) == {p["a"]: b"a", p["c"]: b"c"}
+        assert stored_read(reader, "a.zip") < 1024
+
+
 async def test_mixed_pointers_duplicates_and_bad_strings():
     reader = MemoryReader()
     reader.put(gzip.compress(tar_of(FILES), mtime=0), key="t.tgz")

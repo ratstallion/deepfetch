@@ -476,6 +476,28 @@ async def _one(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
+def predicted_end(layer: ZipLayer, end: int) -> int:
+    """Exclusive end of the first GET, including slack for a longer local header."""
+    return layer.lho + 30 + layer.hint + SLACK + end
+
+
+class ZipRange:
+    """One prefetched range. A long local header can still require a tail GET."""
+
+    seekable = True
+
+    def __init__(self, parent: Parts, start: int, data: bytes):
+        self.parent = parent
+        self.size = parent.size
+        self.start = start
+        self.data = data
+
+    def read(self, start: int, end: int, **kwargs) -> AsyncIterator[bytes]:
+        if self.start <= start and end <= self.start + len(self.data):
+            return _one(self.data[start - self.start:end - self.start])
+        return self.parent.read(start, end, **kwargs)
+
+
 class ZipContainer:
     """A mounted zip Archive (ADR 0007) over its parent ByteSource: the Parts in
     storage, or the decoded bytes of an outer Member. Mounting reads nothing.
@@ -623,7 +645,7 @@ class ZipMemberSource:
         data = None
         pos = lho  # absolute offset of the next byte from storage
         sent = 0
-        stop = lho + 30 + layer.hint + SLACK + end
+        stop = predicted_end(layer, end)
         if len(getattr(self._parts, "source", ())) > 1 or getattr(self._parts, "series", None) is not None:
             # The over-read is slack for a longer local header. Never let it open a GET
             # on the next Part when the predicted bytes end inside this one.

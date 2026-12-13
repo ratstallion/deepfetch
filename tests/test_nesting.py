@@ -311,6 +311,32 @@ async def test_truncated_tar_gz_with_checkpoints_raises(tmp_path):
             [r async for r in await client.scan("b", "a.tgz", checkpoints="s3://b/a.dfi")]
 
 
+async def test_walk_matches_the_decoded_name_of_a_nameless_stream():
+    reader = MemoryReader()
+    inner = gzip.compress(gzip.compress(tar_of({"x": b"abc"})))
+    reader.put(zipfix.make([("nested.tgz.gz", inner)]))
+    async with Client(reader) as client:
+        got = [path async for path, _, _ in client.walk("b", "a.zip", nested=(".gz", ".tgz"))]
+        assert "nested.tgz.gz/nested.tgz/x" in got
+
+
+async def test_walk_only_probes_selected_suffixes():
+    reader = MemoryReader()
+    inner = zipfix.make([("leaf.txt", b"inside")])
+    reader.put(zipfix.make([("one.ZIP", inner), ("two.dat", inner), ("plain.txt", b"x")]))
+    async with Client(reader) as client:
+        async def paths(nested):
+            reader.calls.clear()
+            return [path async for path, _, _ in client.walk("b", "a.zip", nested=nested)]
+
+        flat = await paths(False)
+        count = len(reader.gets())
+        assert await paths((".tgz", ".7Z")) == flat
+        assert len(reader.gets()) == count
+        assert await paths(".zip") == ["one.ZIP", "one.ZIP/leaf.txt", "two.dat", "plain.txt"]
+        assert await paths((".ZIP", ".DAT")) == await paths(True)
+
+
 async def test_walk_enters_every_archive_by_its_bytes_not_its_name():
     from deepfetch import SyncClient
 

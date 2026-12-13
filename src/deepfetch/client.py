@@ -225,7 +225,8 @@ class Client:
                                 snapshots=snapshots)
         return await _only_snapshots(scan, snapshots)
 
-    async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool = True, concurrency: int = 16,
+    async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool | str | tuple[str, ...] = True,
+                   concurrency: int = 16,
                    password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
                    deleted: bool = False, snapshots: bool = False,
                    skipped: list[tuple[str, DeepfetchError]] | None = None,
@@ -235,7 +236,10 @@ class Client:
         `partition2/Users/a/b.zip/c.txt`. A record that holds more comes before the
         records inside it.
 
-        Partitions are always scanned. With `nested`, each file whose first 2 KiB name
+        Partitions are always scanned. With `nested=False`, files are listed without
+        looking inside them. Pass a suffix or tuple of suffixes, for example
+        `nested=(".zip", ".tar.gz")`, to probe only matching files, case insensitively.
+        With the default `nested=True`, each file whose first 2 KiB name
         a format deepfetch reads is scanned too, at one small GET per file, up to
         `concurrency` at a time. A file that turns out not to be an Archive, or that
         deepfetch cannot open (encrypted with no password, an unsupported method,
@@ -258,6 +262,10 @@ class Client:
         A bare compressed stream stores no name, so inside another file it is walked
         at that file's path plus its name without the suffix (`a.txt.gz/a.txt`). As
         the object itself, its path is empty."""
+        if isinstance(nested, str):
+            nested = (nested,)
+        if isinstance(nested, tuple):
+            nested = tuple(s.lower() for s in nested)
         keys = _keys(keys)
         scan = await self.scan(bucket, key, password=password, keys=keys, deleted=deleted)
         async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
@@ -265,13 +273,17 @@ class Client:
             async for item in items:
                 yield item
 
-    async def _walk(self, scan: Scan, base: str, nested: bool, concurrency: int, password, keys: tuple,
+    async def _walk(self, scan: Scan, base: str, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple,
                     deleted: bool, snapshots: bool, skipped: list | None,
                     ) -> AsyncIterator[tuple[str, Record, MemberPointer]]:
-        async def inside(record: Record, pointer: MemberPointer) -> Scan | DeepfetchError | None:
+        async def inside(record: Record, pointer: MemberPointer, name: str) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
             if record.kind == "file" and nested and record.size != 0:
+                if not name and pointer.source:
+                    name = _decoded_name(pointer.source[0].key)
+                if isinstance(nested, tuple) and not name.lower().endswith(nested):
+                    return None
                 try:
                     head = await self.fetch(pointer, first=2048, password=password, keys=keys)
                 except ObjectChanged:
@@ -279,7 +291,7 @@ class Client:
                 except DeepfetchError:  # a file whose bytes cannot be read is listed as a file, not reported
                     return None
                 # A UDIF DMG is known by its trailer only: a file named .dmg is scanned to find it.
-                if detect_format(head) is None and not record.path.lower().endswith(".dmg"):
+                if detect_format(head) is None and not name.lower().endswith(".dmg"):
                     return None
             elif record.kind != "container":
                 return None
@@ -297,7 +309,7 @@ class Client:
                     pointer = scan.pointer(record)
                     name = record.path or (_decoded_name(base) if base else "")
                     path = f"{base}/{name}" if base and name else base or name
-                    pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer))))
+                    pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer, name))))
                     while len(pending) >= concurrency:
                         async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
                                                                       password, keys, deleted, snapshots, skipped)) as items:
@@ -327,7 +339,7 @@ class Client:
                 task.cancel()
             await asyncio.gather(*(task for *_, task in pending), return_exceptions=True)
 
-    async def _walk_one(self, item, nested: bool, concurrency: int, password, keys: tuple, deleted: bool,
+    async def _walk_one(self, item, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple, deleted: bool,
                         snapshots: bool, skipped: list | None):
         path, record, pointer, task = item
         inner = await task
@@ -913,8 +925,9 @@ class Client:
         not yet yielded is yielded with that error, and the next block goes on. A
         storage error (ObjectChanged, ShortRead, the reader's own) raises. Each
         pointer given is yielded once per time it is given. Pointers with no block
-        are fetched as `fetch` does, up to 8 at once, and yielded as they finish,
-        after the blocks. `discard_limit` caps only the bytes decoded and thrown
+        are fetched after the blocks, up to eight jobs at a time. Nearby Members
+        of one pinned zip can share a range. Results arrive as they finish.
+        `discard_limit` caps only the bytes decoded and thrown
         away before a block's first Member; between Members the decode goes on
         whatever the gap. `password` and `keys` are as for `fetch`."""
         from .batch import fetch_many

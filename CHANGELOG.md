@@ -2,6 +2,15 @@
 
 All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): a pointer or Member key that one release writes, every later release reads and fetches (see [CONTRIBUTING.md](CONTRIBUTING.md)). Each release's full behaviour is in [docs/spec/](docs/spec/).
 
+## Unreleased
+
+### Added
+- `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
+
+### Changed
+- `fetch_many` can read nearby stored and Deflate ZIP Members in one request. Each Member retains its own checks and result.
+- Parallel reads can pass large storage chunks through without first joining them into one range buffer.
+
 ## 1.8.0 - Unreleased
 
 ### Upgrading

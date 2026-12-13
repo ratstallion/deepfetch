@@ -127,20 +127,26 @@ class Parts:
         return self._read_parts(start, end)
 
     async def _read_pieces(self, start: int, end: int) -> AsyncIterator[bytes]:
-        async def piece(s: int, e: int) -> bytes:
-            data = b"".join([c async for c in self._sequential(s, e)])
-            if len(data) != e - s:
+        async def piece(s: int, e: int) -> list[bytes]:
+            chunks = [c async for c in self._sequential(s, e)]
+            got = sum(map(len, chunks))
+            if got != e - s:
                 last = self.source[-1]
-                raise ShortRead(f"s3://{last.bucket}/{last.key}: wanted {e - s} bytes at {s}, got {len(data)}")
-            return data
+                raise ShortRead(f"s3://{last.bucket}/{last.key}: wanted {e - s} bytes at {s}, got {got}")
+            # Keep large chunks intact. Many tiny yields cost more than one join.
+            if got < len(chunks) * (512 << 10):
+                return [b"".join(chunks)]
+            return chunks
 
-        bounds = [(s, min(s + PIECE, end)) for s in range(start, end, PIECE)]
         pending: collections.deque[asyncio.Task] = collections.deque()
+        pos = start
         try:
-            for k in range(len(bounds)):
-                while len(pending) < PARALLEL and k + len(pending) < len(bounds):
-                    pending.append(asyncio.ensure_future(piece(*bounds[k + len(pending)])))
-                yield await pending.popleft()
+            while pending or pos < end:
+                while len(pending) < PARALLEL and pos < end:
+                    pending.append(asyncio.create_task(piece(pos, min(pos + PIECE, end))))
+                    pos += PIECE
+                for chunk in await pending.popleft():
+                    yield chunk
         finally:
             for task in pending:
                 task.cancel()
