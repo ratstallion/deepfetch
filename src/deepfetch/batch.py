@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import zlib
-from typing import TYPE_CHECKING, AsyncIterator, Iterable
+from typing import TYPE_CHECKING, AsyncIterator, Iterable, NamedTuple
 
 from .archives.tar import BLOCK as TAR_HEADER
 from .archives.zip import ZipContainer, ZipRange, predicted_end
@@ -35,8 +35,8 @@ ZIP_GAP = 512
 
 
 async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None,
-                     password: bytes | None, keys: tuple,
-                     ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
+                     password: bytes | None, keys: tuple, stream_at: int | None = None,
+                     ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError | AsyncIterator[bytes]]]:
     """Yield (pointer as given, bytes or error) once per pointer given: each block's
     Members in decoded order, then the pointers with no block as they finish. A
     storage error raises."""
@@ -61,14 +61,49 @@ async def fetch_many(client: Client, pointers: Iterable[MemberPointer | str], *,
 
     for wants in blocks.values():
         ordered = sorted(wants.values(), key=lambda w: (w.lo, w.hi))
+        if stream_at is not None:
+            # A replay or overlapping interval needs retained bytes. Other members
+            # can hand their chunks directly to the caller in logical order.
+            end = -1
+            for i, w in enumerate(ordered):
+                separate = w.lo >= end and (i + 1 == len(ordered) or w.hi <= ordered[i + 1].lo)
+                w.streaming = separate and len(w.given) == 1 and w.layer.size >= stream_at
+                end = max(end, w.hi)
         async with contextlib.aclosing(_block(client, ordered, discard_limit, password, keys)) as items:
-            async for item in items:
-                yield item
+            previous = None
+            async for given, result in items:
+                if given is previous:
+                    # The consumer skipped the rest of this unique member.
+                    continue
+                if isinstance(result, _Partial):
+                    previous = given
+                    async with contextlib.aclosing(_member_chunks(result, items)) as chunks:
+                        yield given, chunks
+                else:
+                    yield given, result
 
     async with contextlib.aclosing(_alone(client, alone, discard_limit=discard_limit, password=password,
                                           keys=keys)) as items:
         async for item in items:
             yield item
+
+
+class _Partial(NamedTuple):
+    data: bytes
+
+
+async def _member_chunks(first, items):
+    """A partial result is followed by more pieces and one checked final result."""
+    for chunk in buffered_chunks(first.data):
+        yield chunk
+    async for _, result in items:
+        if not isinstance(result, _Partial):
+            for chunk in buffered_chunks(result):
+                yield chunk
+            return
+        for chunk in buffered_chunks(result.data):
+            yield chunk
+    raise RuntimeError("missing final member result")
 
 
 class _Want:
@@ -84,6 +119,8 @@ class _Want:
         self.hi = layer.offset + layer.size
         self.given: list[MemberPointer | str] = []
         self.hcrc = 0
+        self.crc = 0
+        self.streaming = False
         self.parts: list[bytes] = []
         self.got = 0
         self.done = False
@@ -110,10 +147,10 @@ class _Want:
             if self.hcrc != layer.hcrc:
                 return MemberMismatch(f"tar header at offset {layer.offset - TAR_HEADER} belongs to a different "
                                       f"Member than {layer.name!r}")
-        elif layer.crc32 is not None and zlib.crc32(data) != layer.crc32:
+        elif layer.crc32 is not None and zlib.crc32(data, self.crc) != layer.crc32:
             if layer.encrypted:
                 return WrongPassword(f"7z Member {layer.name!r} does not decrypt: wrong password, or corrupt")
-            return CRCMismatch(f"7z Member {layer.name!r} CRC-32 is {zlib.crc32(data):08x}, "
+            return CRCMismatch(f"7z Member {layer.name!r} CRC-32 is {zlib.crc32(data, self.crc):08x}, "
                                f"pointer declares {layer.crc32:08x}")
         return data
 
@@ -134,7 +171,7 @@ def _stream_error(want: _Want, e: DeepfetchError) -> DeepfetchError:
 
 
 async def _block(client: Client, wants: list[_Want], discard_limit: int | None, password: bytes | None,
-                 keys: tuple) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
+                 keys: tuple) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError | _Partial]]:
     """Read one block's decoded parent once and yield each Member as the read passes
     its end. A Member that ends where the read ends waits for the read's own checks.
     When the decode fails, every Member not yet yielded gets its error."""
@@ -185,6 +222,17 @@ async def _block(client: Client, wants: list[_Want], discard_limit: int | None, 
                     else:
                         left.append(w)
                 active = left
+            if active and active[0].streaming:
+                w = active[0]
+                if stop < w.hi and w.parts:
+                    piece = w.parts.pop()
+                    if isinstance(w.layer, SevenZipLayer):
+                        w.crc = zlib.crc32(piece, w.crc)
+                    elif w.hcrc != w.layer.hcrc:
+                        # Do not expose payload under a mismatched tar header.
+                        continue
+                    yield w.given[0], _Partial(piece)
+                    del piece
         for w in wants:
             if w.done:
                 continue

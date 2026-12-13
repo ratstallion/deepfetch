@@ -120,9 +120,14 @@ class SyncClient:
         options = dict(discard_limit=discard_limit, password=password, keys=keys)
         for job in stream_jobs(pointers, stream_at):
             if isinstance(job, list):
-                with closing(self.fetch_many(job, **options)) as results:
+                items = self._client._batch(job, stream_at=stream_at, **options)
+                with closing(self._iterate(items, 1)) as results:
                     for given, result in results:
-                        with closing(buffered_chunks(result)) as chunks:
+                        if isinstance(result, (bytes, DeepfetchError)):
+                            stream = buffered_chunks(result)
+                        else:
+                            stream = self._iterate(result, 1 << 30, PIECE_BATCH)
+                        with closing(stream) as chunks:
                             yield given, chunks
             else:
                 with closing(self.stream(job, **options)) as chunks:

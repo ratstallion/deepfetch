@@ -529,3 +529,90 @@ async def test_stream_many_unknown_size_starts_only_when_read():
         assert not reader.gets()
         assert b"".join([chunk async for chunk in chunks]) == payload
         await files.aclose()
+
+async def test_stream_many_solid_skips_remainder_without_restarting():
+    reader = MemoryReader(chunk=16384)
+    files = {"first": random.Random(2).randbytes(3 << 20), "last": b"tail"}
+    gz = gzip.compress(tar_of(files), mtime=0)
+    reader.put(gz, key="t.tgz")
+    async with Client(reader) as client:
+        p = await pointers(client, "t.tgz")
+        reader.calls.clear()
+        results = client.stream_many([p["last"], p["first"]], stream_at=1024)
+        given, first = await anext(results)
+        assert given == p["first"]
+        piece = await anext(first)
+        assert piece and files["first"].startswith(piece)
+        given, last = await anext(results)
+        assert given == p["last"]
+        assert [chunk async for chunk in first] == []
+        assert b"".join([chunk async for chunk in last]) == b"tail"
+        await results.aclose()
+        assert stored_read(reader, "t.tgz") <= len(gz)
+
+
+async def test_solid_stream_reports_late_corruption_after_delivering_a_prefix():
+    import zlib
+
+    raw = tar_of({"large": bytes(4 << 20), "last": b"tail"})
+    encoder = zlib.compressobj(wbits=31)
+    start = encoder.compress(raw[:2 << 20]) + encoder.flush(zlib.Z_FULL_FLUSH)
+    end = encoder.compress(raw[2 << 20:]) + encoder.flush()
+    reader = MemoryReader(chunk=256)
+    reader.put(start + end, key="good.tgz")
+    bad = reader.put(start + b"\x07" + end[1:], key="bad.tgz")
+    async with Client(reader) as client:
+        good = await pointers(client, "good.tgz")
+        files = client.stream_many([msgspec.structs.replace(p, source=(bad,)) for p in good.values()],
+                                   stream_at=1)
+        _, chunks = await anext(files)
+        assert await anext(chunks)
+        with pytest.raises(CorruptData):
+            [chunk async for chunk in chunks]
+        _, tail = await anext(files)
+        with pytest.raises(CorruptData):
+            [chunk async for chunk in tail]
+        await files.aclose()
+
+
+async def test_solid_stream_keeps_duplicate_and_overlapping_requests_distinct():
+    reader = MemoryReader()
+    files = {"one": b"a" * (2 << 20), "two": b"b" * (2 << 20)}
+    gz = gzip.compress(tar_of(files), mtime=0)
+    reader.put(gz, key="a.tgz")
+    async with Client(reader) as client:
+        p = await pointers(client, "a.tgz")
+        bad = with_layer(p["one"], hcrc=p["one"].layers[-1].hcrc ^ 1)
+        reader.calls.clear()
+        seen = []
+        async for given, chunks in client.stream_many([p["one"], str(p["one"]), bad, p["two"]], stream_at=1):
+            seen.append(given)
+            if given == bad:
+                with pytest.raises(MemberMismatch):
+                    await anext(chunks)
+            else:
+                assert b"".join([part async for part in chunks]) == files["two" if given == p["two"] else "one"]
+        assert seen == [p["one"], str(p["one"]), bad, p["two"]]
+        assert stored_read(reader, "a.tgz") <= len(gz)
+
+
+def test_sync_stream_many_solid_partial_close_and_final_checks():
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of({"one": bytes(3 << 20), "two": b"tail"})), key="a.tgz")
+    from contextlib import closing
+
+    with SyncClient(reader) as client:
+        with client.scan("b", "a.tgz") as scan:
+            one, two = [scan.pointer(r) for r in scan if r.kind == "file"]
+        bad = with_layer(one, hcrc=one.layers[-1].hcrc ^ 1)
+        with closing(client.stream_many([bad], stream_at=1)) as invalid:
+            _, chunks = next(invalid)
+            with pytest.raises(MemberMismatch):
+                next(chunks)
+        items = client.stream_many([one, two], stream_at=1)
+        _, chunks = next(items)
+        assert next(chunks)
+        _, tail = next(items)
+        assert not list(chunks)
+        assert b"".join(tail) == b"tail"
+        items.close()

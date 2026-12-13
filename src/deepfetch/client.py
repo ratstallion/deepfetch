@@ -923,17 +923,20 @@ class Client:
         chunks. Member errors raise while reading chunks. Results may be reordered.
 
         Independent files of unknown size or at least stream_at bytes use stream.
-        Smaller files and solid blocks use fetch_many. A solid file still buffers
-        its whole result. The threshold is not a limit on total memory."""
+        Small files batch together. Large solid members stream unless repeated
+        or overlapping. The threshold is not a limit on total memory."""
         from .batch import async_chunks, stream_jobs
 
         options = dict(discard_limit=discard_limit, password=password, keys=keys)
         for job in stream_jobs(pointers, stream_at):
             if isinstance(job, list):
-                async with contextlib.aclosing(self.fetch_many(job, **options)) as results:
+                async with contextlib.aclosing(self._batch(job, stream_at=stream_at, **options)) as results:
                     async for given, result in results:
-                        async with contextlib.aclosing(async_chunks(result)) as chunks:
-                            yield given, chunks
+                        if isinstance(result, (bytes, DeepfetchError)):
+                            async with contextlib.aclosing(async_chunks(result)) as chunks:
+                                yield given, chunks
+                        else:
+                            yield given, result
             else:
                 async with contextlib.aclosing(self.stream(job, **options)) as chunks:
                     yield job, chunks
@@ -954,14 +957,18 @@ class Client:
         `discard_limit` caps only the bytes decoded and thrown
         away before a block's first Member; between Members the decode goes on
         whatever the gap. `password` and `keys` are as for `fetch`."""
+        async with contextlib.aclosing(self._batch(pointers, discard_limit=discard_limit,
+                                                   password=password, keys=keys)) as items:
+            async for item in items:
+                yield item
+
+    def _batch(self, pointers, *, discard_limit, password, keys, stream_at=None):
         from .batch import fetch_many
 
         if discard_limit is DEFAULT:
             discard_limit = self.discard_limit
-        async with contextlib.aclosing(fetch_many(self, pointers, discard_limit=discard_limit,
-                                                  password=_password(password), keys=_keys(keys))) as items:
-            async for item in items:
-                yield item
+        return fetch_many(self, pointers, discard_limit=discard_limit, password=_password(password),
+                          keys=_keys(keys), stream_at=stream_at)
 
     # EWF Image layouts
 

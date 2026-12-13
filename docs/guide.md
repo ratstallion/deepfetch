@@ -104,7 +104,7 @@ async with aclosing(client.stream_many(pointers)) as files:
 
 With `SyncClient`, use `contextlib.closing` and ordinary loops. Empty files produce no chunks. Accept a result only after the inner loop finishes successfully. If it raises, discard any partial output. Invalid pointer strings can fail during planning. Storage failures can also raise in the outer loop. Close the outer iterator on early exit to stop outstanding work.
 
-Small independent files can share ZIP reads. Independent files of unknown size or at least 16 MiB stream individually. Set `stream_at` in bytes to change this threshold. This does not cap process memory. Solid blocks still decode once and buffer whole member results. When a single large solid member must fit a tight memory budget, use `stream(pointer)` on its own. Results can arrive out of input order.
+Small independent files can share ZIP reads. Independent files of unknown size or at least 16 MiB stream individually. Set `stream_at` in bytes to change this threshold. This does not cap process memory. Solid blocks decode once. Large members stream as the decoder reaches them. Repeated or overlapping requests within a block can still buffer a whole file. Skipping a member can require decoding the remaining bytes to reach the next file. Results can arrive out of input order.
 
 ### Fetch nearby ZIP files together
 
