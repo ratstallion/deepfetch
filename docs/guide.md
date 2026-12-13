@@ -4,7 +4,7 @@ How to use deepfetch, from install to running it across many workers. The [READM
 
 ## Install
 
-Start with `python -m pip install deepfetch` on Python 3.11 or later. For the 1.9 development branch, use `python -m pip install -e .` from the checkout. To install all optional decoders from PyPI, run the following command.
+Start with `python -m pip install deepfetch` on Python 3.11 or later. For a local checkout, use `python -m pip install -e .` from the checkout. To install all optional decoders from PyPI, run the following command.
 
 ```
 pip install "deepfetch[aes,brotli,deflate64,lz4,lzfse,ntfs,ppmd,zstd]"
@@ -565,7 +565,7 @@ The script checks wheel hashes with sha256sum, installs without an index and run
 
 The Linux image includes the CLI, Python library and all eight extras on AMD64 and ARM64. It uses a non-root account. Run `deepfetch doctor` on a Python install or `docker run --rm "$image" doctor` in Docker. The command checks the current environment offline. A Python fallback works without native acceleration. Use `doctor --strict` to exit with status 1 if any optional check fails.
 
-Build locally until the first container release. In the repository root, run:
+To build a local image, run these commands in the repository root.
 
 ```sh
 docker build -t deepfetch:dev .

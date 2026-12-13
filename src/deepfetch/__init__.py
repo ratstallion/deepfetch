@@ -7,7 +7,7 @@
 See README.md and docs/spec/.
 """
 
-__version__ = "1.9.0.dev0"
+__version__ = "1.9.0"
 
 from . import _moved
 

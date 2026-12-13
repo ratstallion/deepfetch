@@ -4,7 +4,10 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
-Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, use `nested=False` and defer explicit expansion of those images.
+## 1.9.0 - 2026-12-14
+
+### Upgrading
+- Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, use `nested=False` and defer explicit expansion of those images.
 
 ### Added
 - GitHub releases include an offline Linux x86-64 wheelhouse for CPython 3.11, 3.12 and 3.13.

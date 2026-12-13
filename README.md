@@ -14,7 +14,7 @@ The [installation guide](https://github.com/ratstallion/deepfetch/blob/main/docs
 
 ## Try it on local files
 
-These examples require 1.9. Until it ships, use the development install above. This example creates a ZIP in a temporary directory and reads one file. It needs no cloud account or sample data.
+These examples require deepfetch 1.9 or later. This example creates a ZIP in a temporary directory and reads one file. It needs no cloud account or sample data.
 
 ```python
 from pathlib import Path
