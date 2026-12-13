@@ -8,6 +8,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
 
 ### Changed
+- NTFS can read scattered fragments concurrently on seekable sources. Large ranges keep streaming.
 - `fetch_many` can read nearby stored and Deflate ZIP Members in one request. Each Member retains its own checks and result.
 - Parallel reads can pass large storage chunks through without first joining them into one range buffer.
 

@@ -382,6 +382,36 @@ _ATTR_LIST_LIMIT = 1 << 20
 # in the second. Past this many bytes, the rest are read one GET each, as a fetch does.
 _EXT_KEEP_LIMIT = 64 << 20
 _UNIT_BATCH = 8 << 20  # most bytes one joined read of a fragmented file's nearby pieces takes
+_FRAGMENT_LIMIT = 1 << 20  # bytes per concurrent range, including gaps
+
+
+def _stretch(pieces: list[tuple[int | None, int]], i: int) -> tuple[int, int]:
+    """Exclusive piece index and disk end for one forward read."""
+    off, size = pieces[i]
+    assert off is not None
+    j, hi = i + 1, off + size
+    while j < len(pieces):
+        start, n = pieces[j]
+        if start is None or not 0 <= start - hi < _UNIT_GAP or start + n - off > _UNIT_BATCH:
+            break
+        hi = start + n
+        j += 1
+    return j, hi
+
+
+def _small_ranges(pieces: list[tuple[int | None, int]], i: int, j: int, off: int, hi: int) -> list[tuple[int, int, int, int]]:
+    """Plan a bounded window without crossing holes or large streaming reads."""
+    ranges = [(i, j, off, hi)]
+    while j < len(pieces) and len(ranges) < 4 * readahead.DEPTH:
+        base = pieces[j][0]
+        if base is None:
+            break
+        stop, top = _stretch(pieces, j)
+        if top - base > _FRAGMENT_LIMIT:
+            break
+        ranges.append((j, stop, base, top))
+        j = stop
+    return ranges
 
 
 class _Volume:
@@ -398,7 +428,9 @@ class _Volume:
         """The bytes in [start, end) of a run list, zeros for sparse runs. Pieces
         that follow each other on disk with gaps under _UNIT_GAP (a fragmented
         file's nearby fragments) are read in one parent read of at most
-        _UNIT_BATCH, the gap bytes dropped; a lone piece streams as it arrives."""
+        _UNIT_BATCH. Drop gap bytes and overlap small scattered reads on
+        seekable parents.
+        Large ranges and lone pieces stream as they arrive."""
         pieces = _segments(runs, self.cluster, start, end)
         i = 0
         while i < len(pieces):
@@ -410,10 +442,19 @@ class _Volume:
                     n -= k
                 i += 1
                 continue
-            j, hi = i + 1, off + n
-            while j < len(pieces) and pieces[j][0] is not None and 0 <= pieces[j][0] - hi < _UNIT_GAP                     and pieces[j][0] + pieces[j][1] - off <= _UNIT_BATCH:
-                hi = pieces[j][0] + pieces[j][1]
-                j += 1
+            j, hi = _stretch(pieces, i)
+            if len(pieces) >= 4 and j < len(pieces) and hi - off <= _FRAGMENT_LIMIT and self.parent.seekable:
+                ranges = _small_ranges(pieces, i, j, off, hi)
+                if len(ranges) > 1:
+                    def load(item):
+                        return _read_all(self.parent, item[2], item[3])
+
+                    async with contextlib.aclosing(readahead.ahead(ranges, load)) as reads:
+                        async for (first, last, base, _), buf in reads:
+                            for poff, pn in pieces[first:last]:
+                                yield buf[poff - base : poff - base + pn]
+                    i = ranges[-1][1]
+                    continue
             if j == i + 1:
                 got = 0
                 stream = self.parent.read(off, off + n)

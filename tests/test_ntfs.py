@@ -261,6 +261,57 @@ async def test_name_with_a_lone_surrogate_fits_in_a_pointer():
     assert await fetch(NtfsContainer(BytesSource(bytes(img))), layer) == b"hello"
 
 
+async def test_scattered_reads_overlap_and_close_in_file_order():
+    from deepfetch.filesystems import ntfs
+
+    unit = 4096
+    ready = asyncio.Event()
+    blocked = asyncio.Event()
+    pending = set()
+
+    class Scattered(BytesSource):
+        async def read(self, start, end, **kw):
+            if start == 128 * unit + 3:
+                await asyncio.wait_for(ready.wait(), 1)
+            elif start == 0:
+                ready.set()
+            else:
+                pending.add(start)
+                blocked.set()
+                try:
+                    await asyncio.sleep(10)
+                finally:
+                    pending.remove(start)
+            yield self.data[start:end]
+
+    src = Scattered(b"a" * unit + bytes(127 * unit) + b"b" * unit)
+    vol = ntfs._Volume(src, unit, 1024, [], 0)
+    runs = [ntfs.Run(i, 1, off) for i, off in enumerate([128, 0, 32, 64])]
+    stream = vol.read_mapped(runs, 3, 4 * unit)
+    try:
+        assert await anext(stream) == b"b" * (unit - 3)
+        assert await anext(stream) == b"a" * unit
+        await asyncio.wait_for(blocked.wait(), 1)
+        assert pending
+    finally:
+        await stream.aclose()
+    assert not pending
+
+
+async def test_scattered_short_read_preserves_prior_bytes():
+    from deepfetch.errors import ShortRead
+    from deepfetch.filesystems import ntfs
+
+    src = BytesSource(b"a" * 4096)
+    src.size = 128 * 4096
+    vol = ntfs._Volume(src, 4096, 1024, [], 0)
+    runs = [ntfs.Run(i, 1, i * 32) for i in range(4)]
+    stream = vol.read_mapped(runs, 0, 16384)
+    assert await anext(stream) == b"a" * 4096
+    with pytest.raises(ShortRead):
+        await anext(stream)
+
+
 async def test_failed_stretch_closes_other_reads():
     from deepfetch.filesystems.ntfs import _read_stretches
 
