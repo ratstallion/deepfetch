@@ -25,6 +25,13 @@ jobs:
       - run: python -m pytest -q
       - run: python -m build
       - run: twine check --strict dist/*
+      - name: Build and verify the offline Linux bundle
+        run: bash .github/test-wheelhouse.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheelhouse
+          path: deepfetch-*-linux-x86_64.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: dist
@@ -42,11 +49,15 @@ jobs:
         with:
           name: dist
           path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheelhouse
+          path: offline/
       - uses: pypa/gh-action-pypi-publish@release/v1
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* offline/*.zip --repo "$GITHUB_REPOSITORY" --generate-notes
 
   container:
     needs: [images, publish]

@@ -549,6 +549,18 @@ Releases follow semantic versioning. From 1.0, a minor release adds and a major 
 - A worker reads every pointer an equal or older deepfetch made. Upgrade workers before the scanners that send them pointers.
 - Manifests are versioned in their first line. This release writes version 3 and reads 1 to 3.
 
+## Offline Linux installation
+
+Download `deepfetch-VERSION-linux-x86_64.zip` from [GitHub Releases](https://github.com/ratstallion/deepfetch/releases) and extract it on the target system. The bundle includes all optional runtime dependencies. Use x86-64 Linux with glibc 2.28 or newer and CPython 3.11, 3.12 or 3.13 with pip and venv. In the extracted directory, run these commands with your installed Python version.
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+bash install.sh
+```
+
+The script checks wheel hashes with sha256sum, installs without an index and runs `pip check` and `deepfetch doctor --strict`. Activate the same environment in later shells.
+
 ## Container image
 
 The Linux image includes the CLI, Python library and all eight extras on AMD64 and ARM64. It uses a non-root account. Run `deepfetch doctor` on a Python install or `docker run --rm "$image" doctor` in Docker. The command checks the current environment offline. A Python fallback works without native acceleration. Use `doctor --strict` to exit with status 1 if any optional check fails.

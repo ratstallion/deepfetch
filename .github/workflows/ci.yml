@@ -3,7 +3,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, release/1.9]
   pull_request:
 
 jobs:
@@ -63,6 +63,13 @@ jobs:
       - run: pip install build twine
       - run: python -m build
       - run: twine check --strict dist/*
+      - name: Build and verify the offline Linux bundle
+        run: bash .github/test-wheelhouse.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheelhouse
+          path: deepfetch-*-linux-x86_64.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: dist
