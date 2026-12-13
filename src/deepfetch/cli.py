@@ -14,10 +14,12 @@ import asyncio
 import json
 import os
 import sys
+from contextlib import aclosing, nullcontext
+from tempfile import TemporaryDirectory
 
 from .images.bde import VolumeKey
 from .client import Client, parse_s3_url
-from .errors import DeepfetchError
+from .errors import DeepfetchError, InvalidPointer, ObjectChanged, ShortRead
 from .models import MemberPointer
 
 
@@ -220,25 +222,44 @@ def _fetch(args) -> int:
 
 
 def _fetch_many(args) -> int:
-    """Write each Member to DIR/<Member key>; print each failed one on stderr."""
-    src = sys.stdin if args.pointers == "-" else open(args.pointers, encoding="utf-8")
-    with src:
-        pointers = [line.strip() for line in src if line.strip()]
-    os.makedirs(args.output, exist_ok=True)
+    """Publish each file under its Member key only after the stream checks pass."""
+    failed = False
 
-    async def run() -> int:
-        failed = 0
+    def pointers(src):
+        nonlocal failed
+        for line in src:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                yield MemberPointer.decode(text)
+            except InvalidPointer as error:
+                failed = True
+                print(f"deepfetch: {text}: {type(error).__name__}: {error}", file=sys.stderr)
+
+    async def run(src, staging):
+        nonlocal failed
+        path = os.path.join(staging, "member")
         async with _client(args) as client:
-            async for pointer, data in client.fetch_many(pointers, **_secrets(args)):
-                if isinstance(data, DeepfetchError):
-                    failed += 1
-                    print(f"deepfetch: {pointer}: {type(data).__name__}: {data}", file=sys.stderr)
-                    continue
-                with open(os.path.join(args.output, MemberPointer.decode(pointer).key()), "wb") as out:
-                    out.write(data)
-        return failed
+            async with aclosing(client.stream_many(pointers(src), **_secrets(args))) as results:
+                async for pointer, chunks in results:
+                    try:
+                        with open(path, "wb") as out:
+                            async for chunk in chunks:
+                                out.write(chunk)
+                    except (ObjectChanged, ShortRead):
+                        raise
+                    except DeepfetchError as error:
+                        failed = True
+                        print(f"deepfetch: {pointer}: {type(error).__name__}: {error}", file=sys.stderr)
+                        continue
+                    os.replace(path, os.path.join(args.output, pointer.key()))
 
-    return 1 if asyncio.run(run()) else 0
+    os.makedirs(args.output, exist_ok=True)
+    source = nullcontext(sys.stdin) if args.pointers == "-" else open(args.pointers, encoding="utf-8")
+    with source as src, TemporaryDirectory(dir=args.output) as staging:
+        asyncio.run(run(src, staging))
+    return int(failed)
 
 
 def _pointer(args) -> int:

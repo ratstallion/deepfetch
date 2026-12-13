@@ -616,3 +616,25 @@ def test_sync_stream_many_solid_partial_close_and_final_checks():
         assert not list(chunks)
         assert b"".join(tail) == b"tail"
         items.close()
+
+
+def test_cli_fetch_many_keeps_prior_output_on_late_crc_failure(tmp_path, capsys):
+    from deepfetch.cli import main
+
+    (tmp_path / "b").mkdir()
+    path = tmp_path / "b" / "a.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("large", b"a" * (17 << 20))
+        z.writestr("other", b"ok")
+    with SyncClient(LocalReader(tmp_path)) as client:
+        with client.scan("b", "a.zip") as scan:
+            large, other = [scan.pointer(r) for r in scan]
+    bad = with_layer(large, crc32=large.layers[0].crc32 ^ 1)
+    out = tmp_path / "results"
+    out.mkdir()
+    (out / bad.key()).write_bytes(b"previous")
+    queue = tmp_path / "queue"
+    queue.write_text(f"{bad}\n{other}\n")
+    assert main(["--local", str(tmp_path), "fetch-many", str(queue), "-o", str(out)]) == 1
+    assert "CRCMismatch" in capsys.readouterr().err
+    assert {f.name: f.read_bytes() for f in out.iterdir()} == {bad.key(): b"previous", other.key(): b"ok"}

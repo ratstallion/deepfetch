@@ -306,6 +306,8 @@ deepfetch check-store s3://bucket/prefix
 
 `ls` prints every file at every depth, tab-separated: path, kind, size and pointer. `fetch-many` reads one pointer per line, from a file or `-` for stdin, and writes each Member to DIR under its Member key ([Solid archives](#solid-archives)). `ls`, `manifest`, `fetch`, `fetch-many` and `check-store` take `--local ROOT`, `--password` and `--key KIND:VALUE` (repeatable: `recovery:DIGITS`, `password:TEXT`, `startup-key:FILE.BEK`, `fvek:HEX`), before or after the command name. `DEEPFETCH_PASSWORD` stands in for `--password` and keeps the password out of the shell history.
 
+`fetch-many` streams each file to a temporary directory inside DIR. It replaces the destination only after the stream finishes and all available checks pass. A failed member leaves any existing file intact.
+
 ## Records and metadata
 
 Every record has `kind`, `path` and `size`:
