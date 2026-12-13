@@ -7,6 +7,9 @@ on:
     tags: ["v*"]
 
 jobs:
+  images:
+    uses: ./.github/workflows/container.yml
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -28,7 +31,7 @@ jobs:
           path: dist/
 
   publish:
-    needs: build
+    needs: [build, images]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -44,3 +47,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+
+  container:
+    needs: [images, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency: ghcr-release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: image-*
+      - name: Publish the tested images to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            docker load -i "image-$arch/image.tar"
+            docker tag "deepfetch:$arch" "$IMAGE:$version-$arch"
+            docker push "$IMAGE:$version-$arch"
+          done
+          tags=(-t "$IMAGE:$version")
+          stable=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr)
+          minor=${version%.*}
+          if [[ "$(head -1 <<< "$stable")" == "v$version" ]]; then
+            tags+=(-t "$IMAGE:latest")
+          fi
+          if [[ "$(awk -F. -v m="v$minor" '$1 "." $2 == m {print; exit}' <<< "$stable")" == "v$version" ]]; then
+            tags+=(-t "$IMAGE:$minor")
+          fi
+          docker buildx imagetools create "${tags[@]}" "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

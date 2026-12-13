@@ -549,6 +549,54 @@ Releases follow semantic versioning. From 1.0, a minor release adds and a major 
 - A worker reads every pointer an equal or older deepfetch made. Upgrade workers before the scanners that send them pointers.
 - Manifests are versioned in their first line. This release writes version 3 and reads 1 to 3.
 
+## Container image
+
+The Linux image includes the CLI, Python library and all eight extras on AMD64 and ARM64. It uses a non-root account. Run `deepfetch doctor` on a Python install or `docker run --rm "$image" doctor` in Docker. The command checks the current environment offline. A Python fallback works without native acceleration. Use `doctor --strict` to exit with status 1 if any optional check fails.
+
+Build locally until the first container release. In the repository root, run:
+
+```sh
+docker build -t deepfetch:dev .
+image=deepfetch:dev
+```
+
+After publication, use `image=ghcr.io/ratstallion/deepfetch:1.9` for the newest 1.9 patch. Use a full version such as `1.9.0` for a specific release or `latest` for the newest stable version.
+
+### Local files in PowerShell
+
+Place `input.zip` in the current directory. The CLI uses the same address syntax for both storage types. With `--local /data`, `s3://./input.zip` identifies the mounted file. No network access is needed.
+
+```powershell
+$image = "deepfetch:dev"
+$reader = @("run", "--rm", "--network", "none", "-v", "${PWD}:/data", $image, "--local", "/data")
+$rows = docker @reader ls s3://./input.zip
+$rows
+$pointer = (@($rows)[0] -split "\t")[3]
+docker @reader fetch $pointer -o /data/first.bin
+```
+
+This example selects the first row and overwrites `first.bin`. For evidence, mount the input directory read-only with `:ro` and mount a separate writable output directory. On Linux, add `--user "$(id -u):$(id -g)"` before the image name to write as the current user.
+
+### S3 in Bash
+
+Pass AWS settings at runtime. Keep the environment file outside the repository. Use the fourth tab-separated field of the chosen row as the pointer.
+
+```sh
+docker run --rm --env-file "$HOME/deepfetch.env" "$image" ls s3://evidence/acquisition.E01
+docker run --rm --env-file "$HOME/deepfetch.env" --user "$(id -u):$(id -g)" \
+  -v "$PWD:/out" "$image" fetch "$pointer" -o /out/result.bin
+```
+
+### Python workers
+
+Import Deepfetch in a long-lived worker to reuse connections. A derived image can replace the CLI entry point.
+
+```dockerfile
+FROM ghcr.io/ratstallion/deepfetch:1.9.0
+COPY worker.py /app/worker.py
+ENTRYPOINT ["python", "/app/worker.py"]
+```
+
 ## Nested EWF images
 
 Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, use `nested=False` and defer explicit expansion of those images. Only the outer image can reuse a saved layout. See [formats](formats.md) for limits.

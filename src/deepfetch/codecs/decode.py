@@ -469,6 +469,11 @@ def resolve_decoder(
     return factory
 
 
+def extra_probes() -> dict[str, Callable[[], object]]:
+    """One import check per optional codec, including both Zstandard method IDs."""
+    return dict(_EXTRAS.values())
+
+
 def require_extra(method: int) -> None:
     """Raise UnsupportedCompressionMethod naming the extra when `method` needs an
     optional package that does not import."""

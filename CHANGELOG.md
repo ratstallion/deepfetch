@@ -7,6 +7,8 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, use `nested=False` and defer explicit expansion of those images.
 
 ### Added
+- Run `deepfetch doctor` to check optional codecs and native acceleration offline.
+- Build a Linux container with all optional decoders for AMD64 and ARM64. Stable releases publish it to GitHub Container Registry.
 - Workers can fetch files inside a complete single-segment EWF image in a seekable member of known length.
 - `manifest(pointer)` lists a nested archive in a fresh worker. Recursive listings mark expanded files with `is_container`.
 - `write_many(pointers, open_file)` groups reads and writes one binary destination at a time.

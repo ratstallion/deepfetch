@@ -2,7 +2,9 @@
 
 List files inside archives and disk images, then read selected files by pointer. A worker can reuse a pointer without scanning the source again. Deepfetch supports local files, S3 and S3-compatible storage.
 
-Python 3.11 or later is required. Install the core package for ordinary ZIP and tar files.
+For the CLI and all optional decoders without installing Python, see the [container guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#container-image). Build locally with `docker build -t deepfetch:dev .` and check with `docker run --rm deepfetch:dev doctor`.
+
+For a Python installation, Python 3.11 or later is required. Install the core package for ordinary ZIP and tar files.
 
 ```sh
 python -m pip install deepfetch

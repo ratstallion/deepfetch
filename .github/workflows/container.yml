@@ -1,0 +1,30 @@
+name: container
+on:
+  workflow_call:
+
+jobs:
+  image:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and verify the image
+        env:
+          IMAGE: deepfetch:${{ matrix.arch }}
+        run: |
+          docker build -t "$IMAGE" .
+          bash .github/test-image.sh "$IMAGE"
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save -o image.tar deepfetch:${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: image-${{ matrix.arch }}
+          path: image.tar
+          retention-days: 7

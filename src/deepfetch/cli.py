@@ -65,6 +65,10 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="deepfetch", description=__doc__.splitlines()[0], parents=[_common("key_first")])
     sub = p.add_subparsers(required=True, metavar="command")
 
+    doctor = sub.add_parser("doctor", help="check optional codecs and native acceleration offline")
+    doctor.add_argument("--strict", action="store_true", help="fail if any optional decoder is unavailable")
+    doctor.set_defaults(run=_doctor)
+
     m = sub.add_parser("manifest", parents=[common], help="write the Manifest of s3://bucket/key or of a Member's pointer, "
                        "or 'manifest pointers PATH'")
     m.add_argument("target", help="s3://bucket/key, a dfp1. pointer to a Member that is an Archive, or the word 'pointers'")
@@ -106,6 +110,33 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("target", help="s3://bucket/prefix to write a test object under")
     c.set_defaults(run=_check_store)
     return p
+
+
+def _doctor(args) -> int:
+    import platform
+
+    from . import __version__
+    from .codecs import decode, native
+
+    print(f"deepfetch {__version__} | Python {platform.python_version()} | {platform.system()} {platform.machine()}")
+    checks = decode.extra_probes()
+    checks.update(ntfs=native.fwnt, lzfse=native.has_lzfse)
+    missing = []
+    for extra, probe in sorted(checks.items()):
+        try:
+            available = bool(probe())
+        except (ImportError, OSError, AttributeError) as exc:
+            available = False
+            print(f"{extra}: {exc}", file=sys.stderr)
+        if not available:
+            missing.append(extra)
+        fallback = "Python fallback" if extra in ("ntfs", "lzfse") else "unavailable"
+        print(f"{extra}: {'available' if available else fallback}")
+    if missing:
+        print("Check optional dependencies: " + ", ".join(missing))
+        if "ntfs" in missing or "lzfse" in missing:
+            print("A Python fallback works without native acceleration.")
+    return int(args.strict and bool(missing))
 
 
 def _client(args) -> Client:

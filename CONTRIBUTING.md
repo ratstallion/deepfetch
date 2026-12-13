@@ -43,3 +43,9 @@ Tests compare against a reference where one exists: the Sleuth Kit, libewf, `qem
 ## Style
 
 Plain sentences in docs and comments, no em dashes, sentence case headings. A short comment above a function or class says what it does and how it is used.
+
+## Container releases
+
+CI builds the Dockerfile on native AMD64 and ARM64 runners. Each image must pass `doctor --strict` and a local ZIP round trip. For stable tags, the release workflow publishes the tested images after PyPI and GitHub release publication. It updates the minor and latest tags only for the most recent stable release in each series.
+
+On first publication, check that the GHCR package is public and allows the repository to publish. Verify an anonymous pull of the full version and run `docker buildx imagetools inspect ghcr.io/ratstallion/deepfetch:VERSION` to confirm both platforms.
