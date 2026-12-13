@@ -86,6 +86,26 @@ checksum = digest.hexdigest()
 
 Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. It can keep eight independent jobs active, each of which may contain several nearby ZIP files. Budget memory for those whole files or use `stream` instead.
 
+### Stream several files
+
+Use `stream_many` when you want chunks for every file, regardless of size. Pass a finite iterable of pointers or encoded strings. Each result contains the original pointer and a chunk iterator. Finish that iterator before asking for the next result. Advancing closes the previous iterator, even if you skipped its bytes.
+
+```python
+import hashlib
+from contextlib import aclosing
+
+async with aclosing(client.stream_many(pointers)) as files:
+    async for pointer, chunks in files:
+        digest = hashlib.sha256()
+        async for chunk in chunks:
+            digest.update(chunk)
+        print(pointer, digest.hexdigest())
+```
+
+With `SyncClient`, use `contextlib.closing` and ordinary loops. Empty files produce no chunks. Accept a result only after the inner loop finishes successfully. If it raises, discard any partial output. Invalid pointer strings can fail during planning. Storage failures can also raise in the outer loop. Close the outer iterator on early exit to stop outstanding work.
+
+Small independent files can share ZIP reads. Independent files of unknown size or at least 16 MiB stream individually. Set `stream_at` in bytes to change this threshold. This does not cap process memory. Solid blocks still decode once and buffer whole member results. When a single large solid member must fit a tight memory budget, use `stream(pointer)` on its own. Results can arrive out of input order.
+
 ### Fetch nearby ZIP files together
 
 When you already have several pointers, pass them together in scan order. Nearby stored or Deflate Members of the same pinned ZIP can share a storage request. Each Member still gets its own header, size and CRC checks. Scattered files may see little change. You do not need to sort offsets or wait for more work.
@@ -100,7 +120,7 @@ async for pointer, result in client.fetch_many(pointers):
 
 Results can arrive out of order. Match each result by its pointer. A storage error raises and ends the call. For large sets, submit bounded batches. Keep all the pointers for a [solid block](#solid-archives) together.
 
-[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to collect the pointers and read all files, or `--async` to use the async client. It prints the Member key, byte count and SHA-256. In batch mode it groups small independent files and streams independent files of 16 MiB or more, or of unknown size. This cutoff is an example, not a library default. The example retains the pointer list and keeps solid blocks together. A large file in a solid batch still needs memory for the whole result.
+[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to collect the pointers and read all files, or `--async` to use the async client. It prints the Member key, byte count and SHA-256. Batch mode retains the pointer list and calls `stream_many`.
 
 ### Synchronous code and dramatiq
 

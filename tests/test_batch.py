@@ -183,7 +183,8 @@ async def test_zip_batch_reads_long_local_extra_and_checks_names():
         assert len(reader.gets()) == 2  # combined request and one tail GET
 
 
-async def test_close_after_one_zip_result_cancels_other_ranges():
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_close_after_one_zip_result_cancels_other_ranges(streaming):
     class WaitingReader(MemoryReader):
         wait = False
         active = 0
@@ -203,8 +204,13 @@ async def test_close_after_one_zip_result_cancels_other_ranges():
     async with Client(reader) as client:
         archive = await pointers(client, "a.zip")
         reader.wait = True
-        stream = client.fetch_many(archive.values())
-        assert await anext(stream) == (archive["0"], b"x")
+        if streaming:
+            stream = client.stream_many(archive.values())
+            given, chunks = await anext(stream)
+            assert given == archive["0"] and await anext(chunks) == b"x"
+        else:
+            stream = client.fetch_many(archive.values())
+            assert await anext(stream) == (archive["0"], b"x")
         assert reader.active == 1
         await stream.aclose()
         assert reader.active == 0
@@ -452,3 +458,74 @@ def test_cli_fetch_many(tmp_path, capsys):
     assert {f.name: f.read_bytes() for f in out.iterdir()} == {ptrs["m01"].key(): FILES["m01"],
                                                                ptrs["m07"].key(): FILES["m07"]}
     assert "dfp1.bad" in capsys.readouterr().err
+
+
+async def test_stream_many_mixes_independent_and_solid_members():
+    reader = MemoryReader()
+    files = {"a": b"a", "b": b"bbb", "empty": b"", "large": b"z" * (2 << 20)}
+    reader.put(zipfix.make(files.items(), compression=zipfile.ZIP_STORED))
+    gz = gzip.compress(tar_of(FILES), mtime=0)
+    reader.put(gz, key="t.tgz")
+    async with Client(reader) as client:
+        z = await pointers(client, "a.zip")
+        solid = await pointers(client, "t.tgz")
+        reader.calls.clear()
+        batch = [z["a"], *solid.values(), str(z["b"]), z["empty"], z["large"], str(z["b"])]
+        got = []
+        async for given, chunks in client.stream_many(iter(batch), stream_at=1 << 20):
+            pieces = [chunk async for chunk in chunks]
+            assert all(0 < len(piece) <= 1 << 20 for piece in pieces)
+            got.append((given, b"".join(pieces)))
+        expected = {**dict(zip(z.values(), files.values())), str(z["b"]): b"bbb",
+                    **{p: FILES[name] for name, p in solid.items()}}
+        assert collections.Counter(got) == collections.Counter((p, expected[p]) for p in batch)
+        assert stored_read(reader, "t.tgz") <= len(gz)
+        assert len([k for _, k, _, _ in reader.gets() if k == "a.zip"]) == 3
+
+
+@pytest.mark.parametrize("threshold", [1, 4096])
+async def test_stream_many_member_error_and_expired_iterator(threshold):
+    reader = MemoryReader()
+    reader.put(zipfix.make([("a", b"first"), ("b", b"second")], compression=zipfile.ZIP_STORED))
+    async with Client(reader) as client:
+        p = await pointers(client, "a.zip")
+        bad = with_layer(p["a"], crc32=p["a"].layers[0].crc32 ^ 1)
+        results = client.stream_many([p["a"], bad, p["b"]], stream_at=threshold)
+        _, skipped = await anext(results)
+        _, failed = await anext(results)
+        assert [chunk async for chunk in skipped] == []
+        with pytest.raises(CRCMismatch):
+            [chunk async for chunk in failed]
+        _, valid = await anext(results)
+        assert b"".join([chunk async for chunk in valid]) == b"second"
+        await results.aclose()
+
+
+def test_sync_stream_many_closes_the_previous_stream():
+    reader = MemoryReader()
+    reader.put(zipfix.make([("a", b"a" * (2 << 20)), ("b", b"b")], compression=zipfile.ZIP_STORED))
+    with SyncClient(reader) as client:
+        with client.scan("b", "a.zip") as scan:
+            a, b = [str(scan.pointer(r)) for r in scan]
+        results = client.stream_many([a, b], stream_at=4096)
+        given, first = next(results)
+        assert given == a and next(first).startswith(b"a")
+        given, second = next(results)
+        assert given == b and list(first) == [] and b"".join(second) == b"b"
+        results.close()
+        with pytest.raises(ValueError):
+            list(client.stream_many([], stream_at=0))
+
+
+async def test_stream_many_unknown_size_starts_only_when_read():
+    reader = MemoryReader()
+    payload = b"hello" * 1000
+    reader.put(gzip.compress(payload), key="a.gz")
+    async with Client(reader) as client:
+        pointer, = (await pointers(client, "a.gz")).values()
+        reader.calls.clear()
+        files = client.stream_many([pointer])
+        _, chunks = await anext(files)
+        assert not reader.gets()
+        assert b"".join([chunk async for chunk in chunks]) == payload
+        await files.aclose()

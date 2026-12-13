@@ -1,4 +1,4 @@
-"""Try a scan and a fresh worker locally.
+"""Scan locally, then read with a fresh worker.
 
 python examples/local_jobs.py /data src fs.zip
 python examples/local_jobs.py /data src fs.7z --batch
@@ -13,44 +13,8 @@ from contextlib import aclosing, closing
 import deepfetch
 
 
-# An example worker policy. Choose the cutoff for your memory budget.
-STREAM_AT = 16 << 20
-
-
-def jobs(files, batch):
-    """Queue a pointer for streaming or a list for a batch. Never split a solid block."""
-    if not batch:
-        yield str(files[0][0])
-        return
-    blocks = {}
-    nearby = []
-    for pointer, size in files:
-        block = pointer.block
-        if block is not None:
-            blocks.setdefault(block, []).append(str(pointer))
-        elif size is None or size >= STREAM_AT:
-            if nearby:
-                yield nearby
-                nearby = []
-            yield str(pointer)
-        else:
-            nearby.append(str(pointer))
-            if len(nearby) == 64:
-                yield nearby
-                nearby = []
-    if nearby:
-        yield nearby
-    yield from blocks.values()
-
-
 def show(pointer, size, digest):
     print(deepfetch.MemberPointer.decode(pointer).key(), size, digest.hexdigest())
-
-
-def show_result(pointer, result):
-    if isinstance(result, deepfetch.DeepfetchError):
-        raise result
-    show(pointer, len(result), hashlib.sha256(result))
 
 
 def run(args):
@@ -59,27 +23,23 @@ def run(args):
         with closing(scanner.walk(args.bucket, args.key, nested=False)) as records:
             for _, record, pointer in records:
                 if record.kind == "file":
-                    files.append((pointer, record.size))
+                    files.append(str(pointer))
                     if not args.batch:
                         break
         if not files:
             raise SystemExit("No files found")
-        layout = scanner.layout(files[0][0])
+        layout = scanner.layout(files[0])
 
     with deepfetch.SyncClient(deepfetch.LocalReader(args.root)) as worker:
         if layout is not None:
             worker.add_layout(layout)
-        for job in jobs(files, args.batch):
-            if isinstance(job, str):
+        with closing(worker.stream_many(files)) as results:
+            for pointer, chunks in results:
                 size, digest = 0, hashlib.sha256()
-                with closing(worker.stream(job)) as chunks:
-                    for chunk in chunks:
-                        digest.update(chunk)
-                        size += len(chunk)
-                show(job, size, digest)
-            else:
-                for pointer, result in worker.fetch_many(job):
-                    show_result(pointer, result)
+                for chunk in chunks:
+                    digest.update(chunk)
+                    size += len(chunk)
+                show(pointer, size, digest)
 
 
 async def run_async(args):
@@ -88,27 +48,23 @@ async def run_async(args):
         async with aclosing(scanner.walk(args.bucket, args.key, nested=False)) as records:
             async for _, record, pointer in records:
                 if record.kind == "file":
-                    files.append((pointer, record.size))
+                    files.append(str(pointer))
                     if not args.batch:
                         break
         if not files:
             raise SystemExit("No files found")
-        layout = await scanner.layout(files[0][0])
+        layout = await scanner.layout(files[0])
 
     async with deepfetch.Client(deepfetch.LocalReader(args.root)) as worker:
         if layout is not None:
             worker.add_layout(layout)
-        for job in jobs(files, args.batch):
-            if isinstance(job, str):
+        async with aclosing(worker.stream_many(files)) as results:
+            async for pointer, chunks in results:
                 size, digest = 0, hashlib.sha256()
-                async with aclosing(worker.stream(job)) as chunks:
-                    async for chunk in chunks:
-                        digest.update(chunk)
-                        size += len(chunk)
-                show(job, size, digest)
-            else:
-                async for pointer, result in worker.fetch_many(job):
-                    show_result(pointer, result)
+                async for chunk in chunks:
+                    digest.update(chunk)
+                    size += len(chunk)
+                show(pointer, size, digest)
 
 
 if __name__ == "__main__":

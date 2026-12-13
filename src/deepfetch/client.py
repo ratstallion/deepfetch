@@ -914,6 +914,30 @@ class Client:
         finally:
             await aclose(chunks)
 
+    async def stream_many(self, pointers: Iterable[MemberPointer | str], *, stream_at: int = 16 << 20,
+                          discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+                          keys: Sequence[VolumeKey] = (),
+                          ) -> AsyncIterator[tuple[MemberPointer | str, AsyncIterator[bytes]]]:
+        """Yield (pointer, chunks) for one file at a time. Consume chunks to the end
+        before accepting a file. Advancing the outer iterator closes the previous
+        chunks. Member errors raise while reading chunks. Results may be reordered.
+
+        Independent files of unknown size or at least stream_at bytes use stream.
+        Smaller files and solid blocks use fetch_many. A solid file still buffers
+        its whole result. The threshold is not a limit on total memory."""
+        from .batch import async_chunks, stream_jobs
+
+        options = dict(discard_limit=discard_limit, password=password, keys=keys)
+        for job in stream_jobs(pointers, stream_at):
+            if isinstance(job, list):
+                async with contextlib.aclosing(self.fetch_many(job, **options)) as results:
+                    async for given, result in results:
+                        async with contextlib.aclosing(async_chunks(result)) as chunks:
+                            yield given, chunks
+            else:
+                async with contextlib.aclosing(self.stream(job, **options)) as chunks:
+                    yield job, chunks
+
     async def fetch_many(self, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None = DEFAULT,
                          password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
                          ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:

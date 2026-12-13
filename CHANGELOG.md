@@ -5,6 +5,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 ## Unreleased
 
 ### Added
+- Both clients offer `stream_many` to iterate file chunks while batching small reads and grouping solid blocks.
 - `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
 
 ### Changed

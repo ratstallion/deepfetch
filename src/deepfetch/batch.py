@@ -307,3 +307,45 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
         for task in running:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
+
+
+def stream_jobs(pointers, stream_at: int):
+    """Batch small independent reads and keep each solid block in one call."""
+    from .client import as_pointer
+
+    if stream_at <= 0:
+        raise ValueError("stream_at must be positive")
+    solid, small = [], []
+    for given in pointers:
+        pointer = as_pointer(given)
+        if pointer.block is not None:
+            solid.append(given)
+            continue
+        layer = pointer.layers[-1] if pointer.layers else None
+        size = layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
+        if size is None or size >= stream_at:
+            if small:
+                yield small
+                small = []
+            yield given
+        else:
+            small.append(given)
+            if len(small) == 64:
+                yield small
+                small = []
+    if small:
+        yield small
+    if solid:
+        yield solid
+
+
+def buffered_chunks(result):
+    if isinstance(result, DeepfetchError):
+        raise result
+    for start in range(0, len(result), 1 << 20):
+        yield result[start:start + (1 << 20)]
+
+
+async def async_chunks(result):
+    for chunk in buffered_chunks(result):
+        yield chunk

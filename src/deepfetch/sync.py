@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-from typing import AsyncIterator, BinaryIO, Coroutine, Iterator, Sequence, TypeVar
+from contextlib import closing
+from typing import AsyncIterator, BinaryIO, Coroutine, Iterable, Iterator, Sequence, TypeVar
 
 from .client import DEFAULT, Client, Scan
 from .errors import DeepfetchError
@@ -109,6 +110,23 @@ class SyncClient:
                password: str | bytes | None = None, keys=()) -> Iterator[bytes]:
         stream = self._client.stream(pointer, raw=raw, discard_limit=discard_limit, password=password, keys=keys)
         return self._iterate(stream, 1 << 30, PIECE_BATCH)
+
+    def stream_many(self, pointers: Iterable[MemberPointer | str], *, stream_at: int = 16 << 20,
+                    discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+                    keys=()) -> Iterator[tuple[MemberPointer | str, Iterator[bytes]]]:
+        """See Client.stream_many. Finish each chunk iterator before advancing."""
+        from .batch import buffered_chunks, stream_jobs
+
+        options = dict(discard_limit=discard_limit, password=password, keys=keys)
+        for job in stream_jobs(pointers, stream_at):
+            if isinstance(job, list):
+                with closing(self.fetch_many(job, **options)) as results:
+                    for given, result in results:
+                        with closing(buffered_chunks(result)) as chunks:
+                            yield given, chunks
+            else:
+                with closing(self.stream(job, **options)) as chunks:
+                    yield job, chunks
 
     def fetch_many(self, pointers, *, discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
                    keys=()) -> Iterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
