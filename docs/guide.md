@@ -100,7 +100,7 @@ async for pointer, result in client.fetch_many(pointers):
 
 Results can arrive out of order. Match each result by its pointer. A storage error raises and ends the call. For large sets, submit bounded batches. Keep all the pointers for a [solid block](#solid-archives) together.
 
-[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to collect the pointers and read all files, or `--async` to use the async client. It prints the Member key, byte count and SHA-256. Use small inputs for the example because it collects the full list in batch mode.
+[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to collect the pointers and read all files, or `--async` to use the async client. It prints the Member key, byte count and SHA-256. In batch mode it groups small independent files and streams independent files of 16 MiB or more, or of unknown size. This cutoff is an example, not a library default. The example retains the pointer list and keeps solid blocks together. A large file in a solid batch still needs memory for the whole result.
 
 ### Synchronous code and dramatiq
 
