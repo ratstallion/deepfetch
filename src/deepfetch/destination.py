@@ -50,8 +50,14 @@ async def write_chunks(output, chunks):
         task = asyncio.create_task(asyncio.to_thread(write_all, output, chunk))
         try:
             await asyncio.shield(task)
-        except asyncio.CancelledError:
-            await task
+        except asyncio.CancelledError as cancelled:
+            while not task.done():
+                try:
+                    await asyncio.wait((task,))
+                except asyncio.CancelledError:
+                    continue
+            if not task.cancelled() and (error := task.exception()) is not None:
+                raise cancelled from error
             raise
 
 

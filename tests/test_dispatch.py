@@ -173,3 +173,49 @@ async def test_queued_nested_pointers_keep_the_source_pin_and_duplicate_offsets(
             [e async for e in worker.manifest(parent.pointer)]
         with pytest.raises(ValueError, match="version"):
             [e async for e in worker.manifest(parent.pointer, version_id="other")]
+
+
+async def test_pointer_suffix_selection_uses_the_compressed_member_name():
+    import gzip
+
+    from test_batch import tar_of
+
+    reader = MemoryReader()
+    archive = gzip.compress(tar_of({"x": b"1"}))
+    reader.put(zipfix.make([("logs.tgz.gz", gzip.compress(archive))]), key="outer.bin")
+    async with Client(reader) as client:
+        parent, = [e async for e in client.manifest("b", "outer.bin")]
+    async with Client(reader) as worker:
+        entries = [e async for e in worker.manifest(parent.pointer, nested=".tgz")]
+        assert entries[-1].name == "x"
+        assert await worker.fetch(entries[-1].pointer) == b"1"
+
+
+async def test_repeated_cancellation_waits_for_the_writer():
+    import asyncio
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    class Writer:
+        def write(self, data):
+            started.set()
+            assert release.wait(5)
+            return len(data)
+
+    reader = MemoryReader()
+    reader.put(zipfix.make([("one", b"x")]))
+    async with Client(reader) as client:
+        entry, = [e async for e in client.manifest("b", "a.zip")]
+        task = asyncio.create_task(client.fetch(entry.pointer, into=Writer()))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            for _ in range(2):
+                task.cancel()
+                await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not task.done()
+        finally:
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task

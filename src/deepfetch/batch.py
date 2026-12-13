@@ -106,8 +106,12 @@ async def fetch_many(client: Client, batch: Batch, *, discard_limit: int | None,
                     continue
                 if isinstance(result, _Partial):
                     previous = given
-                    async with contextlib.aclosing(_member_chunks(result, items)) as chunks:
+                    failures = []
+                    async with contextlib.aclosing(_member_chunks(result, items, failures)) as chunks:
                         yield given, chunks
+                    if failures:
+                        # A caller can catch the chunk error, but the shared decode has ended.
+                        raise failures[0]
                 else:
                     yield given, result
 
@@ -121,18 +125,26 @@ class _Partial(NamedTuple):
     data: bytes
 
 
-async def _member_chunks(first, items):
+async def _member_chunks(first, items, failures):
     """A partial result is followed by more pieces and one checked final result."""
     for chunk in buffered_chunks(first.data):
         yield chunk
-    async for _, result in items:
+    while True:
+        try:
+            _, result = await anext(items)
+        except StopAsyncIteration:
+            error = RuntimeError("missing final member result")
+            failures.append(error)
+            raise error from None
+        except (Exception, asyncio.CancelledError) as exc:
+            failures.append(exc)
+            raise
         if not isinstance(result, _Partial):
             for chunk in buffered_chunks(result):
                 yield chunk
             return
         for chunk in buffered_chunks(result.data):
             yield chunk
-    raise RuntimeError("missing final member result")
 
 
 class _Want:

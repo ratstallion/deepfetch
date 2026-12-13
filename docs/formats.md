@@ -2,6 +2,8 @@
 
 What deepfetch reads in each format, and what it does not. deepfetch finds every format from its bytes, not its name. Formats nest: a zip in a 7z in an NTFS partition of an E01 reads like any other file. A nested E01, Ex01, L01 or Lx01 must fit in one seekable member of known length, such as a Stored ZIP member. A Deflate ZIP member does not support this access.
 
+A ZIP inside a stream of unknown decoded size, such as a bare gzip stream, cannot be scanned directly. Fetch the decoded ZIP to a file first and scan that file with a local reader.
+
 The [guide](guide.md) shows how to scan and fetch. When a read is not possible, the error says why; [Errors and retries](guide.md#errors-and-retries) says what to do about each.
 
 ## Archives

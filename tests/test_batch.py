@@ -638,3 +638,24 @@ def test_cli_fetch_many_keeps_prior_output_on_late_crc_failure(tmp_path, capsys)
     assert main(["--local", str(tmp_path), "fetch-many", str(queue), "-o", str(out)]) == 1
     assert "CRCMismatch" in capsys.readouterr().err
     assert {f.name: f.read_bytes() for f in out.iterdir()} == {bad.key(): b"previous", other.key(): b"ok"}
+
+
+async def test_caught_storage_failure_cannot_end_a_solid_batch_silently(monkeypatch):
+    import gzip
+    from deepfetch import batch
+
+    async def interrupted(client, wants, *args):
+        yield wants[0].given[0], batch._Partial(b"x")
+        raise OSError("storage interrupted")
+
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of({"one": b"first", "two": b"second"})), key="t.tgz")
+    async with Client(reader) as client:
+        p = await pointers(client, "t.tgz")
+        monkeypatch.setattr(batch, "_block", interrupted)
+        files = client.stream_many(p.values(), stream_at=1)
+        _, chunks = await anext(files)
+        with pytest.raises(OSError, match="storage interrupted"):
+            [piece async for piece in chunks]
+        with pytest.raises(OSError, match="storage interrupted"):
+            await anext(files)

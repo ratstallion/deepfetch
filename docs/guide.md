@@ -64,7 +64,7 @@ Here `bundle` is a writable Python `zipfile.ZipFile`. For a selection, `output_n
 
 Choose unique output names yourself. Paths in the source can repeat and need not be valid local paths. Publish a bundle only after all reads and the final close succeed. A failed write to an open stream can leave partial or unchecked bytes. Discard the unfinished bundle on failure.
 
-- Use `fetch(pointer)` for a consumer that requires bytes in memory. Use `into=` for a destination that accepts incremental writes, regardless of file size. The return value with `into=` is `None`.
+- Use `fetch(pointer)` for a consumer that requires bytes in memory. Use `into=` for a destination that accepts incremental writes, regardless of file size. The return value with `into=` is `None`. On POSIX, a path destination replaces the file with a private temporary file, normally mode `0600`. To share output with another account, set permissions after a successful fetch or supply a binary writer you control.
 - A path requires an existing parent directory and space for a temporary file. Deepfetch replaces the path only on success. An open binary writer stays open. Its synchronous `write` must return a byte count. The async client runs writes in a worker thread.
 - An entry's `name` is the final component of its display `path`. A bare compressed stream can have an empty path and a size of `None`.
 - By default, an archive within a file appears once as a file. Use `nested=True` or a tuple of suffixes to include both nested archives and their contents. This probes eligible files and can cost extra reads. See [nested discovery](#list-everything-at-every-depth) for the limits.

@@ -342,6 +342,17 @@ class Client:
                 async for record in scan:
                     pointer = scan.pointer(record)
                     name = record.path or (_decoded_name(base) if base else "")
+                    if not name and isinstance(pointer.layers[-1], (GzipLayer, StreamLayer)):
+                        # A queued pointer has no walk path. Rebuild the stream name from its parent.
+                        depth = 1
+                        for layer in reversed(pointer.layers[:-1]):
+                            if isinstance(layer, (GzipLayer, StreamLayer)):
+                                depth += 1
+                                continue
+                            name = getattr(layer, "name", "")
+                            for _ in range(depth):
+                                name = _decoded_name(name)
+                            break
                     path = f"{base}/{name}" if base and name else base or name
                     if not nested and record.kind != "container" and not pending:
                         yield path, record, pointer, False

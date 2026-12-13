@@ -54,7 +54,10 @@ jobs:
     permissions:
       contents: read
       packages: write
-    concurrency: ghcr-release
+    concurrency:
+      group: ghcr-release
+      # Retain pending versions when several stable tags arrive together.
+      queue: max
     steps:
       - uses: actions/download-artifact@v8
         with:
