@@ -424,9 +424,10 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
     files then read up to ALONE at a time. Path destinations are written as their
     reads run. Writers from a context manager are opened one at a time, so a single
     archive writer can take every file. A read slot hands a file in memory to a
-    write task and reads again, with up to HOLD bytes read and not yet written. A
-    large file that would wait for a busy writer is read into memory too, if it
-    fits, so large reads overlap. Each file's failure goes to `failed`."""
+    write task and reads again, with up to HOLD bytes read and not yet written.
+    Once a context manager has been written, large files up to HOLD are read into
+    memory too, so large reads overlap while the one writer works. Each file's
+    failure goes to `failed`."""
     options = dict(discard_limit=discard_limit, password=password, keys=keys)
     written = 0
     held = 0  # bytes read and not yet written
@@ -434,15 +435,17 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
     writes: set[asyncio.Task] = set()
     broken: list[BaseException] = []  # a write task's error that must end the call
     one_writer = asyncio.Lock()
+    serial = False  # open_file has returned a context manager: writes go one at a time
 
     async def write(given, result) -> None:
-        nonlocal written
+        nonlocal written, serial
         chunks = async_chunks(result) if isinstance(result, bytes) else result
         meta = given.meta if isinstance(given, File) else None
         try:
             async with one_writer:
                 target = open_file(given)
                 if not isinstance(target, (str, os.PathLike)):
+                    serial = True
                     with opened(target, meta) as output:
                         await write_chunks(output, chunks)
             if isinstance(target, (str, os.PathLike)):
@@ -483,7 +486,7 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
     async def deliver(given, result, size: int | None = None) -> None:
         """Called from a read slot. A file in memory is handed to a write task so
         the slot can read again; files waiting to be written hold up to HOLD bytes.
-        A large file streams in the slot, unless one writer is busy and it fits."""
+        A large file streams in the slot to a path, or when it is larger than HOLD."""
         nonlocal held
         if broken:
             raise broken[0]
@@ -492,10 +495,11 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
             return
         if not isinstance(result, bytes):
             # Only a context-manager writer holds the lock across awaits.
-            if size is None or not one_writer.locked() or held + size > HOLD:
+            if size is None or size > HOLD or not (serial or one_writer.locked()):
                 await write_now(given, result)
                 return
             async with room:
+                await room.wait_for(lambda: held + size <= HOLD)
                 held += size
             try:
                 data = b"".join([chunk async for chunk in result])
