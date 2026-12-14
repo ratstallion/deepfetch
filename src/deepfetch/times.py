@@ -90,3 +90,29 @@ def hfs_time(seconds: int) -> str | None:
     """An HFS+ catalog date: UTC seconds since 1904. None for 0, which HFS+ uses
     for a date never set."""
     return _iso(_HFS, seconds, 0, 0, "Z") if seconds else None
+
+
+def epoch_ns(text: str | None) -> int | None:
+    """Nanoseconds since 1970 UTC for a record time, to set a file's time on disk.
+    A time with no zone is read as UTC, and a date alone as its midnight. None for
+    None or text that is not a record time."""
+    if not text:
+        return None
+    body, zone = text, timedelta(0)
+    if body.endswith("Z"):
+        body = body[:-1]
+    elif len(body) > 6 and body[-6] in "+-" and body[-3] == ":":
+        try:
+            sign = 1 if body[-6] == "+" else -1
+            zone = sign * timedelta(hours=int(body[-5:-3]), minutes=int(body[-2:]))
+        except ValueError:
+            return None
+        body = body[:-6]
+    whole, _, frac = body.partition(".")
+    if not frac.isdigit() and frac:
+        return None
+    try:
+        seconds = (datetime.fromisoformat(whole) - zone - _UNIX) // timedelta(seconds=1)
+    except (ValueError, OverflowError):
+        return None
+    return seconds * 1_000_000_000 + int((frac + "000000000")[:9] or 0)

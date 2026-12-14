@@ -1,7 +1,7 @@
 """deepfetch: fetch single Members out of large Archives and disk Images in S3.
 
     async with deepfetch.Client() as client:
-        async for file in client.manifest("bucket", "dump.zip"):
+        async for file in client.files("bucket", "dump.zip"):
             print(file.path, file.pointer)
 
 See README.md and docs/spec/.
@@ -63,8 +63,8 @@ from .models import (
     L01Layer,
     L01Record,
     Layer,
+    File,
     ManifestHeader,
-    ManifestEntry,
     MemberPointer,
     NtfsLayer,
     NtfsRecord,
@@ -127,6 +127,7 @@ __all__ = [
     "ExtRecord",
     "FatLayer",
     "FatRecord",
+    "File",
     "FileMeta",
     "GzipLayer",
     "GzipRecord",
@@ -143,7 +144,6 @@ __all__ = [
     "LocalReader",
     "ManifestHeader",
     "MemberMismatch",
-    "ManifestEntry",
     "MemberPointer",
     "NotAnArchive",
     "NtfsLayer",

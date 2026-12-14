@@ -15,8 +15,9 @@ from typing import overload, AsyncIterator, BinaryIO, Coroutine, Iterable, Itera
 
 from .client import DEFAULT, Client, Scan
 from .errors import DeepfetchError
-from .destination import Destination, OpenFile, batch_output, destination, write_all
-from .models import ManifestEntry, MemberPointer, Record
+from .destination import Destination, OpenFile, destination, write_all
+from .images.bde import VolumeKey
+from .models import File, MemberPointer, Record
 
 T = TypeVar("T")
 RECORD_BATCH = 1000  # records pulled per hop to the loop thread
@@ -86,22 +87,41 @@ class SyncClient:
     def client(self) -> Client:
         return self._client
 
-    def scan(self, bucket: str, key: str | Sequence[str], **kwargs) -> SyncScan:
-        return SyncScan(self, self._run(self._client.scan(bucket, key, **kwargs)))
+    def scan(self, bucket: str, key: str | Sequence[str], *, version_id: str | None = None,
+             chunk_size: int = 8 << 20, concurrency: int = 4, checkpoints: str | None = None,
+             password: str | bytes | None = None, keys: Sequence[VolumeKey] = (), deleted: bool = False,
+             snapshots: bool = False) -> SyncScan:
+        """See Client.scan."""
+        return SyncScan(self, self._run(self._client.scan(
+            bucket, key, version_id=version_id, chunk_size=chunk_size, concurrency=concurrency,
+            checkpoints=checkpoints, password=password, keys=keys, deleted=deleted, snapshots=snapshots)))
 
-    def scan_member(self, pointer: MemberPointer | str, **kwargs) -> SyncScan:
-        return SyncScan(self, self._run(self._client.scan_member(pointer, **kwargs)))
+    def scan_member(self, pointer: File | MemberPointer | str, *, chunk_size: int = 8 << 20, concurrency: int = 4,
+                    checkpoints: str | None = None, password: str | bytes | None = None,
+                    keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False) -> SyncScan:
+        """See Client.scan_member."""
+        return SyncScan(self, self._run(self._client.scan_member(
+            pointer, chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints, password=password,
+            keys=keys, deleted=deleted, snapshots=snapshots)))
 
-    def manifest(self, bucket: str | MemberPointer, key: str | Sequence[str] | None = None, *,
-                 nested: bool | str | tuple[str, ...] = False,
-                 skipped: list[tuple[str, DeepfetchError]] | None = None, **options) -> Iterator[ManifestEntry]:
-        """See Client.manifest."""
-        entries = self._client.manifest(bucket, key, nested=nested, skipped=skipped, **options)
-        return self._iterate(entries, RECORD_BATCH)
+    def files(self, bucket: str | File | MemberPointer, key: str | Sequence[str] | None = None, *,
+              nested: bool | str | tuple[str, ...] = False, concurrency: int = 16, version_id: str | None = None,
+              password: str | bytes | None = None, keys: Sequence[VolumeKey] = (), deleted: bool = False,
+              snapshots: bool = False, skipped: list[tuple[str, DeepfetchError]] | None = None) -> Iterator[File]:
+        """See Client.files."""
+        return self._iterate(self._client.files(
+            bucket, key, nested=nested, concurrency=concurrency, version_id=version_id, password=password,
+            keys=keys, deleted=deleted, snapshots=snapshots, skipped=skipped), RECORD_BATCH)
 
-    def walk(self, bucket: str, key: str | Sequence[str], **kwargs) -> Iterator[tuple[str, Record, MemberPointer]]:
+    def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool | str | tuple[str, ...] = True,
+             concurrency: int = 16, version_id: str | None = None, password: str | bytes | None = None,
+             keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False,
+             skipped: list[tuple[str, DeepfetchError]] | None = None,
+             ) -> Iterator[tuple[str, Record, MemberPointer]]:
         """See Client.walk."""
-        return self._iterate(self._client.walk(bucket, key, **kwargs), RECORD_BATCH)
+        return self._iterate(self._client.walk(
+            bucket, key, nested=nested, concurrency=concurrency, version_id=version_id, password=password,
+            keys=keys, deleted=deleted, snapshots=snapshots, skipped=skipped), RECORD_BATCH)
 
     def write_manifest(self, scan: SyncScan, out: str | BinaryIO, *, gzip: bool = False) -> int:
         return self._run(self._client.write_manifest(scan._scan, out, gzip=gzip))
@@ -110,77 +130,53 @@ class SyncClient:
         return SyncScan(self, self._run(self._client.read_manifest(source)))
 
     @overload
-    def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
-              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=(),
-              into: None = None) -> bytes: ...
+    def fetch(self, pointer: File | MemberPointer | str, *, first: int | None = None, raw: bool = False,
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+              keys: Sequence[VolumeKey] = (), into: None = None) -> bytes: ...
 
     @overload
-    def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
-              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=(),
-              into: Destination) -> None: ...
+    def fetch(self, pointer: File | MemberPointer | str, *, first: int | None = None, raw: bool = False,
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+              keys: Sequence[VolumeKey] = (), into: Destination) -> None: ...
 
-    def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
-              discard_limit: int | None = DEFAULT, password: str | bytes | None = None, keys=(),
-              into: Destination | None = None) -> bytes | None:
-        """Return bytes or write to a path or open binary stream on the calling thread."""
+    def fetch(self, pointer: File | MemberPointer | str, *, first: int | None = None, raw: bool = False,
+              discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+              keys: Sequence[VolumeKey] = (), into: Destination | None = None) -> bytes | None:
+        """See Client.fetch. With `into`, the file is written on the calling thread."""
         if into is not None:
             if first is not None:
                 raise ValueError("into requires a complete read")
             chunks = self.stream(pointer, raw=raw, discard_limit=discard_limit, password=password, keys=keys)
-            with destination(into) as output, closing(chunks):
+            meta = pointer.meta if isinstance(pointer, File) else None
+            with destination(into, meta) as output, closing(chunks):
                 for chunk in chunks:
                     write_all(output, chunk)
             return None
         return self._run(self._client.fetch(pointer, first=first, raw=raw, discard_limit=discard_limit,
                                             password=password, keys=keys))
 
-    def write_many(self, pointers: Iterable[MemberPointer | str], open_file: OpenFile, **options) -> int:
-        """See Client.write_many. Open and write each destination on the calling thread."""
-        count = 0
-        with closing(self.stream_many(pointers, **options)) as files:
-            for given, chunks in files:
-                with batch_output(open_file(given)) as output:
-                    for chunk in chunks:
-                        write_all(output, chunk)
-                count += 1
-        return count
+    def write_many(self, pointers: Iterable[File | MemberPointer | str], open_file: OpenFile, *,
+                   discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+                   keys: Sequence[VolumeKey] = (),
+                   failed: list[tuple[File | MemberPointer | str, DeepfetchError]] | None = None) -> int:
+        """See Client.write_many. `open_file` runs on the client's event loop thread."""
+        return self._run(self._client.write_many(pointers, open_file, discard_limit=discard_limit,
+                                                 password=password, keys=keys, failed=failed))
 
-    def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
-               password: str | bytes | None = None, keys=()) -> Iterator[bytes]:
+    def stream(self, pointer: File | MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
+               password: str | bytes | None = None, keys: Sequence[VolumeKey] = ()) -> Iterator[bytes]:
+        """See Client.stream."""
         stream = self._client.stream(pointer, raw=raw, discard_limit=discard_limit, password=password, keys=keys)
         return self._iterate(stream, 1 << 30, PIECE_BATCH)
 
-    def stream_many(self, pointers: Iterable[MemberPointer | str], *, stream_at: int = 16 << 20,
-                    discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
-                    keys=()) -> Iterator[tuple[MemberPointer | str, Iterator[bytes]]]:
-        """See Client.stream_many. Finish each chunk iterator before advancing."""
-        from .batch import Batch, buffered_chunks, fetch_many, plan
-
-        options = self._client._batch_options(discard_limit, password, keys)
-        if stream_at is None:
-            raise ValueError("stream_at must be positive")
-        for job in plan(pointers, stream_at):
-            if isinstance(job, Batch):
-                items = fetch_many(self._client, job, stream_at=stream_at, **options)
-                with closing(self._iterate(items, 1)) as results:
-                    for given, result in results:
-                        if isinstance(result, (bytes, DeepfetchError)):
-                            stream = buffered_chunks(result)
-                        else:
-                            stream = self._iterate(result, 1 << 30, PIECE_BATCH)
-                        with closing(stream) as chunks:
-                            yield given, chunks
-            else:
-                given, pointer = job
-                with closing(self.stream(pointer, **options)) as chunks:
-                    yield given, chunks
-
-    def fetch_many(self, pointers, *, discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
-                   keys=()) -> Iterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
+    def fetch_many(self, pointers: Iterable[File | MemberPointer | str], *, discard_limit: int | None = DEFAULT,
+                   password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
+                   ) -> Iterator[tuple[File | MemberPointer | str, bytes | DeepfetchError]]:
+        """See Client.fetch_many."""
         return self._iterate(self._client.fetch_many(pointers, discard_limit=discard_limit, password=password,
                                                      keys=keys), 1)
 
-    def layout(self, pointer: MemberPointer | str) -> bytes | None:
+    def layout(self, pointer: File | MemberPointer | str) -> bytes | None:
         return self._run(self._client.layout(pointer))
 
     def add_layout(self, layout: bytes) -> None:

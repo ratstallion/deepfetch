@@ -62,7 +62,7 @@ async def test_every_file_of_an_e01_holding_a_filesystem_matches_the_mount(name,
             # The mount listed no named streams (ads.txt:secret); test_ntfs.py reads those.
             if record.kind == "file" and path == prefix + record.path and ":" not in record.path:
                 files[record.path] = str(pointer)
-        manifest = {e.path: e.pointer async for e in client.manifest("b", f"{name}.E01")}
+        manifest = {e.path: e.pointer async for e in client.files("b", f"{name}.E01")}
         assert {p: manifest[prefix + p] for p in files} == files
         scan = await client.scan("b", f"{name}.E01")
         assert scan.header.image.md5 == META["md5"][name]
@@ -81,10 +81,10 @@ async def test_nested_e01_fetches_in_a_fresh_client_and_rejects_an_incomplete_se
     reader = MemoryReader()
     reader.put(zipfix.make([("full.E01", segment("fat.E01")), ("partial.E01", segment("disk.E01"))]))
     async with Client(reader) as ingest:
-        full, partial = [entry async for entry in ingest.manifest("b", "a.zip")]
-        files = [entry async for entry in ingest.manifest(full.pointer)]
+        full, partial = [entry async for entry in ingest.files("b", "a.zip")]
+        files = [entry async for entry in ingest.files(full.pointer)]
         with pytest.raises(InvalidArchive):
-            [entry async for entry in ingest.manifest(partial.pointer)]
+            [entry async for entry in ingest.files(partial.pointer)]
     expected = truth("fat")
     assert {e.path for e in files} == set(expected)
     async with Client(reader) as worker:
@@ -100,6 +100,6 @@ async def test_deflated_image_needs_a_seekable_member():
     reader = MemoryReader()
     reader.put(zipfix.make([("disk.E01", segment("fat.E01"))], compression=zipfile.ZIP_DEFLATED))
     async with Client(reader) as client:
-        image, = [e async for e in client.manifest("b", "a.zip")]
+        image, = [e async for e in client.files("b", "a.zip")]
         with pytest.raises(InvalidArchive, match="seekable"):
-            [e async for e in client.manifest(image.pointer)]
+            [e async for e in client.files(image.pointer)]

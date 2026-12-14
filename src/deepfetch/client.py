@@ -23,7 +23,7 @@ import msgspec
 from . import __version__
 from . import manifest as _manifest
 from .codecs.decode import OUTPUT_WINDOW, CheckedDecoder, Decoder, DecoderFactory
-from .destination import Destination, OpenFile, batch_output, destination, write_chunks
+from .destination import Destination, OpenFile, destination, write_chunks
 from .errors import DeepfetchError, InvalidArchive, InvalidPointer, NotAnArchive, ObjectChanged
 from .archives.gzip import MAGIC as GZIP_MAGIC
 from .archives.gzip import gzip_record
@@ -33,7 +33,7 @@ from .models import (
     ApfsLayer,
     ApfsVolumeLayer,
     MANIFEST_FORMAT_VERSION,
-    ManifestEntry,
+    File,
     BdeLayer,
     DmgLayer,
     DmgRecord,
@@ -228,22 +228,41 @@ class Client:
                                 snapshots=snapshots)
         return await _only_snapshots(scan, snapshots)
 
-    async def manifest(self, bucket: str | MemberPointer, key: str | Sequence[str] | None = None, *,
-                       nested: bool | str | tuple[str, ...] = False,
-                       skipped: list[tuple[str, DeepfetchError]] | None = None,
-                       **options) -> AsyncIterator[ManifestEntry]:
-        """Yield files across partitions. Nested archives stay files unless nested is set.
-        Pass a queued pointer alone to list its contents with relative paths.
-        Unreadable containers raise at completion unless the caller supplies a skipped list.
-        """
+    async def files(self, bucket: str | File | MemberPointer, key: str | Sequence[str] | None = None, *,
+                    nested: bool | str | tuple[str, ...] = False, concurrency: int = 16,
+                    version_id: str | None = None, password: str | bytes | None = None,
+                    keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False,
+                    skipped: list[tuple[str, DeepfetchError]] | None = None) -> AsyncIterator[File]:
+        """Every file of an object, across its partitions and volumes, as a File
+        ready to queue: path, size, pointer string, metadata. Pass a bucket and a
+        key (or the keys of a split archive's parts), or pass one File, pointer
+        string or MemberPointer alone to list the files inside it, with paths
+        relative to it.
+
+        `nested` is as for `walk`, except that it defaults to False: an archive inside
+        the object is listed as a file, and a worker that fetches it can list it in
+        turn. `concurrency`, `version_id`, `password`, `keys`, `deleted` and
+        `snapshots` are as for `walk`. A container that cannot be entered raises
+        once the listing ends, unless the caller passes a list as `skipped` to
+        collect (path, error) pairs. A file that is not an archive raises
+        NotAnArchive when listed alone."""
+        if key is None:
+            if not isinstance(bucket, (File, MemberPointer)) and not (
+                    isinstance(bucket, str) and bucket.startswith("dfp1.")):
+                raise TypeError("files() takes a bucket and a key, or one pointer (a File, a dfp1. string or a "
+                                f"MemberPointer), not {bucket!r} alone")
+            bucket = as_pointer(bucket)
         errors = [] if skipped is None else skipped
-        async with contextlib.aclosing(self._discover(bucket, key, nested=nested, skipped=errors, **options)) as records:
+        records = self._discover(bucket, key, nested=nested, concurrency=concurrency, version_id=version_id,
+                                 password=password, keys=keys, deleted=deleted, snapshots=snapshots, skipped=errors)
+        async with contextlib.aclosing(records):
             async for path, record, pointer, expanded in records:
                 if record.kind == "file":
-                    yield ManifestEntry(path, record.size, str(pointer), expanded)
+                    meta = record.meta() if hasattr(record, "meta") else {}
+                    yield File(path, record.size, str(pointer), expanded, meta)
         if skipped is None and errors:
             path, error = errors[0]
-            error.add_note(f"Manifest incomplete at {path!r} ({len(errors)} skipped)")
+            error.add_note(f"Listing incomplete at {path!r} ({len(errors)} skipped)")
             raise error
 
     async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool | str | tuple[str, ...] = True,
@@ -915,16 +934,16 @@ class Client:
     # Fetch
 
     @overload
-    async def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
+    async def fetch(self, pointer: File | MemberPointer | str, *, first: int | None = None, raw: bool = False,
                     discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
                     keys: Sequence[VolumeKey] = (), into: None = None) -> bytes: ...
 
     @overload
-    async def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
+    async def fetch(self, pointer: File | MemberPointer | str, *, first: int | None = None, raw: bool = False,
                     discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
                     keys: Sequence[VolumeKey] = (), into: Destination) -> None: ...
 
-    async def fetch(self, pointer: MemberPointer | str, *, first: int | None = None, raw: bool = False,
+    async def fetch(self, pointer: File | MemberPointer | str, *, first: int | None = None, raw: bool = False,
                     discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
                     keys: Sequence[VolumeKey] = (), into: Destination | None = None) -> bytes | None:
         """The Member's bytes, decoded and checked. `first=N` returns only the first N
@@ -935,8 +954,10 @@ class Client:
         decrypts every encrypted zip Layer on the pointer's path. Raw fetch of an
         encrypted Member returns its encrypted stored bytes without it. `keys`
         unlocks every BitLocker Layer on the path, as for scan.
-        With into, write a full read to a path or an open binary writer instead
-        of returning bytes. Discard a caller-owned stream on any failure."""
+        With `into`, write the whole file to a path or an open binary writer instead
+        of returning bytes. A path is replaced only after every check passes (see
+        `destination`), and a File's `mtime` and `atime` are set on it. Discard a
+        caller-owned writer on any failure."""
         chunks = self._read(pointer, first, raw, discard_limit, password, keys)
         if into is None:
             # Keep a single chunk as is. For large members, release consumed
@@ -951,20 +972,42 @@ class Client:
             return bytes(first_chunk) if output is None else output.getvalue()
         if first is not None:
             raise ValueError("into requires a complete read")
-        with destination(into) as output:
+        with destination(into, pointer.meta if isinstance(pointer, File) else None) as output:
             async with contextlib.aclosing(chunks):
                 await write_chunks(output, chunks)
         return None
 
-    async def write_many(self, pointers: Iterable[MemberPointer | str], open_file: OpenFile, **options) -> int:
-        """Write grouped reads to one binary context manager per pointer. Stop on error."""
-        count = 0
-        async with contextlib.aclosing(self.stream_many(pointers, **options)) as files:
-            async for given, chunks in files:
-                with batch_output(open_file(given)) as output:
-                    await write_chunks(output, chunks)
-                count += 1
-        return count
+    async def write_many(self, pointers: Iterable[File | MemberPointer | str], open_file: OpenFile, *,
+                         discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
+                         keys: Sequence[VolumeKey] = (),
+                         failed: list[tuple[File | MemberPointer | str, DeepfetchError]] | None = None) -> int:
+        """Fetch many files and write each where `open_file(pointer)` says: a path,
+        replaced only after the file's checks pass and given a File's `mtime` and
+        `atime`, or a context manager that yields a binary writer. Returns the number
+        of files written.
+
+        Reads overlap as in `fetch_many`: nearby zip Members of one archive share a
+        range in any input order, each solid block decodes once, and up to eight
+        reads run at a time. One destination is open at a time, so every file can
+        go into one archive writer. Files of 16 MiB or more stream to their
+        destination instead of being held in memory. Files are written as their
+        reads finish, not in input order.
+
+        A file whose own read or checks fail is not written, and the rest go on. With
+        a list as `failed`, each such (pointer, error) is appended to it. Without
+        one, the first error raises after every other file is written. A storage
+        error (ObjectChanged, ShortRead, the reader's own) raises at once.
+        `discard_limit`, `password` and `keys` are as for `fetch_many`."""
+        from .batch import write_many
+
+        errors = [] if failed is None else failed
+        written = await write_many(self, pointers, open_file, errors,
+                                   **self._batch_options(discard_limit, password, keys))
+        if failed is None and errors:
+            given, error = errors[0]
+            error.add_note(f"{len(errors)} files not written, the first {given}")
+            raise error
+        return written
 
     def stream(self, pointer: MemberPointer | str, *, raw: bool = False, discard_limit: int | None = DEFAULT,
                password: str | bytes | None = None, keys: Sequence[VolumeKey] = ()) -> AsyncIterator[bytes]:
@@ -998,37 +1041,8 @@ class Client:
         finally:
             await aclose(chunks)
 
-    async def stream_many(self, pointers: Iterable[MemberPointer | str], *, stream_at: int = 16 << 20,
-                          discard_limit: int | None = DEFAULT, password: str | bytes | None = None,
-                          keys: Sequence[VolumeKey] = (),
-                          ) -> AsyncIterator[tuple[MemberPointer | str, AsyncIterator[bytes]]]:
-        """Yield (pointer, chunks) for one file at a time. Consume chunks to the end
-        before accepting a file. Advancing the outer iterator closes the previous
-        chunks. Member errors raise while reading chunks. Results may be reordered.
-
-        Independent files of unknown size or at least stream_at bytes use stream.
-        Small files batch together. Large solid members stream unless repeated
-        or overlapping. The threshold is not a limit on total memory."""
-        from .batch import Batch, async_chunks, fetch_many, plan
-
-        options = self._batch_options(discard_limit, password, keys)
-        if stream_at is None:
-            raise ValueError("stream_at must be positive")
-        for job in plan(pointers, stream_at):
-            if isinstance(job, Batch):
-                async with contextlib.aclosing(fetch_many(self, job, stream_at=stream_at, **options)) as results:
-                    async for given, result in results:
-                        if isinstance(result, (bytes, DeepfetchError)):
-                            async with contextlib.aclosing(async_chunks(result)) as chunks:
-                                yield given, chunks
-                        else:
-                            yield given, result
-            else:
-                given, pointer = job
-                async with contextlib.aclosing(self.stream(pointer, **options)) as chunks:
-                    yield given, chunks
-
-    async def fetch_many(self, pointers: Iterable[MemberPointer | str], *, discard_limit: int | None = DEFAULT,
+    async def fetch_many(self, pointers: Iterable[File | MemberPointer | str], *,
+                         discard_limit: int | None = DEFAULT,
                          password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
                          ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
         """Fetch many Members, decoding each solid block once (see MemberPointer.block).
@@ -1040,7 +1054,8 @@ class Client:
         storage error (ObjectChanged, ShortRead, the reader's own) raises. Each
         pointer given is yielded once per time it is given. Pointers with no block
         are fetched after the blocks, up to eight jobs at a time. Nearby Members
-        of one pinned zip can share a range. Results arrive as they finish.
+        of one pinned zip share a range, in whatever order they are given. Results
+        arrive as they finish.
         `discard_limit` caps only the bytes decoded and thrown
         away before a block's first Member; between Members the decode goes on
         whatever the gap. `password` and `keys` are as for `fetch`."""
@@ -1359,8 +1374,10 @@ async def _primed(scan: Scan) -> Scan:
     return Scan(scan.header, chained())
 
 
-def as_pointer(pointer: MemberPointer | str | bytes) -> MemberPointer:
-    return pointer if isinstance(pointer, MemberPointer) else MemberPointer.decode(pointer)
+def as_pointer(pointer: File | MemberPointer | str | bytes) -> MemberPointer:
+    if isinstance(pointer, MemberPointer):
+        return pointer
+    return MemberPointer.decode(pointer.pointer if isinstance(pointer, File) else pointer)
 
 
 async def _file_chunks(path: str | os.PathLike) -> AsyncIterator[bytes]:

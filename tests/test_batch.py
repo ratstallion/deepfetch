@@ -183,8 +183,7 @@ async def test_zip_batch_reads_long_local_extra_and_checks_names():
         assert len(reader.gets()) == 2  # combined request and one tail GET
 
 
-@pytest.mark.parametrize("streaming", [False, True])
-async def test_close_after_one_zip_result_cancels_other_ranges(streaming):
+async def test_close_after_one_zip_result_cancels_other_ranges():
     class WaitingReader(MemoryReader):
         wait = False
         active = 0
@@ -207,19 +206,14 @@ async def test_close_after_one_zip_result_cancels_other_ranges(streaming):
         archive = await pointers(client, "a.zip")
         archive.pop("gap")
         reader.wait = True
-        if streaming:
-            stream = client.stream_many(archive.values())
-            given, chunks = await anext(stream)
-            assert given == archive["0"] and await anext(chunks) == b"x"
-        else:
-            stream = client.fetch_many(archive.values())
-            assert await anext(stream) == (archive["0"], b"x")
+        stream = client.fetch_many(archive.values())
+        assert await anext(stream) == (archive["0"], b"x")
         assert reader.active == 1
         await stream.aclose()
         assert reader.active == 0
 
 
-async def test_shuffled_zip_fetch_many_finds_neighbours_across_windows():
+async def test_shuffled_zip_fetch_many_groups_the_whole_selection():
     reader = MemoryReader()
     files = {str(i): bytes([i]) * 1024 for i in range(192)}
     reader.put(zipfix.make(files.items()))
@@ -233,7 +227,7 @@ async def test_shuffled_zip_fetch_many_finds_neighbours_across_windows():
         assert jobs == original
         assert len(got) == len(files)
         assert {p.layers[0].name: data for p, data in got} == files
-        assert len(reader.gets()) == 3
+        assert len(reader.gets()) == 1
 
 
 async def test_zip_selection_keeps_every_occurrence_in_one_shared_read():
@@ -508,7 +502,23 @@ def test_cli_fetch_many(tmp_path, capsys):
     assert "dfp1.bad" in capsys.readouterr().err
 
 
-async def test_stream_many_mixes_independent_and_solid_members():
+def collect_writes():
+    """An open_file for write_many that keeps each file's bytes, in write order."""
+    written = []
+
+    def open_file(given):
+        out = io.BytesIO()
+        out.close = lambda: None
+        written.append((given, out))
+        return out
+
+    return written, open_file
+
+
+async def test_write_many_mixes_independent_and_solid_members(monkeypatch):
+    from deepfetch import batch
+
+    monkeypatch.setattr(batch, "STREAM_AT", 1 << 20)
     reader = MemoryReader()
     files = {"a": b"a", "b": b"bbb", "empty": b"", "large": b"z" * (2 << 20)}
     reader.put(zipfix.make(files.items(), compression=zipfile.ZIP_STORED))
@@ -518,90 +528,41 @@ async def test_stream_many_mixes_independent_and_solid_members():
         z = await pointers(client, "a.zip")
         solid = await pointers(client, "t.tgz")
         reader.calls.clear()
-        batch = [z["a"], *solid.values(), str(z["b"]), z["empty"], z["large"], str(z["b"])]
-        got = []
-        async for given, chunks in client.stream_many(iter(batch), stream_at=1 << 20):
-            pieces = [chunk async for chunk in chunks]
-            assert all(0 < len(piece) <= 1 << 20 for piece in pieces)
-            got.append((given, b"".join(pieces)))
+        given = [z["a"], *solid.values(), str(z["b"]), z["empty"], z["large"], str(z["b"])]
+        written, open_file = collect_writes()
+        assert await client.write_many(iter(given), open_file) == len(given)
         expected = {**dict(zip(z.values(), files.values())), str(z["b"]): b"bbb",
                     **{p: FILES[name] for name, p in solid.items()}}
-        assert collections.Counter(got) == collections.Counter((p, expected[p]) for p in batch)
+        assert collections.Counter((g, out.getvalue()) for g, out in written) == collections.Counter(
+            (p, expected[p]) for p in given)
         assert stored_read(reader, "t.tgz") <= len(gz)
-        assert len([k for _, k, _, _ in reader.gets() if k == "a.zip"]) == 3
+        # One shared range for the small zip files, and the large one read alone.
+        assert len([k for _, k, _, _ in reader.gets() if k == "a.zip"]) == 2
 
 
-@pytest.mark.parametrize("threshold", [1, 4096])
-async def test_stream_many_member_error_and_expired_iterator(threshold):
+async def test_write_many_sorts_shuffled_zip_files_with_other_sources_mixed_in():
     reader = MemoryReader()
-    reader.put(zipfix.make([("a", b"first"), ("b", b"second")], compression=zipfile.ZIP_STORED))
+    files = {str(i): bytes([i]) * 1024 for i in range(192)}
+    reader.put(zipfix.make(files.items()))
+    reader.put(tar_of({"t": b"tar"}), key="t.tar")
     async with Client(reader) as client:
-        p = await pointers(client, "a.zip")
-        bad = with_layer(p["a"], crc32=p["a"].layers[0].crc32 ^ 1)
-        results = client.stream_many([p["a"], bad, p["b"]], stream_at=threshold)
-        _, skipped = await anext(results)
-        _, failed = await anext(results)
-        assert [chunk async for chunk in skipped] == []
-        with pytest.raises(CRCMismatch):
-            [chunk async for chunk in failed]
-        _, valid = await anext(results)
-        assert b"".join([chunk async for chunk in valid]) == b"second"
-        await results.aclose()
-
-
-def test_sync_stream_many_closes_the_previous_stream():
-    reader = MemoryReader()
-    reader.put(zipfix.make([("a", b"a" * (2 << 20)), ("b", b"b")], compression=zipfile.ZIP_STORED))
-    with SyncClient(reader) as client:
-        with client.scan("b", "a.zip") as scan:
-            a, b = [str(scan.pointer(r)) for r in scan]
-        results = client.stream_many([a, b], stream_at=4096)
-        given, first = next(results)
-        assert given == a and next(first).startswith(b"a")
-        given, second = next(results)
-        assert given == b and list(first) == [] and b"".join(second) == b"b"
-        results.close()
-        with pytest.raises(ValueError):
-            list(client.stream_many([], stream_at=0))
-
-
-async def test_stream_many_unknown_size_starts_only_when_read():
-    reader = MemoryReader()
-    payload = b"hello" * 1000
-    reader.put(gzip.compress(payload), key="a.gz")
-    async with Client(reader) as client:
-        pointer, = (await pointers(client, "a.gz")).values()
+        jobs = list((await pointers(client, "a.zip")).values())
+        random.Random(3).shuffle(jobs)
+        jobs.insert(50, (await pointers(client, "t.tar"))["t"])
         reader.calls.clear()
-        files = client.stream_many([pointer])
-        _, chunks = await anext(files)
-        assert not reader.gets()
-        assert b"".join([chunk async for chunk in chunks]) == payload
-        await files.aclose()
-
-async def test_stream_many_solid_skips_remainder_without_restarting():
-    reader = MemoryReader(chunk=16384)
-    files = {"first": random.Random(2).randbytes(3 << 20), "last": b"tail"}
-    gz = gzip.compress(tar_of(files), mtime=0)
-    reader.put(gz, key="t.tgz")
-    async with Client(reader) as client:
-        p = await pointers(client, "t.tgz")
+        written, open_file = collect_writes()
+        assert await client.write_many(jobs, open_file) == len(jobs)
+        assert len([k for _, k, _, _ in reader.gets() if k == "a.zip"]) == 1
         reader.calls.clear()
-        results = client.stream_many([p["last"], p["first"]], stream_at=1024)
-        given, first = await anext(results)
-        assert given == p["first"]
-        piece = await anext(first)
-        assert piece and files["first"].startswith(piece)
-        given, last = await anext(results)
-        assert given == p["last"]
-        assert [chunk async for chunk in first] == []
-        assert b"".join([chunk async for chunk in last]) == b"tail"
-        await results.aclose()
-        assert stored_read(reader, "t.tgz") <= len(gz)
+        assert len(await many(client, jobs)) == len(jobs)
+        assert len([k for _, k, _, _ in reader.gets() if k == "a.zip"]) == 1
 
 
-async def test_solid_stream_reports_late_corruption_after_delivering_a_prefix():
+async def test_write_many_fails_a_solid_block_after_a_streamed_prefix_and_writes_nothing(tmp_path, monkeypatch):
     import zlib
+    from deepfetch import batch
 
+    monkeypatch.setattr(batch, "STREAM_AT", 1)
     raw = tar_of({"large": bytes(4 << 20), "last": b"tail"})
     encoder = zlib.compressobj(wbits=31)
     start = encoder.compress(raw[:2 << 20]) + encoder.flush(zlib.Z_FULL_FLUSH)
@@ -611,19 +572,20 @@ async def test_solid_stream_reports_late_corruption_after_delivering_a_prefix():
     bad = reader.put(start + b"\x07" + end[1:], key="bad.tgz")
     async with Client(reader) as client:
         good = await pointers(client, "good.tgz")
-        files = client.stream_many([msgspec.structs.replace(p, source=(bad,)) for p in good.values()],
-                                   stream_at=1)
-        _, chunks = await anext(files)
-        assert await anext(chunks)
-        with pytest.raises(CorruptData):
-            [chunk async for chunk in chunks]
-        _, tail = await anext(files)
-        with pytest.raises(CorruptData):
-            [chunk async for chunk in tail]
-        await files.aclose()
+        failed = []
+        names = {}
+        given = [msgspec.structs.replace(p, source=(bad,)) for p in good.values()]
+        for p, name in zip(given, good):
+            names[p] = tmp_path / name
+        assert await client.write_many(given, names.get, failed=failed) == 0
+    assert sorted(type(e).__name__ for _, e in failed) == ["CorruptData", "CorruptData"]
+    assert list(tmp_path.iterdir()) == []
 
 
-async def test_solid_stream_keeps_duplicate_and_overlapping_requests_distinct():
+async def test_write_many_keeps_duplicate_and_overlapping_solid_requests_distinct(monkeypatch):
+    from deepfetch import batch
+
+    monkeypatch.setattr(batch, "STREAM_AT", 1)
     reader = MemoryReader()
     files = {"one": b"a" * (2 << 20), "two": b"b" * (2 << 20)}
     gz = gzip.compress(tar_of(files), mtime=0)
@@ -632,38 +594,13 @@ async def test_solid_stream_keeps_duplicate_and_overlapping_requests_distinct():
         p = await pointers(client, "a.tgz")
         bad = with_layer(p["one"], hcrc=p["one"].layers[-1].hcrc ^ 1)
         reader.calls.clear()
-        seen = []
-        async for given, chunks in client.stream_many([p["one"], str(p["one"]), bad, p["two"]], stream_at=1):
-            seen.append(given)
-            if given == bad:
-                with pytest.raises(MemberMismatch):
-                    await anext(chunks)
-            else:
-                assert b"".join([part async for part in chunks]) == files["two" if given == p["two"] else "one"]
-        assert seen == [p["one"], str(p["one"]), bad, p["two"]]
+        written, open_file = collect_writes()
+        failed = []
+        assert await client.write_many([p["one"], str(p["one"]), bad, p["two"]], open_file, failed=failed) == 3
+        assert [(g, out.getvalue()) for g, out in written] == [
+            (p["one"], files["one"]), (str(p["one"]), files["one"]), (p["two"], files["two"])]
+        assert [(g, type(e)) for g, e in failed] == [(bad, MemberMismatch)]
         assert stored_read(reader, "a.tgz") <= len(gz)
-
-
-def test_sync_stream_many_solid_partial_close_and_final_checks():
-    reader = MemoryReader()
-    reader.put(gzip.compress(tar_of({"one": bytes(3 << 20), "two": b"tail"})), key="a.tgz")
-    from contextlib import closing
-
-    with SyncClient(reader) as client:
-        with client.scan("b", "a.tgz") as scan:
-            one, two = [scan.pointer(r) for r in scan if r.kind == "file"]
-        bad = with_layer(one, hcrc=one.layers[-1].hcrc ^ 1)
-        with closing(client.stream_many([bad], stream_at=1)) as invalid:
-            _, chunks = next(invalid)
-            with pytest.raises(MemberMismatch):
-                next(chunks)
-        items = client.stream_many([one, two], stream_at=1)
-        _, chunks = next(items)
-        assert next(chunks)
-        _, tail = next(items)
-        assert not list(chunks)
-        assert b"".join(tail) == b"tail"
-        items.close()
 
 
 def test_cli_file_output_follows_links_and_preserves_permissions(tmp_path):
@@ -709,25 +646,22 @@ def test_cli_fetch_and_fetch_many_keep_prior_output_on_late_crc_failure(tmp_path
     assert {f.name: f.read_bytes() for f in out.iterdir()} == {bad.key(): b"previous", other.key(): b"ok"}
 
 
-async def test_caught_storage_failure_cannot_end_a_solid_batch_silently(monkeypatch):
-    import gzip
+async def test_a_storage_failure_in_a_solid_block_stops_write_many(monkeypatch):
     from deepfetch import batch
 
     async def interrupted(client, wants, *args):
         yield wants[0].given[0], batch._Partial(b"x")
         raise OSError("storage interrupted")
 
+    monkeypatch.setattr(batch, "STREAM_AT", 1)
     reader = MemoryReader()
     reader.put(gzip.compress(tar_of({"one": b"first", "two": b"second"})), key="t.tgz")
     async with Client(reader) as client:
         p = await pointers(client, "t.tgz")
         monkeypatch.setattr(batch, "_block", interrupted)
-        files = client.stream_many(p.values(), stream_at=1)
-        _, chunks = await anext(files)
+        written, open_file = collect_writes()
         with pytest.raises(OSError, match="storage interrupted"):
-            [piece async for piece in chunks]
-        with pytest.raises(OSError, match="storage interrupted"):
-            await anext(files)
+            await client.write_many(p.values(), open_file, failed=[])
 
 
 @pytest.mark.parametrize("size", [0, 100, 7001])

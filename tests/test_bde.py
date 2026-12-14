@@ -487,8 +487,8 @@ async def test_stored_aes_image_reopens_in_a_fresh_worker():
     reader = MemoryReader()
     reader.put(_aes_zip("inner.E01", segment("fat.E01"), b"test"))
     async with Client(reader) as client:
-        image, = [e async for e in client.manifest("b", "a.zip", password="test")]
-        files = [e async for e in client.manifest(image.pointer, password="test")]
+        image, = [e async for e in client.files("b", "a.zip", password="test")]
+        files = [e async for e in client.files(image.pointer, password="test")]
     entry = files[0]
     async with Client(reader) as worker:
         data = await worker.fetch(entry.pointer, password="test")

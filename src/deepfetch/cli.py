@@ -14,13 +14,12 @@ import asyncio
 import json
 import os
 import sys
-from contextlib import aclosing, contextmanager, nullcontext
-from tempfile import TemporaryDirectory
+from contextlib import nullcontext
 
-from .destination import direct_output, write_all
+from .destination import destination, write_all
 from .images.bde import VolumeKey
-from .client import Client, parse_s3_url
-from .errors import DeepfetchError, InvalidPointer, ObjectChanged, ShortRead
+from .client import Client, as_pointer, parse_s3_url
+from .errors import DeepfetchError
 from .models import MemberPointer
 
 
@@ -235,28 +234,11 @@ async def _write(client, scan, args) -> int:
     return await client.write_manifest(scan, out, gzip=args.gzip)
 
 
-@contextmanager
 def _fetch_output(name: str):
-    if name == "-":
-        yield sys.stdout.buffer
-        return
-    # Follow CLI output links as open(name, "wb") did. Never replace a device or descriptor.
-    if direct_output(name):
-        with open(name, "wb") as out:
-            yield out
-        return
-    path = os.path.realpath(name)
-    try:
-        mode = os.stat(path).st_mode & 0o777
-    except FileNotFoundError:
-        mode = None
-    with TemporaryDirectory(dir=os.path.dirname(path)) as staging:
-        temp = os.path.join(staging, "member")
-        with open(temp, "wb") as out:
-            yield out
-        if mode is not None and os.name == "posix":
-            os.chmod(temp, mode)
-        os.replace(temp, path)
+    """Standard output for -, else a path written through `destination`: it follows
+    a link, keeps an existing file's permission bits and is replaced only after the
+    fetch's checks pass."""
+    return nullcontext(sys.stdout.buffer) if name == "-" else destination(name)
 
 
 def _fetch(args) -> int:
@@ -275,44 +257,27 @@ def _fetch(args) -> int:
 
 
 def _fetch_many(args) -> int:
-    """Publish each file under its Member key only after the stream checks pass."""
-    failed = False
+    """Write each file under its Member key in the output directory, replaced only
+    after its checks pass. Report each file not written and exit 1 if any."""
+    failed: list = []
 
     def pointers(src):
-        nonlocal failed
         for line in src:
-            text = line.strip()
-            if not text:
-                continue
-            try:
-                yield MemberPointer.decode(text)
-            except InvalidPointer as error:
-                failed = True
-                print(f"deepfetch: {text}: {type(error).__name__}: {error}", file=sys.stderr)
+            if text := line.strip():
+                yield text
 
-    async def run(src, staging):
-        nonlocal failed
-        path = os.path.join(staging, "member")
+    async def run(src) -> None:
         async with _client(args) as client:
-            async with aclosing(client.stream_many(pointers(src), **_secrets(args))) as results:
-                async for pointer, chunks in results:
-                    try:
-                        with open(path, "wb") as out:
-                            async for chunk in chunks:
-                                out.write(chunk)
-                    except (ObjectChanged, ShortRead):
-                        raise
-                    except DeepfetchError as error:
-                        failed = True
-                        print(f"deepfetch: {pointer}: {type(error).__name__}: {error}", file=sys.stderr)
-                        continue
-                    os.replace(path, os.path.join(args.output, pointer.key()))
+            await client.write_many(pointers(src), lambda p: os.path.join(args.output, as_pointer(p).key()),
+                                    failed=failed, **_secrets(args))
 
     os.makedirs(args.output, exist_ok=True)
     source = nullcontext(sys.stdin) if args.pointers == "-" else open(args.pointers, encoding="utf-8")
-    with source as src, TemporaryDirectory(dir=args.output) as staging:
-        asyncio.run(run(src, staging))
-    return int(failed)
+    with source as src:
+        asyncio.run(run(src))
+    for pointer, error in failed:
+        print(f"deepfetch: {pointer}: {type(error).__name__}: {error}", file=sys.stderr)
+    return int(bool(failed))
 
 
 def _pointer(args) -> int:

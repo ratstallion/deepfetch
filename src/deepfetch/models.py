@@ -607,17 +607,28 @@ class ManifestHeader(msgspec.Struct, **_STRUCT):
     image: ImageFacts | None = None  # the scan of an EWF Image (format version 3)
 
 
-class ManifestEntry(msgspec.Struct, **_STRUCT):
-    """One file ready to dispatch. The pointer is already encoded for transport."""
+class File(msgspec.Struct, **_STRUCT):
+    """One file that `Client.files` lists, ready to queue. `pointer` is the encoded
+    pointer string. `is_container` says the listing went inside the file. `meta`
+    holds the file's metadata as the format stores it (`FileMeta.meta`): times,
+    mode, owner and attributes, with None fields left out. Keep it with the pointer
+    for a forensic record. A File can be passed to `fetch` and `write_many` in
+    place of its pointer, and they set its `mtime` and `atime` on a written path."""
 
     path: str
     size: int | None
     pointer: str
     is_container: bool = False
+    meta: dict[str, str | int] = msgspec.field(default_factory=dict)
 
     @property
     def name(self) -> str:
         return self.path.rpartition("/")[2]
+
+    @property
+    def key(self) -> str:
+        """The Member key (`MemberPointer.key`): a stable database key for the file."""
+        return MemberPointer.decode(self.pointer).key()
 
 
 class _Record(msgspec.Struct, **_STRUCT):

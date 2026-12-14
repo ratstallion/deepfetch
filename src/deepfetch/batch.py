@@ -4,7 +4,9 @@ A solid block is the Members one decode serves: the tar Members of one group of 
 compressed stream, or the Members of one 7z folder (`MemberPointer.block`). Its
 decoded parent is read once, from the latest restart point or seek checkpoint at
 or before its first Member to the end of its last, and each Member's bytes are
-cut from that read as it passes them. Nearby direct zip Members can share a stored range.
+cut from that read as it passes them. Nearby direct zip Members of one archive
+share a stored range, whatever order the caller gives them in. `write_many` runs
+the same plan and writes each file as its read finishes.
 """
 
 from __future__ import annotations
@@ -21,7 +23,8 @@ from .errors import (
     CorruptData, CRCMismatch, DeepfetchError, InvalidArchive, InvalidPointer, MemberMismatch, ObjectChanged,
     ShortRead, SizeMismatch, WrongPassword,
 )
-from .models import MemberPointer, SevenZipLayer, TarLayer, ZipLayer
+from .destination import opened, write_chunks
+from .models import File, MemberPointer, SevenZipLayer, TarLayer, ZipLayer
 from .source import read_all
 from .storage.base import UNPINNED
 
@@ -29,7 +32,7 @@ if TYPE_CHECKING:
     from .client import Client
 
 ALONE = 8  # independent requests in flight
-ZIP_WINDOW = 64  # match the independent member batch in streaming mode
+STREAM_AT = 16 << 20  # write_many streams files this large instead of holding them
 ZIP_SPAN = 2 << 20
 ZIP_OUTPUT = 4 << 20
 ZIP_GAP = 512
@@ -40,21 +43,17 @@ class Batch(NamedTuple):
     alone: list[tuple[MemberPointer | str, MemberPointer]]
 
 
-def plan(pointers: Iterable[MemberPointer | str], stream_at: int | None = None):
-    """Decode each pointer and compute its block once. Whole-file batches retain
-    their original block-first order. Streaming flushes small batches as it goes."""
+def plan(pointers: Iterable[File | MemberPointer | str]):
+    """Decode each pointer and compute its block once. Yield (given, InvalidPointer)
+    for each pointer that does not decode, then one Batch of the rest."""
     from .client import as_pointer
 
-    if stream_at is not None and stream_at <= 0:
-        raise ValueError("stream_at must be positive")
     blocks = {}
     alone = []
     for given in pointers:
         try:
             pointer = as_pointer(given)
         except InvalidPointer as e:
-            if stream_at is not None:
-                raise
             yield given, e
             continue
         block = pointer.block
@@ -65,22 +64,7 @@ def plan(pointers: Iterable[MemberPointer | str], stream_at: int | None = None):
                 want = wants[pointer] = _Want(pointer)
             want.given.append(given)
             continue
-        if stream_at is not None:
-            layer = pointer.layers[-1] if pointer.layers else None
-            size = layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
-            if size is None or size >= stream_at:
-                if alone:
-                    yield Batch({}, alone)
-                    alone = []
-                yield given, pointer
-                continue
         alone.append((given, pointer))
-        if stream_at is not None and len(alone) == ZIP_WINDOW:
-            yield Batch({}, alone)
-            alone = []
-    if stream_at is not None and alone:
-        yield Batch({}, alone)
-        alone = []
     if blocks or alone:
         yield Batch(blocks, alone)
 
@@ -115,14 +99,6 @@ async def fetch_many(client: Client, batch: Batch, *, discard_limit: int | None,
                         raise failures[0]
                 else:
                     yield given, result
-
-    # Whole-file batches already own a list. Put neighbouring offsets in the same
-    # window without consuming a streaming iterator or rearranging the caller's list.
-    if stream_at is None and len(batch.alone) > ZIP_WINDOW and not client._decoders:
-        source = batch.alone[0][1].source
-        if len(source) == 1 and all(len(p.layers) == 1 and isinstance(p.layers[0], ZipLayer)
-                                    and p.series is None and p.source == source for _, p in batch.alone):
-            batch.alone.sort(key=lambda item: item[1].layers[0].lho)
 
     async with contextlib.aclosing(_alone(client, batch.alone, discard_limit=discard_limit, password=password,
                                           keys=keys)) as items:
@@ -338,38 +314,42 @@ def _zip_range(pointer: MemberPointer):
 
 
 def _jobs(items, custom_decoders):
-    """Plan within one window. Bound stored bytes and decoded results separately."""
+    """The read jobs for independent Members: each one alone, or a group of direct
+    zip Members of one archive whose ranges lie close together. Groups are sorted by
+    offset per archive across the whole selection, so the caller's order does not
+    matter, and bound their stored span and decoded output separately."""
     if custom_decoders or len(items) == 1:
         for item in items:
             yield [item], None
         return
-    for i in range(0, len(items), ZIP_WINDOW):
-        sources = {}
-        for item in items[i:i + ZIP_WINDOW]:
-            span = _zip_range(item[1])
-            if span is None:
-                yield [item], None
-            else:
-                obj, start, end, size = span
-                sources.setdefault(obj, []).append((start, end, size, item))
-        for spans in sources.values():
-            group = []
-            for start, end, size, item in sorted(spans, key=lambda s: s[0]):
-                if group and (start > hi + ZIP_GAP or end - lo > ZIP_SPAN or total + size > ZIP_OUTPUT):
-                    yield group, (lo, hi)
-                    group = []
-                if not group:
-                    lo = hi = start
-                    total = 0
-                hi = max(hi, end)
-                total += size
-                group.append(item)
-            yield group, (lo, hi)
+    sources = {}
+    for item in items:
+        span = _zip_range(item[1])
+        if span is None:
+            yield [item], None
+        else:
+            obj, start, end, size = span
+            sources.setdefault(obj, []).append((start, end, size, item))
+    for spans in sources.values():
+        group = []
+        for start, end, size, item in sorted(spans, key=lambda s: s[0]):
+            if group and (start > hi + ZIP_GAP or end - lo > ZIP_SPAN or total + size > ZIP_OUTPUT):
+                yield group, (lo, hi)
+                group = []
+            if not group:
+                lo = hi = start
+                total = 0
+            hi = max(hi, end)
+            total += size
+            group.append(item)
+        yield group, (lo, hi)
 
 
-async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPointer]], **kw,
+async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPointer]], deliver=None, **kw,
                  ) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]:
-    """Keep at most ALONE independent reads or bounded ZIP ranges in flight."""
+    """Keep at most ALONE independent reads or bounded ZIP ranges in flight. With
+    `deliver`, each job hands its results to it, streaming files of STREAM_AT bytes
+    or more, and nothing is yielded."""
 
     async def one(group, span):
         archive = None
@@ -378,6 +358,9 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
             lo, hi = span
             archive = ZipContainer(ZipRange(parts, lo, await parts.get(lo, hi)))
         for given, pointer in group:
+            if deliver is not None and archive is None and _large(pointer):
+                await deliver(given, client.stream(pointer, **kw))
+                continue
             try:
                 if archive is None:
                     data = await client.fetch(pointer, **kw)
@@ -388,7 +371,10 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
                 if _fatal(e):
                     raise
                 data = e.with_traceback(None)
-            ready.put_nowait((given, data))
+            if deliver is None:
+                ready.put_nowait((given, data))
+            else:
+                await deliver(given, data)
 
     # Each task's completion follows all its results in the same queue. Refill a slot
     # only after those results have been consumed, even when the caller is slow.
@@ -416,6 +402,70 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
         for task in running:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
+
+
+def _large(pointer: MemberPointer) -> bool:
+    layer = pointer.layers[-1] if pointer.layers else None
+    size = layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
+    return size is None or size >= STREAM_AT
+
+
+async def write_many(client: Client, pointers, open_file, failed: list, *, discard_limit: int | None,
+                     password: bytes | None, keys: tuple) -> int:
+    """Client.write_many: run fetch_many's plan and write each file as it is read.
+    Solid blocks decode one at a time, streaming their large Members. Independent
+    files then read up to ALONE at a time. Reads overlap, but one destination is
+    open at a time, so a single archive writer can take every file. Each file's
+    failure goes to `failed`."""
+    options = dict(discard_limit=discard_limit, password=password, keys=keys)
+    written = 0
+    one_writer = asyncio.Lock()
+
+    async def deliver(given, result) -> None:
+        nonlocal written
+        if isinstance(result, DeepfetchError):
+            failed.append((given, result))
+            return
+        chunks = async_chunks(result) if isinstance(result, bytes) else result
+        try:
+            async with one_writer:
+                with opened(open_file(given), given.meta if isinstance(given, File) else None) as output:
+                    await write_chunks(output, chunks)
+        except DeepfetchError as e:
+            if _fatal(e):
+                raise
+            failed.append((given, e.with_traceback(None)))
+            return
+        finally:
+            if not isinstance(result, bytes):
+                await result.aclose()
+        written += 1
+
+    batch = None
+    for job in plan(pointers):
+        if isinstance(job, Batch):
+            batch = job
+        else:
+            failed.append(job)
+    if batch is None:
+        return written
+    for block, wants in batch.blocks.items():
+        left = [given for w in wants.values() for given in w.given]
+        try:
+            async with contextlib.aclosing(fetch_many(client, Batch({block: wants}, []), stream_at=STREAM_AT,
+                                                      **options)) as results:
+                async for given, result in results:
+                    left.remove(given)
+                    await deliver(given, result)
+        except DeepfetchError as e:
+            # A shared decode that fails mid-Member ends the block: its other files fail too.
+            if _fatal(e):
+                raise
+            failed.extend((given, e.with_traceback(None)) for given in left)
+    async with contextlib.aclosing(_alone(client, batch.alone, deliver, **options)) as items:
+        async for _ in items:
+            pass
+    return written
 
 
 def buffered_chunks(result):

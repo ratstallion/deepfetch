@@ -64,7 +64,7 @@ async def test_cold_stored_zip_reads_nearby_header_and_member_together(offset, r
     reader = MemoryReader(chunk=13)
     reader.put(zipfix.make([("inner.zip", inner)]))
     async with Client(reader) as ingest:
-        target, = [e async for e in ingest.manifest("b", "a.zip", nested=True) if e.name == "target"]
+        target, = [e async for e in ingest.files("b", "a.zip", nested=True) if e.name == "target"]
     reader.calls.clear()
     async with Client(reader) as worker:
         assert await worker.fetch(target.pointer) == b"wanted"
