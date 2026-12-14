@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import io
 import itertools
+import weakref
 from collections import OrderedDict, deque
 from typing import overload, TYPE_CHECKING, AsyncIterator, BinaryIO, Iterable, Mapping, Sequence
 
@@ -64,14 +65,14 @@ from .formats import EWF_LOGICAL, EWF_SIGNATURES, SB_OFFSET, SEVENZIP_SIGNATURE,
 from .formats import is_ext_head as _is_ext_head
 from .formats import is_tar as _is_tar
 from .formats import mount as _mount
-from .source import UNBOUNDED, DecodedSource, HeldSource, aclose, read_all
+from .source import UNBOUNDED, DecodedSource, HeldPool, HeldSource, aclose, read_all
 
 if TYPE_CHECKING:
     from .images.bde import VolumeKey
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
 from .archives.tar import scan_tar
 from .archives.zip import NotZip, scan_zip
-from .parts import WINDOWED, Parts
+from .parts import WINDOWED, Parts, Window
 
 # The default most bytes one fetch may decode and discard to reach its start
 # ("Decide what a read inside compressed bytes may cost").
@@ -80,8 +81,9 @@ WALK_DEPTH = 32  # most Layers a walk enters
 PROBE = 2048  # first bytes a walk reads to learn a file's format
 PROBE_GROUP = 8192  # most files of one solid block whose probes share one decode
 MOUNT_CACHE_BYTES = 512 << 20  # most bytes the caches of mounted Containers hold together
-# A Container mounted on a compressed Member of at most HELD_MAX decoded bytes reads
-# it from memory, decoded once; the client keeps up to HELD_BYTES of such Members.
+# In a walk, a Container mounted on a compressed Member of at most HELD_MAX decoded
+# bytes reads it from memory, decoded once; the client keeps up to HELD_BYTES of such
+# Members, loads in flight included.
 HELD_MAX, HELD_BYTES = 64 << 20, 256 << 20
 
 
@@ -164,7 +166,9 @@ class Client:
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
         self._sized: set[tuple] = set()  # keys of mounted Containers with a cache: those with `nbytes`
-        self._held: OrderedDict[tuple, HeldSource] = OrderedDict()
+        # Decoded compressed Members under mounted Containers: shared by mount key, bounded by the pool.
+        self._held: weakref.WeakValueDictionary[tuple, HeldSource] = weakref.WeakValueDictionary()
+        self._held_pool = HeldPool(HELD_BYTES)
         self._mount_cache_size = mount_cache_size
         self._layouts: dict = {}  # EWF Image layouts from add_layout, by the root they read
 
@@ -183,6 +187,7 @@ class Client:
         self._mounted.clear()
         self._sized.clear()
         self._held.clear()
+        self._held_pool.clear()
         self._layouts.clear()
 
     # Scan
@@ -293,7 +298,8 @@ class Client:
         a format deepfetch reads is scanned too, up to `concurrency` probes at a
         time. Probes of files close together share 1 MiB block reads, with four
         blocks read ahead, so a phone extraction of 300,000 small files costs a
-        few thousand GETs, not one per file. A file that turns out not to be an Archive, or that
+        few thousand GETs, not one per file. The walk keeps up to 64 MiB of
+        blocks and frees them when it ends (ADR 0026). A file that turns out not to be an Archive, or that
         deepfetch cannot open (encrypted with no password, an unsupported method,
         corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
         Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
@@ -333,13 +339,17 @@ class Client:
             scan = await self.scan_member(bucket, password=password, keys=keys, deleted=deleted)
         else:
             scan = await self.scan(bucket, key, version_id=version_id, password=password, keys=keys, deleted=deleted)
-        async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
-                                                  snapshots, skipped)) as items:
-            async for item in items:
-                yield item
+        window = Window()
+        try:
+            async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
+                                                      snapshots, skipped, window)) as items:
+                async for item in items:
+                    yield item
+        finally:
+            window.close()  # a task the walk started may keep its context, and so the Window, alive
 
     async def _walk(self, scan: Scan, base: str, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple,
-                    deleted: bool, snapshots: bool, skipped: list | None,
+                    deleted: bool, snapshots: bool, skipped: list | None, window: Window,
                     ) -> AsyncIterator[tuple[str, Record, MemberPointer, bool]]:
         def probed(record: Record, pointer: MemberPointer, name: str) -> str | None:
             """The name of a file the walk probes, or None for a record it does not."""
@@ -355,8 +365,8 @@ class Client:
                          heads: asyncio.Future | None = None) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
-            # Its own task: the probe and scan below share block reads with the walk's other probes.
-            WINDOWED.set(True)
+            # Its own task: the probe and scan below share the walk's blocks with its other probes.
+            WINDOWED.set(window)
             if record.kind == "file":
                 name = probed(record, pointer, name)
                 if name is None:
@@ -390,11 +400,16 @@ class Client:
         group_block: str | None = None
         group_heads: asyncio.Future | None = None
         decodes: set[asyncio.Task] = set()
+        decoding = asyncio.Semaphore(concurrency)  # block decodes at a time, like single probes
+
+        async def heads_of(pointers: list[MemberPointer]) -> dict[int, bytes]:
+            async with decoding:
+                return await self._heads(pointers, password, keys)
 
         def flush() -> None:
             nonlocal group, group_block, group_heads
             if group:
-                task = asyncio.ensure_future(self._heads(group, password, keys))
+                task = asyncio.ensure_future(heads_of(group))
                 decodes.add(task)
                 task.add_done_callback(_settle(group_heads, decodes))
             group, group_block, group_heads = [], None, None
@@ -430,16 +445,17 @@ class Client:
                         group.append(pointer)
                         heads = group_heads
                     pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer, name, heads))))
-                    # An open group grows past `concurrency`: its probes cannot finish before it closes.
-                    while len(pending) >= concurrency and not group:
+                    # The open group's probes, last in `pending`, cannot finish before it closes:
+                    # it grows past `concurrency`, and the probes before it drain.
+                    while len(pending) >= concurrency and len(pending) > len(group):
                         async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                                      password, keys, deleted, snapshots, skipped)) as items:
+                                                                      password, keys, deleted, snapshots, skipped, window)) as items:
                             async for item in items:
                                 yield item
             flush()
             while pending:
                 async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
-                                                              password, keys, deleted, snapshots, skipped)) as items:
+                                                              password, keys, deleted, snapshots, skipped, window)) as items:
                     async for item in items:
                         yield item
             if snapshots and _has_snapshots(scan.header):
@@ -453,7 +469,7 @@ class Client:
                         skipped.append((f"{base}/@" if base else "@", e))
                 if snaps is not None:
                     async with contextlib.aclosing(self._walk(snaps, base, nested, concurrency, password, keys,
-                                                              deleted, snapshots, skipped)) as items:
+                                                              deleted, snapshots, skipped, window)) as items:
                         async for item in items:
                             yield item
         finally:
@@ -495,7 +511,7 @@ class Client:
         return heads
 
     async def _walk_one(self, item, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple, deleted: bool,
-                        snapshots: bool, skipped: list | None):
+                        snapshots: bool, skipped: list | None, window: Window):
         path, record, pointer, task = item
         inner = await task
         yield path, record, pointer, isinstance(inner, Scan)
@@ -504,7 +520,7 @@ class Client:
                 skipped.append((path, inner))
         elif inner is not None:
             async with contextlib.aclosing(self._walk(inner, path, nested, concurrency, password, keys, deleted,
-                                                      snapshots, skipped)) as subs:
+                                                      snapshots, skipped, window)) as subs:
                 async for sub in subs:
                     yield sub
 
@@ -1241,10 +1257,7 @@ class Client:
         key = _mount_key(source, layers, layers[-1], password, keys)
         held = self._held.get(key)
         if held is None:
-            held = self._held[key] = HeldSource(parent)
-        self._held.move_to_end(key)
-        while len(self._held) > 1 and sum(h.nbytes for h in self._held.values()) > HELD_BYTES:
-            self._held.popitem(last=False)[1].drop()
+            held = self._held[key] = HeldSource(parent, self._held_pool)
         return held
 
     def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None,

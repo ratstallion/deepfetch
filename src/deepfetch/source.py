@@ -10,6 +10,7 @@ a shorter read checks the size of what it read.
 from __future__ import annotations
 
 import asyncio
+import collections
 from typing import AsyncIterator, Awaitable, Callable
 
 from .codecs.decode import CheckedDecoder, Decoder, DecoderFactory
@@ -268,17 +269,57 @@ class _Unresolved:
         self._get().finish()
 
 
+class HeldPool:
+    """The decoded bytes a client's HeldSources keep together: at most `limit`,
+    counting each load in flight at its size. When a new load does not fit, the
+    least recently used loaded sources drop their bytes; when it still does not
+    fit, the load is refused and the source reads through as before."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self._kept: collections.OrderedDict[HeldSource, None] = collections.OrderedDict()  # loading or loaded
+
+    def take(self, held: HeldSource) -> bool:
+        used = sum(h.inner.size for h in self._kept)
+        for old in [h for h in self._kept if h.loaded]:
+            if used + held.inner.size <= self.limit:
+                break
+            self.release(old)
+            used -= old.inner.size
+        if used + held.inner.size > self.limit:
+            return False
+        self._kept[held] = None
+        return True
+
+    def __contains__(self, held: HeldSource) -> bool:
+        return held in self._kept
+
+    def touch(self, held: HeldSource) -> None:
+        if held in self._kept:
+            self._kept.move_to_end(held)
+
+    def release(self, held: HeldSource) -> None:
+        if self._kept.pop(held, False) is None:
+            held.drop()
+
+    def clear(self) -> None:
+        for held in list(self._kept):
+            self.release(held)
+
+
 class HeldSource:
     """A compressed Member's decoded bytes for a Container mounted on it, decoded
-    whole on the first read and kept. A Container reads its parent at many offsets:
-    over a compressed Member, each read would decode the Member from its start
-    again. Every other attribute is the wrapped DecodedSource's, `seekable` too, so
-    a scan takes the same paths and gives the same records. `drop()` frees the
-    bytes; a later read decodes again. When the whole decode fails, reads go to the
-    wrapped source as before, so a damaged Member lists as far as it did."""
+    whole on the first read in a walk and kept while `pool` has room. A Container
+    reads its parent at many offsets: over a compressed Member, each read would
+    decode the Member from its start again. Every other attribute is the wrapped
+    DecodedSource's, `seekable` too, so a scan takes the same paths and gives the
+    same records. Outside a walk, or when the pool refuses the load, reads go to the
+    wrapped source as before; so do they when the whole decode fails, and a damaged
+    Member lists as far as it did."""
 
-    def __init__(self, inner: DecodedSource):
+    def __init__(self, inner: DecodedSource, pool: HeldPool):
         self.inner = inner
+        self.pool = pool
         self._data: bytes | None = None
         self._loading: asyncio.Future | None = None
         self._failed = False
@@ -287,27 +328,41 @@ class HeldSource:
         return getattr(self.inner, name)
 
     @property
-    def nbytes(self) -> int:
-        return len(self._data) if self._data is not None else 0
+    def loaded(self) -> bool:
+        return self._data is not None
 
     def drop(self) -> None:
+        """Free the bytes. Only the pool calls it; a later read in a walk loads again."""
         self._data = None
 
     async def _bytes(self) -> bytes | None:
-        if self._data is None and not self._failed:
-            if self._loading is None:
-                self._loading = asyncio.ensure_future(read_all(self.inner, 0, self.inner.size))
-            loading = self._loading
-            try:
-                self._data = await asyncio.shield(loading)
-            except (ObjectChanged, ShortRead):
-                raise
-            except DeepfetchError:
-                self._failed = True
-            finally:
-                if loading.done() and self._loading is loading:
-                    self._loading = None
-        return self._data
+        from .parts import WINDOWED  # parts imports this module
+
+        if self._data is not None:
+            self.pool.touch(self)
+            return self._data
+        if self._failed or (self._loading is None and (WINDOWED.get() is None or not self.pool.take(self))):
+            return None
+        if self._loading is None:
+            self._loading = asyncio.ensure_future(read_all(self.inner, 0, self.inner.size))
+            self._loading.add_done_callback(self._loaded)
+        try:
+            return await asyncio.shield(self._loading)
+        except (ObjectChanged, ShortRead):
+            raise
+        except DeepfetchError:
+            return None
+
+    def _loaded(self, loading: asyncio.Future) -> None:
+        """Keep a finished load, whether or not a read still waits for it."""
+        self._loading = None
+        if not loading.cancelled() and loading.exception() is None:
+            if self in self.pool:  # not cleared by the client's close while loading
+                self._data = loading.result()
+            return
+        self.pool.release(self)
+        if not loading.cancelled() and isinstance(loading.exception(), DeepfetchError)                 and not isinstance(loading.exception(), (ObjectChanged, ShortRead)):
+            self._failed = True
 
     async def read(self, start: int, end: int, *, seek=None, discard_limit=None) -> AsyncIterator[bytes]:
         data = await self._bytes()

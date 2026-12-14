@@ -22,13 +22,36 @@ from .storage.base import ObjectReader
 # Ranges longer than PARALLEL_MIN are read as PIECE-byte ranges, PARALLEL at a time.
 PARALLEL_MIN, PIECE, PARALLEL = 32 << 20, 8 << 20, 4
 
-# While WINDOWED is set in a task's context, a read of at most BLOCK bytes near an
-# earlier one is served from whole BLOCK-aligned blocks that the Parts keeps, up to
-# BLOCKS of them. A walk sets it for its probes and Container scans: the many small
-# reads close together in one Archive then share a few large GETs. The first read in
-# a region reads only its own bytes, so reads far apart, as in a disk Image, stay small.
-WINDOWED = contextvars.ContextVar("deepfetch_windowed", default=False)
-BLOCK, BLOCKS, SEEN, AHEAD = 1 << 20, 64, 4096, 4  # AHEAD: blocks started past a missed one
+# While WINDOWED holds a Window in a task's context, a read of at most BLOCK bytes
+# near an earlier one is served from whole BLOCK-aligned blocks that the Window
+# keeps, up to BLOCKS of them over every Parts it reads. A walk gives its probes and
+# Container scans one Window, freed when the walk ends: the many small reads close
+# together in one Archive then share a few large GETs. The first read in a region
+# reads only its own bytes, so reads far apart, as in a disk Image, stay small.
+BLOCK, BLOCKS, SEEN = 1 << 20, 64, 4096
+AHEAD, AHEAD_MAX = 4, 16  # blocks started past a missed one, and most such reads in flight
+
+
+class Window:
+    """The blocks one walk keeps, least recently used first, and the blocks it read
+    near lately, both keyed by (Parts, block number). Its memory is BLOCKS blocks,
+    at most AHEAD_MAX read-ahead blocks in flight, and the blocks the walk's probes
+    are reading themselves."""
+
+    def __init__(self):
+        self.blocks: collections.OrderedDict[tuple, asyncio.Future] = collections.OrderedDict()
+        self.seen: collections.OrderedDict[tuple, None] = collections.OrderedDict()
+        self.ahead = 0  # read-ahead blocks in flight
+        self.closed = False
+
+    def close(self) -> None:
+        """Free the blocks when the walk ends. Reads after that take their own bytes."""
+        self.closed = True
+        self.blocks.clear()
+        self.seen.clear()
+
+
+WINDOWED: contextvars.ContextVar[Window | None] = contextvars.ContextVar("deepfetch_windowed", default=None)
 
 
 class Parts:
@@ -48,8 +71,6 @@ class Parts:
         self.seekable = True
         self._starts: list[int] | None = None  # start of each Part, then the total size
         self._layout: asyncio.Future | None = None  # the HEADs in flight, shared by concurrent reads
-        self._blocks: collections.OrderedDict[int, asyncio.Future] = collections.OrderedDict()
-        self._seen: collections.OrderedDict[int, None] = collections.OrderedDict()  # blocks read near lately
 
     async def starts(self) -> list[int]:
         """The offset where each Part starts, followed by the total size. Missing
@@ -130,47 +151,55 @@ class Parts:
         stop = min(end, self.size) if self.size is not None else end if end < 1 << 60 else None
         if stop is not None and stop - start > PARALLEL_MIN:
             return self._read_pieces(start, stop)
-        if WINDOWED.get() and self.size is not None and 0 < stop - start <= BLOCK and self._dense(start, stop):
-            return self._windowed(start, stop)
+        window = WINDOWED.get()
+        if window is not None and not window.closed and self.size is not None and 0 < stop - start <= BLOCK and self._dense(window, start, stop):
+            return self._windowed(window, start, stop)
         return self._sequential(start, end)
 
-    def _dense(self, start: int, stop: int) -> bool:
+    def _dense(self, window: Window, start: int, stop: int) -> bool:
         """Whether a read in or just after a block read lately: then it takes whole blocks."""
         first, last = start // BLOCK, (stop - 1) // BLOCK
-        near = any(n in self._blocks or n in self._seen for n in range(first - 1, last + 1))
+        near = any((self, n) in window.blocks or (self, n) in window.seen for n in range(first - 1, last + 1))
         for n in range(first, last + 1):
-            self._seen[n] = None
-            self._seen.move_to_end(n)
-        while len(self._seen) > SEEN:
-            self._seen.popitem(last=False)
+            window.seen[self, n] = None
+            window.seen.move_to_end((self, n))
+        while len(window.seen) > SEEN:
+            window.seen.popitem(last=False)
         return near
 
-    async def _windowed(self, start: int, stop: int) -> AsyncIterator[bytes]:
+    async def _windowed(self, window: Window, start: int, stop: int) -> AsyncIterator[bytes]:
         for n in range(start // BLOCK, (stop - 1) // BLOCK + 1):
-            data = await self._block(n)
+            data = await self._block(window, n)
             lo, hi = max(start - n * BLOCK, 0), min(stop - n * BLOCK, len(data))
             if lo < hi:
                 yield data if lo == 0 and hi == len(data) else data[lo:hi]
 
-    async def _block(self, n: int) -> bytes:
+    async def _block(self, window: Window, n: int) -> bytes:
         """Block n, read once however many reads want it at the same time. A miss
-        also starts the next AHEAD blocks: a walk through dense bytes goes on."""
-        future = self._blocks.get(n)
+        also starts up to AHEAD next blocks, while fewer than AHEAD_MAX are in
+        flight: a walk through dense bytes goes on."""
+        key = (self, n)
+        future = window.blocks.get(key)
         if future is None:
-            for m in range(n, min(n + 1 + AHEAD, -(-self.size // BLOCK))):
-                if m not in self._blocks:
-                    ahead = self._blocks[m] = asyncio.ensure_future(self._read_block(m))
-                    ahead.add_done_callback(lambda f: f.cancelled() or f.exception())  # retrieved: no warning
-            future = self._blocks[n]
-            while len(self._blocks) > BLOCKS:
-                self._blocks.popitem(last=False)
+            future = window.blocks[key] = asyncio.ensure_future(self._read_block(n))
+            future.add_done_callback(_retrieved)
+            for m in range(n + 1, min(n + 1 + AHEAD, -(-self.size // BLOCK))):
+                if window.ahead >= AHEAD_MAX:
+                    break
+                if (self, m) not in window.blocks:
+                    window.ahead += 1
+                    ahead = window.blocks[self, m] = asyncio.ensure_future(self._read_block(m))
+                    ahead.add_done_callback(_retrieved)
+                    ahead.add_done_callback(lambda _, w=window: setattr(w, "ahead", w.ahead - 1))
+            while len(window.blocks) > BLOCKS:
+                window.blocks.popitem(last=False)
         else:
-            self._blocks.move_to_end(n)
+            window.blocks.move_to_end(key)
         try:
             return await asyncio.shield(future)
-        except Exception:
-            if self._blocks.get(n) is future:
-                del self._blocks[n]  # the next read tries again
+        except BaseException:
+            if future.done() and window.blocks.get(key) is future:
+                del window.blocks[key]  # failed or cancelled: the next read tries again
             raise
 
     async def _read_block(self, n: int) -> bytes:
@@ -241,3 +270,9 @@ class Parts:
             last = self.source[-1]
             raise short_read(self, start, end, len(data), f"s3://{last.bucket}/{last.key}")
         return data[: end - start]
+
+
+def _retrieved(future: asyncio.Future) -> None:
+    """Mark a block read's error as seen: a read nobody waits for logs no warning."""
+    if not future.cancelled():
+        future.exception()

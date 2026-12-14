@@ -518,18 +518,41 @@ async def test_walk_probes_a_solid_block_with_one_decode(monkeypatch):
     reader = MemoryReader()
     reader.put(gzip.compress(tar_of(members), mtime=0), key="a.tgz")
     async with Client(reader) as client:
-        fetches = []
-        fetch = client.fetch
+        groups = []
+        heads = client._heads
 
-        async def counted(pointer, **kw):
-            fetches.append(pointer)
-            return await fetch(pointer, **kw)
+        async def counted(pointers, *args):
+            groups.append(len(pointers))
+            return await heads(pointers, *args)
 
-        monkeypatch.setattr(client, "fetch", counted)
+        monkeypatch.setattr(client, "_heads", counted)
         paths = [f.path async for f in client.files("b", "a.tgz", nested=True)]
         assert len(paths) == 302 and "inner.zip/leaf.txt" in paths
         # Each Member probed alone would decode the stream from its start: 301 decodes.
-        assert len(fetches) <= 2
+        assert groups == [301]
+
+
+async def test_walk_decodes_at_most_concurrency_solid_blocks_at_once(monkeypatch):
+    from test_sevenzip import load
+
+    async with Client(load("lzma2-nonsolid.7z")) as client:
+        running, peak = 0, 0
+        heads = client._heads
+
+        async def counted(pointers, *args):
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            try:
+                return await heads(pointers, *args)
+            finally:
+                running -= 1
+
+        monkeypatch.setattr(client, "_heads", counted)
+        files = [f async for f in client.files("b", "lzma2-nonsolid.7z", nested=True, concurrency=2)]
+        assert len(files) == 7
+        # One block per file: every block at once would be 7 decoders.
+        assert 1 <= peak <= 2
 
 
 async def test_a_container_in_a_compressed_member_decodes_it_once(monkeypatch):
@@ -553,3 +576,51 @@ async def test_a_container_in_a_compressed_member_decodes_it_once(monkeypatch):
         # Each read of the inner zip, for its directory and each probe, would decode inner.zip again.
         assert len(decodes) <= 3
         assert await client.fetch(files[5]) == b"text 4 " * 200
+
+
+async def test_held_decodes_stay_within_the_client_budget(monkeypatch):
+    from deepfetch import source
+
+    inners = [(f"in{k}.zip", zipfix.make([(f"f{i}.txt", b"%d-%d " % (k, i) * 2000) for i in range(20)]))
+              for k in range(3)]
+    reader = MemoryReader()
+    reader.put(zipfix.make(inners, compression=zipfile.ZIP_DEFLATED), key="a.zip")
+    peak = 0
+    take = source.HeldPool.take
+
+    def counted(self, held):
+        nonlocal peak
+        ok = take(self, held)
+        peak = max(peak, sum(h.inner.size for h in self._kept))
+        return ok
+
+    monkeypatch.setattr(source.HeldPool, "take", counted)
+    async with Client(reader) as client:
+        client._held_pool.limit = max(len(d) for _, d in inners) + 1  # room for one inner zip
+        files = [f async for f in client.files("b", "a.zip", nested=True)]
+        assert len(files) == 63
+        assert 0 < peak <= client._held_pool.limit
+        for f in files:
+            if f.path.endswith("f7.txt"):
+                k = int(f.path[2])
+                assert await client.fetch(f) == b"%d-7 " % k * 2000
+
+
+async def test_a_walk_frees_its_blocks_when_it_ends(monkeypatch):
+    from deepfetch import parts
+
+    windows = []
+    window = parts.Window
+
+    def kept():
+        windows.append(window())
+        return windows[-1]
+
+    monkeypatch.setattr("deepfetch.client.Window", kept)
+    rnd = random.Random(9)
+    reader = MemoryReader()
+    reader.put(zipfix.make([(f"f{i}.bin", rnd.randbytes(3000)) for i in range(400)]), key="a.zip")
+    async with Client(reader) as client:
+        for _ in range(2):
+            assert len([f async for f in client.files("b", "a.zip", nested=True)]) == 400
+        assert len(windows) == 2 and all(w.closed and not w.blocks for w in windows)
