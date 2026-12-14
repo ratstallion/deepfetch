@@ -4,16 +4,16 @@ A walk reads the first 2,048 bytes of every file to learn its format, and a Cont
 
 From 1.9 a walk's reads go through three caches that trade bytes read for requests sent:
 
-- **Windowed blocks** (`parts.py`). A read of at most `BLOCK` (1 MiB) that lands in or next to a block read lately is served from whole `BLOCK`-aligned blocks. A `Parts` keeps `BLOCKS` (64) of them, and a miss also starts the next `AHEAD` (4). The first read in a region reads only its own bytes, so reads far apart stay small. The `WINDOWED` ContextVar turns this on only inside a walk.
-- **Held decodes** (`client.py`, `source.py`). A Container on a compressed Member of at most `HELD_MAX` (64 MiB) decoded bytes reads a whole decode of the Member, kept with up to `HELD_BYTES` (256 MiB) per client.
-- **Grouped probes** (`client.py`). The files of one solid block are probed with one `fetch_many` decode, up to `PROBE_GROUP` (8,192) files a group.
+- **Windowed blocks** (`parts.py`). A read of at most `BLOCK` (1 MiB) that lands in or next to a block read lately is served from whole `BLOCK`-aligned blocks. A walk keeps `BLOCKS` (64) of them in one `Window` over all its sources, and frees them when it ends. A miss also starts up to the next `AHEAD` (4), with at most `AHEAD_MAX` (16) such reads in flight. The first read in a region reads only its own bytes, so reads far apart stay small. The `WINDOWED` ContextVar turns this on only inside a walk.
+- **Held decodes** (`client.py`, `source.py`). In a walk, a Container on a compressed Member of at most `HELD_MAX` (64 MiB) decoded bytes reads a whole decode of the Member. A `HeldPool` keeps up to `HELD_BYTES` (256 MiB) of them per client, loads in flight included.
+- **Grouped probes** (`client.py`). The files of one solid block are probed with one `fetch_many` decode, up to `PROBE_GROUP` (8,192) files a group and `concurrency` decodes at once.
 
 Measured on the lab network:
 
 | Extraction | Before | After | GETs before | GETs after | Read before | Read after |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| iPhone, 420,710 files | 813 s | 171 s | 769,473 | 11,601 | 0.8 GiB | 10.3 GiB |
-| Samsung, 1,035,144 files | 2,483 s | 359 s | 1,053,488 | 25,398 | 69 GiB | 21.5 GiB |
+| iPhone, 420,710 files listed | 813 s | 171 s | 769,473 | 11,601 | 0.8 GiB | 10.3 GiB |
+| Samsung, 1,035,144 files listed | 2,483 s | 359 s | 1,053,488 | 25,398 | 69 GiB | 21.5 GiB |
 
 The iPhone walk reads 13 times the bytes with 66 times fewer requests. The Samsung walk reads fewer bytes as well, because held decodes stopped compressed APEX Members being decoded from their start for every read.
 
@@ -27,4 +27,4 @@ The iPhone walk reads 13 times the bytes with 66 times fewer requests. The Samsu
 
 - Where bytes cost more than requests, a walk now costs more. That holds across cloud regions, over the internet, and on metered links. Inside one region or on a local network the trade is a gain.
 - To move back towards fewer bytes, in order of effect: lower `BLOCK`, set `AHEAD` to 0, or stop setting `WINDOWED` in `_walk`'s `inside`. Lower `HELD_MAX` only if memory is the problem, since held decodes cut bytes read as well as time.
-- Each cache has a fixed bound, listed above. Outside a walk, `fetch`, `fetch_many` and `write_many` do not set `WINDOWED`, so they read only the bytes they need.
+- Each cache has a fixed bound, listed above. Outside a walk, `fetch`, `fetch_many` and `write_many` neither read whole blocks nor start a held decode, so they read only the bytes they need. They do use a decode a walk has already kept.
