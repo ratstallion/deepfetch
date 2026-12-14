@@ -12,6 +12,7 @@ the same plan and writes each file as its read finishes.
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import zlib
 from typing import TYPE_CHECKING, AsyncIterator, Iterable, NamedTuple
@@ -450,18 +451,23 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
     if batch is None:
         return written
     for block, wants in batch.blocks.items():
-        left = [given for w in wants.values() for given in w.given]
+        givens = [given for w in wants.values() for given in w.given]
+        left = collections.Counter(map(id, givens))  # occurrences not yet delivered
         try:
             async with contextlib.aclosing(fetch_many(client, Batch({block: wants}, []), stream_at=STREAM_AT,
                                                       **options)) as results:
                 async for given, result in results:
-                    left.remove(given)
+                    left[id(given)] -= 1
                     await deliver(given, result)
         except DeepfetchError as e:
             # A shared decode that fails mid-Member ends the block: its other files fail too.
             if _fatal(e):
                 raise
-            failed.extend((given, e.with_traceback(None)) for given in left)
+            error = e.with_traceback(None)
+            for given in givens:
+                if left[id(given)] > 0:
+                    left[id(given)] -= 1
+                    failed.append((given, error))
     async with contextlib.aclosing(_alone(client, batch.alone, deliver, **options)) as items:
         async for _ in items:
             pass
