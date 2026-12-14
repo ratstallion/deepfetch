@@ -199,7 +199,7 @@ async for path, record, pointer in client.walk("evidence", "laptop.E01"):
 # partition3/Users/ann/Downloads/photos.zip/IMG_0001.jpg file 2483021
 ```
 
-`walk` scans partitions, then the Filesystem in each, then every file whose first 2 KiB name a format deepfetch reads (`nested=True`, the default), so a zip inside a zip inside an E01 is found whatever its name. Each file costs one small GET to check its first bytes, 16 at a time (`concurrency=`). Walks stop 32 layers deep, so an Archive that contains itself ends. `deepfetch ls s3://evidence/laptop.E01` prints the same list.
+`walk` scans partitions, then the Filesystem in each, then every file whose first 2 KiB name a format deepfetch reads (`nested=True`, the default), so a zip inside a zip inside an E01 is found whatever its name. Probes run 16 at a time (`concurrency=`). Where files lie close together, as in a phone extraction, the probes, Container scans and nested probes share 1 MiB block reads, with four blocks read ahead, so 300,000 small files cost a few thousand GETs. A probe far from any other reads only its own bytes, so a walk of a disk Image does not read whole blocks for scattered files. Walks stop 32 layers deep, so an Archive that contains itself ends. `deepfetch ls s3://evidence/laptop.E01` prints the same list.
 
 `pointer` is a `MemberPointer`: `str(pointer)` is the string to queue or store, and `pointer.key()` the Member key. A bare compressed stream stores no name, so a walk lists `logs/a.txt.gz` and then its decoded bytes at `logs/a.txt.gz/a.txt`.
 

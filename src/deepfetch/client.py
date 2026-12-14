@@ -282,8 +282,10 @@ class Client:
         looking inside them. Pass a suffix or tuple of suffixes, for example
         `nested=(".zip", ".tar.gz")`, to probe only matching files, case insensitively.
         With the default `nested=True`, each file whose first 2 KiB name
-        a format deepfetch reads is scanned too, at one small GET per file, up to
-        `concurrency` at a time. A file that turns out not to be an Archive, or that
+        a format deepfetch reads is scanned too, up to `concurrency` probes at a
+        time. Probes of files close together share 1 MiB block reads, with four
+        blocks read ahead, so a phone extraction of 300,000 small files costs a
+        few thousand GETs, not one per file. A file that turns out not to be an Archive, or that
         deepfetch cannot open (encrypted with no password, an unsupported method,
         corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
         Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
