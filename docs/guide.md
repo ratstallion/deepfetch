@@ -494,6 +494,18 @@ Storage errors are not `DeepfetchError`s. They reach you as the reader's own exc
 
 Not found and denied do not get better with retries. Other storage errors are worth a later retry. `ValueError` and `TypeError` mean a call was wrong, such as a bad `s3://` URL or `snapshots=True` on a format that has none. `RuntimeError` means a Scan was iterated twice.
 
+## Performance checklist
+
+Check these first when throughput is low. The next section explains the costs behind them.
+
+- Keep one client per worker process. A client keeps the Images and Filesystems it has mounted, so its later fetches do not read their metadata again.
+- List with `files(bucket, key)` and leave `nested` off unless you need every level in one pass. A flat listing of a 295,000-file phone extraction takes 20 GETs.
+- Pass a selection to `fetch_many` or `write_many` together, not one `fetch` per file. Nearby ZIP files then share reads, and each solid block decodes once.
+- Keep large evidence archives out of compressed outer archives. Copy a stored ZIP out of a Deflate ZIP before you list it, and repack a solid 7z or `.tar.xz` if workers fetch single files from it.
+- Install the extras your sources need. Without `deepfetch[zstd]` on Python 3.13 or earlier, a nested listing of the iPhone 14 Plus extraction cannot open 483 Zstandard files.
+- For an E01 split into many segments, [store its layout](#store-an-e01-layout) at scan time.
+- For a `.tar.gz` that workers fetch from one file at a time, scan with `checkpoints=` so each fetch starts near its file.
+
 ## Cost and tuning
 
 - **Requests.** A fetch from a plain zip is one GET, up to 32 MiB. A longer range is read as 8 MiB ranges, 4 at a time, in order, because one S3 stream is far slower than several; an E01 likewise loads up to 3 runs of chunks ahead of the one it returns. The first fetch from an Image also reads its layout (one HEAD per segment, one small GET per section per segment, then the needed tables), and a `Client` keeps mounted Images, so later fetches from the same Image pay only for their data. Keep one Client per process for that reason. A stored E01 layout skips the HEADs and the section GETs ([Store an E01 layout](#store-an-e01-layout)).
