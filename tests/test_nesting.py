@@ -479,3 +479,77 @@ async def test_an_invalid_nested_ewf_header_is_reported(name, signature):
         paths = [p async for p, _, _ in client.walk("b", "a.zip", skipped=skipped)]
     assert paths == [name]
     assert [(p, type(e)) for p, e in skipped] == [(name, InvalidArchive)]
+
+
+async def test_walk_probes_nearby_files_and_nested_archives_through_shared_blocks():
+    rnd = random.Random(5)
+    plain = [(f"f{i}.bin", rnd.randbytes(3000)) for i in range(200)]
+    apks = [(f"a{i}.apk", zipfix.make([(f"res/{j}.xml", b"<x/>" * 300) for j in range(20)],
+                                      compression=zipfile.ZIP_DEFLATED)) for i in range(5)]
+    reader = MemoryReader()
+    reader.put(zipfix.make(plain + apks))
+    async with Client(reader) as client:
+        files = [f async for f in client.files("b", "a.zip", nested=True)]
+        assert len(files) == 200 + 5 + 5 * 20
+        assert sum(f.is_container for f in files) == 5
+        # 305 probes and 5 Container scans in under 1 MiB: a few block reads, not one GET each.
+        assert len(reader.gets()) < 20
+        # Fetches outside a walk read only their own bytes.
+        reader.calls.clear()
+        assert await client.fetch(files[0]) == plain[0][1]
+        assert reader.gets() and all(end - start < 1 << 16 for _, _, start, end in reader.gets())
+
+
+async def test_walk_probes_of_files_far_apart_read_only_their_own_bytes():
+    rnd = random.Random(6)
+    reader = MemoryReader()
+    reader.put(zipfix.make([(f"big{i}.bin", rnd.randbytes(3 << 20)) for i in range(6)]))
+    async with Client(reader) as client:
+        reader.calls.clear()
+        assert len([f async for f in client.files("b", "a.zip", nested=True)]) == 6
+        probes = [end - start for _, _, start, end in reader.gets() if end - start < 1 << 20]
+        assert len(probes) >= 6 and sum(end - start for _, _, start, end in reader.gets()) < 1 << 20
+
+
+async def test_walk_probes_a_solid_block_with_one_decode(monkeypatch):
+    rnd = random.Random(8)
+    members = {f"m{i:03}.bin": rnd.randbytes(4000) for i in range(300)}
+    members["inner.zip"] = zipfix.make([("leaf.txt", b"leaf")])
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of(members), mtime=0), key="a.tgz")
+    async with Client(reader) as client:
+        fetches = []
+        fetch = client.fetch
+
+        async def counted(pointer, **kw):
+            fetches.append(pointer)
+            return await fetch(pointer, **kw)
+
+        monkeypatch.setattr(client, "fetch", counted)
+        paths = [f.path async for f in client.files("b", "a.tgz", nested=True)]
+        assert len(paths) == 302 and "inner.zip/leaf.txt" in paths
+        # Each Member probed alone would decode the stream from its start: 301 decodes.
+        assert len(fetches) <= 2
+
+
+async def test_a_container_in_a_compressed_member_decodes_it_once(monkeypatch):
+    from deepfetch import source
+
+    inner = zipfix.make([(f"f{i}.txt", b"text %d " % i * 200) for i in range(200)])
+    reader = MemoryReader()
+    reader.put(zipfix.make([("inner.zip", inner)], compression=zipfile.ZIP_DEFLATED))
+    decodes = []
+    read = source.DecodedSource.read
+
+    def counted(self, start, end, **kw):
+        if self.size == len(inner):
+            decodes.append(start)
+        return read(self, start, end, **kw)
+
+    monkeypatch.setattr(source.DecodedSource, "read", counted)
+    async with Client(reader) as client:
+        files = [f async for f in client.files("b", "a.zip", nested=True)]
+        assert len(files) == 201
+        # Each read of the inner zip, for its directory and each probe, would decode inner.zip again.
+        assert len(decodes) <= 3
+        assert await client.fetch(files[5]) == b"text 4 " * 200

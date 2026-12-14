@@ -43,7 +43,7 @@ An installed extra that cannot be used (`lzfse` on Windows, a broken install) em
 Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard_limit=64 << 20, **s3store_kwargs)
 SyncClient(...)   # same arguments and methods, blocking; one per process, shared by threads; close() or `with`
 
-client.files(bucket, key_or_parts, *, nested=False, concurrency=16, version_id=None, password=None, keys=(),
+client.files(bucket, key_or_parts, *, nested=False, concurrency=64, version_id=None, password=None, keys=(),
              deleted=False, snapshots=False, skipped=None) -> AsyncIterator[File]
 client.files(pointer_or_file, ...)  # the files inside one file, paths relative to it; NotAnArchive if none
 await client.fetch(pointer, into=path_or_binary_writer)  # complete read, returns None
@@ -54,7 +54,7 @@ await client.scan(bucket, key_or_parts, *, version_id=None, chunk_size=8 << 20, 
                   password=None, keys=(), deleted=False, snapshots=False) -> Scan
 await client.scan_member(pointer, *, chunk_size=8 << 20, concurrency=4, checkpoints=None, password=None,
                          keys=(), deleted=False, snapshots=False) -> Scan
-client.walk(bucket, key, *, nested=True, concurrency=16, version_id=None, password=None, keys=(), deleted=False,
+client.walk(bucket, key, *, nested=True, concurrency=64, version_id=None, password=None, keys=(), deleted=False,
             snapshots=False, skipped=None) -> AsyncIterator[tuple[str, Record, MemberPointer]]
     # nested: True, False, or a suffix or tuple of suffixes to probe
 await client.fetch(pointer, *, first=None, raw=False, discard_limit=..., password=None, keys=()) -> bytes

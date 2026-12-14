@@ -13,7 +13,7 @@ import asyncio
 from typing import AsyncIterator, Awaitable, Callable
 
 from .codecs.decode import CheckedDecoder, Decoder, DecoderFactory
-from .errors import DeepfetchError, DiscardLimitExceeded, InvalidArchive, ShortRead
+from .errors import DeepfetchError, DiscardLimitExceeded, InvalidArchive, ObjectChanged, ShortRead
 from .models import Restart, Seek
 from .storage.base import ByteSource
 
@@ -266,3 +266,55 @@ class _Unresolved:
 
     def finish(self) -> None:
         self._get().finish()
+
+
+class HeldSource:
+    """A compressed Member's decoded bytes for a Container mounted on it, decoded
+    whole on the first read and kept. A Container reads its parent at many offsets:
+    over a compressed Member, each read would decode the Member from its start
+    again. Every other attribute is the wrapped DecodedSource's, `seekable` too, so
+    a scan takes the same paths and gives the same records. `drop()` frees the
+    bytes; a later read decodes again. When the whole decode fails, reads go to the
+    wrapped source as before, so a damaged Member lists as far as it did."""
+
+    def __init__(self, inner: DecodedSource):
+        self.inner = inner
+        self._data: bytes | None = None
+        self._loading: asyncio.Future | None = None
+        self._failed = False
+
+    def __getattr__(self, name: str):
+        return getattr(self.inner, name)
+
+    @property
+    def nbytes(self) -> int:
+        return len(self._data) if self._data is not None else 0
+
+    def drop(self) -> None:
+        self._data = None
+
+    async def _bytes(self) -> bytes | None:
+        if self._data is None and not self._failed:
+            if self._loading is None:
+                self._loading = asyncio.ensure_future(read_all(self.inner, 0, self.inner.size))
+            loading = self._loading
+            try:
+                self._data = await asyncio.shield(loading)
+            except (ObjectChanged, ShortRead):
+                raise
+            except DeepfetchError:
+                self._failed = True
+            finally:
+                if loading.done() and self._loading is loading:
+                    self._loading = None
+        return self._data
+
+    async def read(self, start: int, end: int, *, seek=None, discard_limit=None) -> AsyncIterator[bytes]:
+        data = await self._bytes()
+        if data is None:
+            async for chunk in self.inner.read(start, end, seek=seek, discard_limit=discard_limit):
+                yield chunk
+            return
+        end = min(end, len(data))
+        for pos in range(start, end, FEED_SIZE):
+            yield data[pos : min(pos + FEED_SIZE, end)]

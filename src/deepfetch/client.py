@@ -51,6 +51,7 @@ from .models import (
     SourceObject,
     SourceSeries,
     StreamLayer,
+    TarLayer,
     VdiskLayer,
     VdiskRecord,
     VssLayer,
@@ -63,20 +64,25 @@ from .formats import EWF_LOGICAL, EWF_SIGNATURES, SB_OFFSET, SEVENZIP_SIGNATURE,
 from .formats import is_ext_head as _is_ext_head
 from .formats import is_tar as _is_tar
 from .formats import mount as _mount
-from .source import UNBOUNDED, DecodedSource, aclose, read_all
+from .source import UNBOUNDED, DecodedSource, HeldSource, aclose, read_all
 
 if TYPE_CHECKING:
     from .images.bde import VolumeKey
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
 from .archives.tar import scan_tar
 from .archives.zip import NotZip, scan_zip
-from .parts import Parts
+from .parts import WINDOWED, Parts
 
 # The default most bytes one fetch may decode and discard to reach its start
 # ("Decide what a read inside compressed bytes may cost").
 DISCARD_LIMIT = 64 << 20
 WALK_DEPTH = 32  # most Layers a walk enters
+PROBE = 2048  # first bytes a walk reads to learn a file's format
+PROBE_GROUP = 8192  # most files of one solid block whose probes share one decode
 MOUNT_CACHE_BYTES = 512 << 20  # most bytes the caches of mounted Containers hold together
+# A Container mounted on a compressed Member of at most HELD_MAX decoded bytes reads
+# it from memory, decoded once; the client keeps up to HELD_BYTES of such Members.
+HELD_MAX, HELD_BYTES = 64 << 20, 256 << 20
 
 
 class _Default:
@@ -157,6 +163,8 @@ class Client:
         self.discard_limit = discard_limit
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
+        self._sized: set[tuple] = set()  # keys of mounted Containers with a cache: those with `nbytes`
+        self._held: OrderedDict[tuple, HeldSource] = OrderedDict()
         self._mount_cache_size = mount_cache_size
         self._layouts: dict = {}  # EWF Image layouts from add_layout, by the root they read
 
@@ -173,6 +181,8 @@ class Client:
             if hasattr(result, "__await__"):
                 await result
         self._mounted.clear()
+        self._sized.clear()
+        self._held.clear()
         self._layouts.clear()
 
     # Scan
@@ -229,7 +239,7 @@ class Client:
         return await _only_snapshots(scan, snapshots)
 
     async def files(self, bucket: str | File | MemberPointer, key: str | Sequence[str] | None = None, *,
-                    nested: bool | str | tuple[str, ...] = False, concurrency: int = 16,
+                    nested: bool | str | tuple[str, ...] = False, concurrency: int = 64,
                     version_id: str | None = None, password: str | bytes | None = None,
                     keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False,
                     skipped: list[tuple[str, DeepfetchError]] | None = None) -> AsyncIterator[File]:
@@ -266,7 +276,7 @@ class Client:
             raise error
 
     async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool | str | tuple[str, ...] = True,
-                   concurrency: int = 16, version_id: str | None = None,
+                   concurrency: int = 64, version_id: str | None = None,
                    password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
                    deleted: bool = False, snapshots: bool = False,
                    skipped: list[tuple[str, DeepfetchError]] | None = None,
@@ -280,8 +290,10 @@ class Client:
         looking inside them. Pass a suffix or tuple of suffixes, for example
         `nested=(".zip", ".tar.gz")`, to probe only matching files, case insensitively.
         With the default `nested=True`, each file whose first 2 KiB name
-        a format deepfetch reads is scanned too, at one small GET per file, up to
-        `concurrency` at a time. A file that turns out not to be an Archive, or that
+        a format deepfetch reads is scanned too, up to `concurrency` probes at a
+        time. Probes of files close together share 1 MiB block reads, with four
+        blocks read ahead, so a phone extraction of 300,000 small files costs a
+        few thousand GETs, not one per file. A file that turns out not to be an Archive, or that
         deepfetch cannot open (encrypted with no password, an unsupported method,
         corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
         Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
@@ -308,7 +320,7 @@ class Client:
             async for path, record, pointer, _ in entries:
                 yield path, record, pointer
 
-    async def _discover(self, bucket, key, *, nested, concurrency=16, version_id=None, password=None,
+    async def _discover(self, bucket, key, *, nested, concurrency=64, version_id=None, password=None,
                         keys=(), deleted=False, snapshots=False, skipped=None):
         if isinstance(nested, str):
             nested = (nested,)
@@ -329,20 +341,37 @@ class Client:
     async def _walk(self, scan: Scan, base: str, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple,
                     deleted: bool, snapshots: bool, skipped: list | None,
                     ) -> AsyncIterator[tuple[str, Record, MemberPointer, bool]]:
-        async def inside(record: Record, pointer: MemberPointer, name: str) -> Scan | DeepfetchError | None:
+        def probed(record: Record, pointer: MemberPointer, name: str) -> str | None:
+            """The name of a file the walk probes, or None for a record it does not."""
+            if len(pointer.layers) >= WALK_DEPTH or record.kind != "file" or not nested or record.size == 0:
+                return None
+            if not name and pointer.source:
+                name = _decoded_name(pointer.source[0].key)
+            if isinstance(nested, tuple) and not name.lower().endswith(nested):
+                return None
+            return name
+
+        async def inside(record: Record, pointer: MemberPointer, name: str,
+                         heads: asyncio.Future | None = None) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
-            if record.kind == "file" and nested and record.size != 0:
-                if not name and pointer.source:
-                    name = _decoded_name(pointer.source[0].key)
-                if isinstance(nested, tuple) and not name.lower().endswith(nested):
+            # Its own task: the probe and scan below share block reads with the walk's other probes.
+            WINDOWED.set(True)
+            if record.kind == "file":
+                name = probed(record, pointer, name)
+                if name is None:
                     return None
-                try:
-                    head = await self.fetch(pointer, first=2048, password=password, keys=keys)
-                except ObjectChanged:
-                    raise
-                except DeepfetchError:  # a file whose bytes cannot be read is listed as a file, not reported
-                    return None
+                if heads is not None:
+                    head = (await heads).get(id(pointer))
+                    if head is None:
+                        return None
+                else:
+                    try:
+                        head = await self.fetch(pointer, first=PROBE, password=password, keys=keys)
+                    except ObjectChanged:
+                        raise
+                    except DeepfetchError:  # a file whose bytes cannot be read is listed as a file, not reported
+                        return None
                 # A UDIF DMG is known by its trailer only: a file named .dmg is scanned to find it.
                 if detect_format(head) is None and not name.lower().endswith(".dmg"):
                     return None
@@ -356,6 +385,20 @@ class Client:
                 return None if isinstance(e, NotAnArchive) and record.kind == "file" else e
 
         pending: deque[tuple[str, Record, MemberPointer, asyncio.Future]] = deque()
+        # Files of one solid block, whose probes wait for one decode of the block.
+        group: list[MemberPointer] = []
+        group_block: str | None = None
+        group_heads: asyncio.Future | None = None
+        decodes: set[asyncio.Task] = set()
+
+        def flush() -> None:
+            nonlocal group, group_block, group_heads
+            if group:
+                task = asyncio.ensure_future(self._heads(group, password, keys))
+                decodes.add(task)
+                task.add_done_callback(_settle(group_heads, decodes))
+            group, group_block, group_heads = [], None, None
+
         try:
             async with scan:
                 async for record in scan:
@@ -376,12 +419,24 @@ class Client:
                     if not nested and record.kind != "container" and not pending:
                         yield path, record, pointer, False
                         continue
-                    pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer, name))))
-                    while len(pending) >= concurrency:
+                    heads = None
+                    block = (pointer.block if isinstance(pointer.layers[-1], (TarLayer, SevenZipLayer))
+                             and probed(record, pointer, name) is not None else None)
+                    if block != group_block or len(group) >= PROBE_GROUP:
+                        flush()
+                    if block is not None:
+                        if group_heads is None:
+                            group_block, group_heads = block, asyncio.get_running_loop().create_future()
+                        group.append(pointer)
+                        heads = group_heads
+                    pending.append((path, record, pointer, asyncio.ensure_future(inside(record, pointer, name, heads))))
+                    # An open group grows past `concurrency`: its probes cannot finish before it closes.
+                    while len(pending) >= concurrency and not group:
                         async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
                                                                       password, keys, deleted, snapshots, skipped)) as items:
                             async for item in items:
                                 yield item
+            flush()
             while pending:
                 async with contextlib.aclosing(self._walk_one(pending.popleft(), nested, concurrency,
                                                               password, keys, deleted, snapshots, skipped)) as items:
@@ -402,9 +457,42 @@ class Client:
                         async for item in items:
                             yield item
         finally:
-            for *_, task in pending:
+            tasks = [task for *_, task in pending] + list(decodes)
+            if group_heads is not None:
+                group_heads.cancel()
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(*(task for *_, task in pending), return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _heads(self, pointers: list[MemberPointer], password, keys: tuple) -> dict[int, bytes]:
+        """The first PROBE bytes of each file of one solid block, by id of its pointer,
+        from one decode of the block as fetch_many runs it. A file whose bytes fail,
+        or a decode that fails, leaves files out: they are listed and not entered."""
+        from .batch import Batch, fetch_many, plan
+
+        heads: dict[int, bytes] = {}
+        for batch in plan(pointers):
+            if not isinstance(batch, Batch):
+                continue
+            try:
+                async with contextlib.aclosing(fetch_many(self, batch, stream_at=PROBE,
+                                                          **self._batch_options(DEFAULT, password, keys))) as results:
+                    async for given, result in results:
+                        if isinstance(result, bytes):
+                            heads[id(given)] = result[:PROBE]
+                        elif not isinstance(result, DeepfetchError):
+                            head = b""
+                            async with contextlib.aclosing(result) as chunks:
+                                async for chunk in chunks:
+                                    head += chunk
+                                    if len(head) >= PROBE:
+                                        break
+                            heads[id(given)] = head[:PROBE]
+            except ObjectChanged:
+                raise
+            except DeepfetchError:
+                pass
+        return heads
 
     async def _walk_one(self, item, nested: bool | tuple[str, ...], concurrency: int, password, keys: tuple, deleted: bool,
                         snapshots: bool, skipped: list | None):
@@ -431,6 +519,8 @@ class Client:
         self._check_checkpoints(checkpoints)
         password, keys = _password(password), _keys(keys)
         parent = self._opened(_root(pointer), pointer.layers, password=password, keys=keys)
+        if checkpoints is None:
+            parent = self._hold(_root(pointer), pointer.layers, parent, password, keys)
         scan = await self._scan(pointer.source, pointer.layers, parent, discover=False, series=pointer.series,
                                 chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
                                 password=password, keys=keys, deleted=deleted, snapshots=snapshots)
@@ -1134,8 +1224,27 @@ class Client:
         if container is not None:
             self._mounted.move_to_end(key)
             return container
-        parent = self._parts(source) if not above else self._opened(source, above, password=password, keys=keys)
+        if above:
+            parent = self._hold(source, above, self._opened(source, above, password=password, keys=keys),
+                                password, keys)
+        else:
+            parent = self._parts(source)
         return self._container_on(source, above, layer, parent, password, keys)
+
+    def _hold(self, source, layers: tuple[Layer, ...], parent: ByteSource, password: bytes | None, keys: tuple):
+        """`parent` for a Container: a compressed Member of at most HELD_MAX bytes
+        comes back as a HeldSource, shared by every Container on the same bytes."""
+        if (not isinstance(parent, DecodedSource) or parent.seekable or parent.size is None
+                or parent.size > HELD_MAX):
+            return parent
+        key = _mount_key(source, layers, layers[-1], password, keys)
+        held = self._held.get(key)
+        if held is None:
+            held = self._held[key] = HeldSource(parent)
+        self._held.move_to_end(key)
+        while len(self._held) > 1 and sum(h.nbytes for h in self._held.values()) > HELD_BYTES:
+            self._held.popitem(last=False)[1].drop()
+        return held
 
     def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None,
                       keys: tuple):
@@ -1167,10 +1276,12 @@ class Client:
         Image's chunk tables and decoded chunks, a FAT's pages)."""
         self._mounted[key] = container
         self._mounted.move_to_end(key)
+        if hasattr(container, "nbytes"):
+            self._sized.add(key)
         while len(self._mounted) > 1 and (
                 len(self._mounted) > self._mount_cache_size
-                or sum(getattr(c, "nbytes", 0) for c in self._mounted.values()) > MOUNT_CACHE_BYTES):
-            self._mounted.popitem(last=False)
+                or sum(getattr(self._mounted.get(k), "nbytes", 0) for k in self._sized) > MOUNT_CACHE_BYTES):
+            self._sized.discard(self._mounted.popitem(last=False)[0])
 
     def _parts(self, source: tuple[SourceObject, ...] | SourceSeries) -> Parts:
         """The storage objects a root reads: a source tuple, or a series (ADR 0010)."""
@@ -1349,6 +1460,23 @@ async def _one(record: Record) -> AsyncIterator[Record]:
 async def _each(records) -> AsyncIterator[Record]:
     for record in records:
         yield record
+
+
+def _settle(future: asyncio.Future, tasks: set):
+    """A done callback that passes a task's outcome to `future` and drops the task from `tasks`."""
+
+    def done(task: asyncio.Task) -> None:
+        tasks.discard(task)
+        if future.done():
+            return
+        if task.cancelled():
+            future.cancel()
+        elif task.exception() is not None:
+            future.set_exception(task.exception())
+        else:
+            future.set_result(task.result())
+
+    return done
 
 
 async def _primed(scan: Scan) -> Scan:

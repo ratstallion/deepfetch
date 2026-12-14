@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import collections
+import contextvars
 from typing import AsyncIterator
 
 from .errors import InvalidArchive, ObjectChanged, ShortRead
@@ -20,6 +21,14 @@ from .storage.base import ObjectReader
 
 # Ranges longer than PARALLEL_MIN are read as PIECE-byte ranges, PARALLEL at a time.
 PARALLEL_MIN, PIECE, PARALLEL = 32 << 20, 8 << 20, 4
+
+# While WINDOWED is set in a task's context, a read of at most BLOCK bytes near an
+# earlier one is served from whole BLOCK-aligned blocks that the Parts keeps, up to
+# BLOCKS of them. A walk sets it for its probes and Container scans: the many small
+# reads close together in one Archive then share a few large GETs. The first read in
+# a region reads only its own bytes, so reads far apart, as in a disk Image, stay small.
+WINDOWED = contextvars.ContextVar("deepfetch_windowed", default=False)
+BLOCK, BLOCKS, SEEN, AHEAD = 1 << 20, 64, 4096, 4  # AHEAD: blocks started past a missed one
 
 
 class Parts:
@@ -39,6 +48,8 @@ class Parts:
         self.seekable = True
         self._starts: list[int] | None = None  # start of each Part, then the total size
         self._layout: asyncio.Future | None = None  # the HEADs in flight, shared by concurrent reads
+        self._blocks: collections.OrderedDict[int, asyncio.Future] = collections.OrderedDict()
+        self._seen: collections.OrderedDict[int, None] = collections.OrderedDict()  # blocks read near lately
 
     async def starts(self) -> list[int]:
         """The offset where each Part starts, followed by the total size. Missing
@@ -119,7 +130,57 @@ class Parts:
         stop = min(end, self.size) if self.size is not None else end if end < 1 << 60 else None
         if stop is not None and stop - start > PARALLEL_MIN:
             return self._read_pieces(start, stop)
+        if WINDOWED.get() and self.size is not None and 0 < stop - start <= BLOCK and self._dense(start, stop):
+            return self._windowed(start, stop)
         return self._sequential(start, end)
+
+    def _dense(self, start: int, stop: int) -> bool:
+        """Whether a read in or just after a block read lately: then it takes whole blocks."""
+        first, last = start // BLOCK, (stop - 1) // BLOCK
+        near = any(n in self._blocks or n in self._seen for n in range(first - 1, last + 1))
+        for n in range(first, last + 1):
+            self._seen[n] = None
+            self._seen.move_to_end(n)
+        while len(self._seen) > SEEN:
+            self._seen.popitem(last=False)
+        return near
+
+    async def _windowed(self, start: int, stop: int) -> AsyncIterator[bytes]:
+        for n in range(start // BLOCK, (stop - 1) // BLOCK + 1):
+            data = await self._block(n)
+            lo, hi = max(start - n * BLOCK, 0), min(stop - n * BLOCK, len(data))
+            if lo < hi:
+                yield data if lo == 0 and hi == len(data) else data[lo:hi]
+
+    async def _block(self, n: int) -> bytes:
+        """Block n, read once however many reads want it at the same time. A miss
+        also starts the next AHEAD blocks: a walk through dense bytes goes on."""
+        future = self._blocks.get(n)
+        if future is None:
+            for m in range(n, min(n + 1 + AHEAD, -(-self.size // BLOCK))):
+                if m not in self._blocks:
+                    ahead = self._blocks[m] = asyncio.ensure_future(self._read_block(m))
+                    ahead.add_done_callback(lambda f: f.cancelled() or f.exception())  # retrieved: no warning
+            future = self._blocks[n]
+            while len(self._blocks) > BLOCKS:
+                self._blocks.popitem(last=False)
+        else:
+            self._blocks.move_to_end(n)
+        try:
+            return await asyncio.shield(future)
+        except Exception:
+            if self._blocks.get(n) is future:
+                del self._blocks[n]  # the next read tries again
+            raise
+
+    async def _read_block(self, n: int) -> bytes:
+        start, end = n * BLOCK, min((n + 1) * BLOCK, self.size)
+        chunks = [c async for c in self._sequential(start, end)]
+        data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+        if len(data) < end - start:
+            last = self.source[-1]
+            raise short_read(self, start, end, len(data), f"s3://{last.bucket}/{last.key}")
+        return data
 
     def _sequential(self, start: int, end: int) -> AsyncIterator[bytes]:
         if len(self.source) == 1 and self.series is None:

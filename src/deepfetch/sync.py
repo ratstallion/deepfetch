@@ -105,7 +105,7 @@ class SyncClient:
             keys=keys, deleted=deleted, snapshots=snapshots)))
 
     def files(self, bucket: str | File | MemberPointer, key: str | Sequence[str] | None = None, *,
-              nested: bool | str | tuple[str, ...] = False, concurrency: int = 16, version_id: str | None = None,
+              nested: bool | str | tuple[str, ...] = False, concurrency: int = 64, version_id: str | None = None,
               password: str | bytes | None = None, keys: Sequence[VolumeKey] = (), deleted: bool = False,
               snapshots: bool = False, skipped: list[tuple[str, DeepfetchError]] | None = None) -> Iterator[File]:
         """See Client.files."""
@@ -114,7 +114,7 @@ class SyncClient:
             keys=keys, deleted=deleted, snapshots=snapshots, skipped=skipped), RECORD_BATCH)
 
     def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool | str | tuple[str, ...] = True,
-             concurrency: int = 16, version_id: str | None = None, password: str | bytes | None = None,
+             concurrency: int = 64, version_id: str | None = None, password: str | bytes | None = None,
              keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False,
              skipped: list[tuple[str, DeepfetchError]] | None = None,
              ) -> Iterator[tuple[str, Record, MemberPointer]]:
