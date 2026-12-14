@@ -70,7 +70,7 @@ if TYPE_CHECKING:
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
 from .archives.tar import scan_tar
 from .archives.zip import NotZip, scan_zip
-from .parts import Parts
+from .parts import WINDOWED, Parts
 
 # The default most bytes one fetch may decode and discard to reach its start
 # ("Decide what a read inside compressed bytes may cost").
@@ -157,6 +157,7 @@ class Client:
         self.discard_limit = discard_limit
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
+        self._sized: set[tuple] = set()  # keys of mounted Containers with a cache: those with `nbytes`
         self._mount_cache_size = mount_cache_size
         self._layouts: dict = {}  # EWF Image layouts from add_layout, by the root they read
 
@@ -173,6 +174,7 @@ class Client:
             if hasattr(result, "__await__"):
                 await result
         self._mounted.clear()
+        self._sized.clear()
         self._layouts.clear()
 
     # Scan
@@ -332,6 +334,8 @@ class Client:
         async def inside(record: Record, pointer: MemberPointer, name: str) -> Scan | DeepfetchError | None:
             if len(pointer.layers) >= WALK_DEPTH:
                 return None
+            # Its own task: the probe and scan below share block reads with the walk's other probes.
+            WINDOWED.set(True)
             if record.kind == "file" and nested and record.size != 0:
                 if not name and pointer.source:
                     name = _decoded_name(pointer.source[0].key)
@@ -1166,10 +1170,12 @@ class Client:
         Image's chunk tables and decoded chunks, a FAT's pages)."""
         self._mounted[key] = container
         self._mounted.move_to_end(key)
+        if hasattr(container, "nbytes"):
+            self._sized.add(key)
         while len(self._mounted) > 1 and (
                 len(self._mounted) > self._mount_cache_size
-                or sum(getattr(c, "nbytes", 0) for c in self._mounted.values()) > MOUNT_CACHE_BYTES):
-            self._mounted.popitem(last=False)
+                or sum(getattr(self._mounted.get(k), "nbytes", 0) for k in self._sized) > MOUNT_CACHE_BYTES):
+            self._sized.discard(self._mounted.popitem(last=False)[0])
 
     def _parts(self, source: tuple[SourceObject, ...] | SourceSeries) -> Parts:
         """The storage objects a root reads: a source tuple, or a series (ADR 0010)."""

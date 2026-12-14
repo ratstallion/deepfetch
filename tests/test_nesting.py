@@ -479,3 +479,22 @@ async def test_an_invalid_nested_ewf_header_is_reported(name, signature):
         paths = [p async for p, _, _ in client.walk("b", "a.zip", skipped=skipped)]
     assert paths == [name]
     assert [(p, type(e)) for p, e in skipped] == [(name, InvalidArchive)]
+
+
+async def test_walk_probes_nearby_files_and_nested_archives_through_shared_blocks():
+    rnd = random.Random(5)
+    plain = [(f"f{i}.bin", rnd.randbytes(3000)) for i in range(200)]
+    apks = [(f"a{i}.apk", zipfix.make([(f"res/{j}.xml", b"<x/>" * 300) for j in range(20)],
+                                      compression=zipfile.ZIP_DEFLATED)) for i in range(5)]
+    reader = MemoryReader()
+    reader.put(zipfix.make(plain + apks))
+    async with Client(reader) as client:
+        files = [f async for f in client.files("b", "a.zip", nested=True)]
+        assert len(files) == 200 + 5 + 5 * 20
+        assert sum(f.is_container for f in files) == 5
+        # 305 probes and 5 Container scans in under 1 MiB: a few block reads, not one GET each.
+        assert len(reader.gets()) < 20
+        # Fetches outside a walk read only their own bytes.
+        reader.calls.clear()
+        assert await client.fetch(files[0]) == plain[0][1]
+        assert reader.gets() and all(end - start < 1 << 16 for _, _, start, end in reader.gets())
