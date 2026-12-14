@@ -4,7 +4,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
-## 1.9.0 - 2026-12-14
+## 1.9.0 - 2026-12-15
 
 ### Upgrading
 - Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, list with `files` (its default is `nested=False`) or `walk(nested=False)`, and defer expanding those images.
