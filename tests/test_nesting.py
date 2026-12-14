@@ -509,3 +509,24 @@ async def test_walk_probes_of_files_far_apart_read_only_their_own_bytes():
         assert len([f async for f in client.files("b", "a.zip", nested=True)]) == 6
         probes = [end - start for _, _, start, end in reader.gets() if end - start < 1 << 20]
         assert len(probes) >= 6 and sum(end - start for _, _, start, end in reader.gets()) < 1 << 20
+
+
+async def test_walk_probes_a_solid_block_with_one_decode(monkeypatch):
+    rnd = random.Random(8)
+    members = {f"m{i:03}.bin": rnd.randbytes(4000) for i in range(300)}
+    members["inner.zip"] = zipfix.make([("leaf.txt", b"leaf")])
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of(members), mtime=0), key="a.tgz")
+    async with Client(reader) as client:
+        fetches = []
+        fetch = client.fetch
+
+        async def counted(pointer, **kw):
+            fetches.append(pointer)
+            return await fetch(pointer, **kw)
+
+        monkeypatch.setattr(client, "fetch", counted)
+        paths = [f.path async for f in client.files("b", "a.tgz", nested=True)]
+        assert len(paths) == 302 and "inner.zip/leaf.txt" in paths
+        # Each Member probed alone would decode the stream from its start: 301 decodes.
+        assert len(fetches) <= 2
