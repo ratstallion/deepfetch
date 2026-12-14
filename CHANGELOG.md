@@ -2,6 +2,11 @@
 
 All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/): a pointer or Member key that one release writes, every later release reads and fetches (see [CONTRIBUTING.md](CONTRIBUTING.md)). Each release's full behaviour is in [docs/spec/](docs/spec/).
 
+## 1.8.1 - 2026-12-14
+
+### Changed
+- Package metadata and the copyright notice use the project maintainer's handle, `ratstallion`. Runtime behaviour and pointer formats are unchanged.
+
 ## 1.8.0 - 2026-12-13
 
 ### Upgrading
