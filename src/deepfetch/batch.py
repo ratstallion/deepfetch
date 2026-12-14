@@ -423,28 +423,23 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
     Solid blocks decode one at a time, streaming their large Members. Independent
     files then read up to ALONE at a time. Path destinations are written as their
     reads run. Writers from a context manager are opened one at a time, so a single
-    archive writer can take every file. A large file that would wait for that
-    writer is read into memory while it waits, up to HOLD bytes in all, so large
-    reads overlap. Each file's failure goes to `failed`."""
+    archive writer can take every file. A read slot hands a file in memory to a
+    write task and reads again, with up to HOLD bytes read and not yet written. A
+    large file that would wait for a busy writer is read into memory too, if it
+    fits, so large reads overlap. Each file's failure goes to `failed`."""
     options = dict(discard_limit=discard_limit, password=password, keys=keys)
     written = 0
-    held = 0
+    held = 0  # bytes read and not yet written
+    room = asyncio.Condition()
+    writes: set[asyncio.Task] = set()
+    broken: list[BaseException] = []  # a write task's error that must end the call
     one_writer = asyncio.Lock()
 
-    async def deliver(given, result, size: int | None = None) -> None:
-        nonlocal written, held
-        if isinstance(result, DeepfetchError):
-            failed.append((given, result))
-            return
-        stream = None if isinstance(result, bytes) else result
-        # Only a context-manager writer holds the lock across awaits.
-        hold = size if stream is not None and size is not None and one_writer.locked() and held + size <= HOLD else 0
-        held += hold
+    async def write(given, result) -> None:
+        nonlocal written
+        chunks = async_chunks(result) if isinstance(result, bytes) else result
         meta = given.meta if isinstance(given, File) else None
         try:
-            if hold:
-                result = b"".join([chunk async for chunk in stream])
-            chunks = async_chunks(result) if isinstance(result, bytes) else result
             async with one_writer:
                 target = open_file(given)
                 if not isinstance(target, (str, os.PathLike)):
@@ -459,11 +454,71 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
                 raise
             failed.append((given, e.with_traceback(None)))
             return
-        finally:
-            held -= hold
-            if stream is not None:
-                await stream.aclose()
         written += 1
+
+    async def write_now(given, result) -> None:
+        if isinstance(result, DeepfetchError):
+            failed.append((given, result))
+            return
+        try:
+            await write(given, result)
+        finally:
+            if not isinstance(result, bytes):
+                await result.aclose()
+
+    async def write_held(given, data: bytes) -> None:
+        nonlocal held
+        try:
+            await write(given, data)
+        finally:
+            async with room:
+                held -= len(data)
+                room.notify_all()
+
+    def done(task: asyncio.Task) -> None:
+        writes.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            broken.append(task.exception())
+
+    async def deliver(given, result, size: int | None = None) -> None:
+        """Called from a read slot. A file in memory is handed to a write task so
+        the slot can read again; files waiting to be written hold up to HOLD bytes.
+        A large file streams in the slot, unless one writer is busy and it fits."""
+        nonlocal held
+        if broken:
+            raise broken[0]
+        if isinstance(result, DeepfetchError):
+            failed.append((given, result))
+            return
+        if not isinstance(result, bytes):
+            # Only a context-manager writer holds the lock across awaits.
+            if size is None or not one_writer.locked() or held + size > HOLD:
+                await write_now(given, result)
+                return
+            async with room:
+                held += size
+            try:
+                data = b"".join([chunk async for chunk in result])
+            except DeepfetchError as e:
+                async with room:
+                    held -= size
+                    room.notify_all()
+                if _fatal(e):
+                    raise
+                failed.append((given, e.with_traceback(None)))
+                return
+            finally:
+                await result.aclose()
+            held += len(data) - size
+        else:
+            data = result
+            async with room:
+                # One file larger than HOLD still goes once nothing else is held.
+                await room.wait_for(lambda: held == 0 or held + len(data) <= HOLD)
+                held += len(data)
+        task = asyncio.create_task(write_held(given, data))
+        writes.add(task)
+        task.add_done_callback(done)
 
     batch = None
     for job in plan(pointers):
@@ -473,27 +528,37 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
             failed.append(job)
     if batch is None:
         return written
-    for block, wants in batch.blocks.items():
-        givens = [given for w in wants.values() for given in w.given]
-        left = collections.Counter(map(id, givens))  # occurrences not yet delivered
-        try:
-            async with contextlib.aclosing(fetch_many(client, Batch({block: wants}, []), stream_at=STREAM_AT,
-                                                      **options)) as results:
-                async for given, result in results:
-                    left[id(given)] -= 1
-                    await deliver(given, result)
-        except DeepfetchError as e:
-            # A shared decode that fails mid-Member ends the block: its other files fail too.
-            if _fatal(e):
-                raise
-            error = e.with_traceback(None)
-            for given in givens:
-                if left[id(given)] > 0:
-                    left[id(given)] -= 1
-                    failed.append((given, error))
-    async with contextlib.aclosing(_alone(client, batch.alone, deliver, **options)) as items:
-        async for _ in items:
-            pass
+    try:
+        for block, wants in batch.blocks.items():
+            givens = [given for w in wants.values() for given in w.given]
+            left = collections.Counter(map(id, givens))  # occurrences not yet delivered
+            try:
+                async with contextlib.aclosing(fetch_many(client, Batch({block: wants}, []), stream_at=STREAM_AT,
+                                                          **options)) as results:
+                    async for given, result in results:
+                        left[id(given)] -= 1
+                        # One decode in order: nothing to free, so write each file before the next.
+                        await write_now(given, result)
+            except DeepfetchError as e:
+                # A shared decode that fails mid-Member ends the block: its other files fail too.
+                if _fatal(e):
+                    raise
+                error = e.with_traceback(None)
+                for given in givens:
+                    if left[id(given)] > 0:
+                        left[id(given)] -= 1
+                        failed.append((given, error))
+        async with contextlib.aclosing(_alone(client, batch.alone, deliver, **options)) as items:
+            async for _ in items:
+                pass
+        while writes:
+            await asyncio.wait(set(writes))
+        if broken:
+            raise broken[0]
+    finally:
+        for task in writes:
+            task.cancel()
+        await asyncio.gather(*writes, return_exceptions=True)
     return written
 
 

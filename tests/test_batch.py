@@ -585,6 +585,30 @@ async def test_write_many_reads_large_files_ahead_while_one_writer_is_busy(monke
         assert reader.peak == 3
 
 
+async def test_write_many_keeps_reading_while_one_writer_is_slow():
+    import contextlib
+    import time
+
+    reader = MemoryReader()
+    files = {f"f{i:02}": bytes([i]) * 100 for i in range(16)}
+    for name, data in files.items():
+        reader.put(zipfix.make([(name, data)]), key=f"{name}.zip")
+    async with Client(reader) as client:
+        ptrs = [(await pointers(client, f"{name}.zip"))[name] for name in files]
+        reader.calls.clear()
+        reads_at_open = []
+
+        @contextlib.contextmanager
+        def entry(pointer):
+            reads_at_open.append(len(reader.gets()))
+            yield io.BytesIO()
+            time.sleep(0.02)  # a slow archive writer
+
+        assert await client.write_many(ptrs, entry) == len(files)
+        # Every read has run before the writer finishes its second file.
+        assert reads_at_open[2] == len(files)
+
+
 async def test_write_many_sorts_shuffled_zip_files_with_other_sources_mixed_in():
     reader = MemoryReader()
     files = {str(i): bytes([i]) * 1024 for i in range(192)}
