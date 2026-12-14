@@ -728,3 +728,31 @@ async def test_caught_storage_failure_cannot_end_a_solid_batch_silently(monkeypa
             [piece async for piece in chunks]
         with pytest.raises(OSError, match="storage interrupted"):
             await anext(files)
+
+
+@pytest.mark.parametrize("size", [0, 100, 7001])
+async def test_a_tar_pointer_with_a_wrong_size_is_refused_alone_and_in_a_batch(size):
+    files = {"a": b"x" * 7000, "b": b"y" * 300}
+    reader = MemoryReader()
+    reader.put(tar_of(files), key="t.tar")
+    reader.put(gzip.compress(tar_of(files), mtime=0), key="t.tgz")
+    async with Client(reader) as client:
+        for key in ("t.tar", "t.tgz"):
+            ptrs = await pointers(client, key)
+            edited = with_layer(ptrs["a"], size=size)
+            with pytest.raises(MemberMismatch, match="declares"):
+                await client.fetch(edited)
+            got = dict(await many(client, [edited, ptrs["b"]]))
+            assert isinstance(got[edited], MemberMismatch) and got[ptrs["b"]] == files["b"]
+
+
+async def test_a_pointer_past_the_end_of_its_block_fails_alone():
+    reader = MemoryReader()
+    reader.put(gzip.compress(tar_of(FILES), mtime=0), key="t.tgz")
+    async with Client(reader) as client:
+        ptrs = await pointers(client, "t.tgz")
+        last = max(ptrs.values(), key=lambda p: p.layers[-1].offset)
+        edited = with_layer(last, offset=last.layers[-1].offset + (1 << 20))
+        got = dict(await many(client, [*ptrs.values(), edited], discard_limit=None))
+    assert isinstance(got.pop(edited), DeepfetchError)
+    assert {p.layers[-1].name: data for p, data in got.items()} == FILES

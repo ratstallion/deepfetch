@@ -1231,16 +1231,19 @@ _HFS_FILE = HfsLayer(node=0, cnid=0, created=0, name="", size=0)
 
 
 def _mount_key(source, above: tuple[Layer, ...], layer: Layer, password: bytes | None, keys: tuple) -> tuple:
-    """The mount cache key: (source, Layers above, format, secrets). The secrets are
-    the SHA-256 of the password when a Layer above is encrypted, and of the volume
-    keys when the Layer or one above is BitLocker, so a Container mounted on
-    decrypted bytes is never reused by a call with other secrets or none."""
+    """The mount cache key: (source, Layers above, format, mount kind, secrets). The
+    kind is the vdisk or DMG `kind` the Container is built with, so a pointer with a
+    wrong kind never leaves a bad mount for correct pointers to the same bytes. The
+    secrets are the SHA-256 of the password when a Layer above is encrypted, and of
+    the volume keys when the Layer or one above is BitLocker, so a Container mounted
+    on decrypted bytes is never reused by a call with other secrets or none."""
     secret = volume = None
     if password is not None and any(_encrypted(upper) for upper in above):
         secret = hashlib.sha256(password).digest()
     if keys and (isinstance(layer, BdeLayer) or any(isinstance(upper, BdeLayer) for upper in above)):
         volume = hashlib.sha256(b"".join(k.fingerprint() for k in keys)).digest()
-    return (source, above, layer.__struct_config__.tag, secret, volume)
+    kind = layer.kind if isinstance(layer, (VdiskLayer, DmgLayer)) else None
+    return (source, above, layer.__struct_config__.tag, kind, secret, volume)
 
 
 def _encrypted(layer: Layer) -> bool:

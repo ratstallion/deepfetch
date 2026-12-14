@@ -381,6 +381,32 @@ async def _records(reader, seek_at, restart_at) -> AsyncIterator[TarRecord]:
         held = 0
 
 
+_OCTAL_MAX = 0o77777777777  # the largest size an 11-digit octal header field holds
+
+
+def check_header(block: bytes, layer: TarLayer) -> None:
+    """Raise MemberMismatch unless `block`, the Member's 512-byte header, is the one
+    the pointer names and declares the pointer's size. The hcrc check covers the
+    header bytes. The size check stops an edited pointer reading short or into the
+    next header. A PAX `size` lies outside the header and overrides its field, so
+    a field of 0, or a size the field cannot hold, is left to the hcrc check."""
+    if zlib.crc32(block) != layer.hcrc:
+        raise MemberMismatch(f"tar header at offset {layer.offset - BLOCK} belongs to a different Member "
+                             f"than {layer.name!r}")
+    if block[156:157] in _NO_DATA_TYPES:
+        declared = 0
+    else:
+        try:
+            declared = tarfile.nti(block[124:136])
+        except tarfile.InvalidHeaderError:
+            declared = None
+        if declared == 0 or layer.size > _OCTAL_MAX:
+            return
+    if declared != layer.size:
+        raise MemberMismatch(f"tar header at offset {layer.offset - BLOCK} declares {declared} bytes, "
+                             f"the pointer to {layer.name!r} declares {layer.size}")
+
+
 class TarContainer:
     """A mounted tar Archive (ADR 0007). Mounting reads nothing."""
 
@@ -399,8 +425,8 @@ class TarContainer:
 class TarMemberSource:
     """The bytes of one tar Member (storage.base.ByteSource).
 
-    The first read starts at the header block and checks its CRC-32 against
-    `hcrc`. Later reads go to the data range directly."""
+    The first read starts at the header block and checks it (`check_header`).
+    Later reads go to the data range directly."""
 
     def __init__(self, parent: ByteSource, layer: TarLayer):
         self._parent = parent
@@ -436,10 +462,7 @@ class TarMemberSource:
                     buf += chunk[: head - cstart]
                     if len(buf) < head:
                         continue
-                    if zlib.crc32(buf) != layer.hcrc:
-                        raise MemberMismatch(
-                            f"tar header at offset {layer.offset - BLOCK} belongs to a different Member "
-                            f"than {layer.name!r}")
+                    check_header(bytes(buf), layer)
                     self._checked, buf = True, None
                 piece = chunk[max(skip - cstart, 0) : want - cstart]
                 if piece:

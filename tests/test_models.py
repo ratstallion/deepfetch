@@ -1,5 +1,7 @@
+import msgspec
 import pytest
 
+from deepfetch import models
 from deepfetch.errors import InvalidPointer, UnsupportedFormat, UnsupportedPointerVersion
 from deepfetch.models import (
     EwfLayer,
@@ -124,3 +126,20 @@ def test_every_error_pickles_with_its_message_and_attributes():
     for e in cases:
         back = pickle.loads(pickle.dumps(e))
         assert type(back) is type(e) and str(back) == str(e) and vars(back) == vars(e)
+
+
+@pytest.mark.parametrize("field, value", [("lho", -5), ("csize", -1), ("usize", 1 << 63)])
+def test_a_pointer_number_out_of_range_is_invalid(field, value):
+    pointer = models.MemberPointer.of(
+        (models.SourceObject(bucket="b", key="a.zip", etag="e"),),
+        (models.ZipLayer(name="a", lho=0, hint=30, csize=1, usize=1, method=0, crc32=0, name_crc=0),))
+    raw = msgspec.json.decode(pointer.to_json())
+    raw["layers"][0][field] = value
+    with pytest.raises(InvalidPointer, match=field):
+        models.MemberPointer.decode(msgspec.json.encode(raw))
+
+
+def test_a_pointer_with_an_empty_key_is_invalid():
+    raw = {"v": 1, "source": [{"bucket": "b", "key": "", "etag": "e"}], "layers": []}
+    with pytest.raises(InvalidPointer, match="bucket and a key"):
+        models.MemberPointer.decode(msgspec.json.encode(raw))

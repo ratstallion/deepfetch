@@ -541,7 +541,7 @@ def _decode_pointer_json(raw: bytes) -> MemberPointer:
     if version < 1:
         raise InvalidPointer(f"pointer version {version} is not valid")
     try:
-        return _pointer_decoder.decode(raw)
+        pointer = _pointer_decoder.decode(raw)
     except msgspec.DecodeError as e:
         try:
             for layer in msgspec.json.decode(raw, type=_LayersOnly).layers:
@@ -550,6 +550,34 @@ def _decode_pointer_json(raw: bytes) -> MemberPointer:
         except msgspec.DecodeError:
             pass
         raise InvalidPointer(str(e)) from None
+    for obj in pointer.source:
+        if not obj.bucket or not obj.key:
+            raise InvalidPointer("a pointer source object needs a bucket and a key")
+    _check_ranges(pointer, "pointer")
+    return pointer
+
+
+_INT_MAX = (1 << 63) - 1
+
+
+def _check_ranges(value, where: str) -> None:
+    """Raise InvalidPointer for an integer outside 0 to 2**63 - 1 anywhere in a
+    decoded pointer. Offsets, sizes and counts are never negative, and storage
+    ranges are signed 64-bit, so an edited pointer fails here before any read."""
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        if not 0 <= value <= _INT_MAX:
+            raise InvalidPointer(f"{where} is {value}, outside 0 to 2**63 - 1")
+    elif isinstance(value, msgspec.Struct):
+        for name in value.__struct_fields__:
+            _check_ranges(getattr(value, name), f"{where}.{name}")
+    elif isinstance(value, (tuple, list)):
+        for i, item in enumerate(value):
+            _check_ranges(item, f"{where}[{i}]")
+    elif isinstance(value, dict):
+        for k, item in value.items():
+            _check_ranges(item, f"{where}[{k!r}]")
 
 
 class ImageFacts(msgspec.Struct, **_STRUCT):

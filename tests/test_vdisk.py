@@ -11,6 +11,7 @@ import struct
 import tarfile
 from pathlib import Path
 
+import msgspec
 import pytest
 
 import vhdx_log
@@ -269,3 +270,17 @@ async def test_a_vhdx_metadata_count_past_its_table_is_invalid():
     async with Client(reader) as client:
         with pytest.raises(InvalidArchive):
             await client.scan("b", "m.vhdx")
+
+
+async def test_a_pointer_with_a_wrong_kind_leaves_no_mount_for_the_right_one():
+    reader = MemoryReader()
+    reader.put(disk("disk.vhdx"), key="d.vhdx")
+    async with Client(reader) as client:
+        pointer = next(iter([p async for _, r, p in client.walk("b", "d.vhdx") if r.kind == "file" and r.size]))
+        want = await client.fetch(pointer)
+        wrong = msgspec.structs.replace(pointer.layers[0], kind="vhd")
+        edited = msgspec.structs.replace(pointer, layers=(wrong, *pointer.layers[1:]))
+        client._mounted.clear()
+        with pytest.raises(InvalidArchive):
+            await client.fetch(edited)
+        assert await client.fetch(pointer) == want

@@ -15,13 +15,14 @@ import zlib
 from typing import TYPE_CHECKING, AsyncIterator, Iterable, NamedTuple
 
 from .archives.tar import BLOCK as TAR_HEADER
+from .archives.tar import check_header
 from .archives.zip import ZipContainer, ZipRange, predicted_end
 from .errors import (
     CorruptData, CRCMismatch, DeepfetchError, InvalidArchive, InvalidPointer, MemberMismatch, ObjectChanged,
     ShortRead, SizeMismatch, WrongPassword,
 )
 from .models import MemberPointer, SevenZipLayer, TarLayer, ZipLayer
-from .source import read_all, short_read
+from .source import read_all
 from .storage.base import UNPINNED
 
 if TYPE_CHECKING:
@@ -160,7 +161,7 @@ class _Want:
     bytes are its tar header block. `given` holds each occurrence of its pointer.
     Bytes gather in `parts` until the decode passes `hi`."""
 
-    __slots__ = ("pointer", "layer", "head", "lo", "hi", "given", "hcrc", "crc", "streaming", "parts", "got", "done")
+    __slots__ = ("pointer", "layer", "head", "lo", "hi", "given", "header", "crc", "streaming", "parts", "got", "done")
 
     def __init__(self, pointer: MemberPointer):
         layer = pointer.layers[-1]
@@ -169,7 +170,7 @@ class _Want:
         self.lo = layer.offset - self.head
         self.hi = layer.offset + layer.size
         self.given: list[MemberPointer | str] = []
-        self.hcrc = 0
+        self.header = bytearray()
         self.crc = 0
         self.streaming = False
         self.parts: list[bytes] = []
@@ -184,10 +185,17 @@ class _Want:
         self.got += b - a
         n = min(self.layer.offset - (pos + a), b - a)
         if n > 0:
-            self.hcrc = zlib.crc32(chunk[a : a + n], self.hcrc)
+            self.header += chunk[a : a + n]
             a += n
         if a < b:
             self.parts.append(chunk if a == 0 and b == len(chunk) else chunk[a:b])
+
+    def header_ok(self) -> bool:
+        try:
+            check_header(bytes(self.header), self.layer)
+        except MemberMismatch:
+            return False
+        return True
 
     def result(self) -> bytes | DeepfetchError:
         """The Member's bytes once its own checks pass, else the error `fetch` raises."""
@@ -195,9 +203,10 @@ class _Want:
         self.parts = []
         layer = self.layer
         if isinstance(layer, TarLayer):
-            if self.hcrc != layer.hcrc:
-                return MemberMismatch(f"tar header at offset {layer.offset - TAR_HEADER} belongs to a different "
-                                      f"Member than {layer.name!r}")
+            try:
+                check_header(bytes(self.header), layer)
+            except MemberMismatch as e:
+                return e
         elif layer.crc32 is not None and zlib.crc32(data, self.crc) != layer.crc32:
             if layer.encrypted:
                 return WrongPassword(f"7z Member {layer.name!r} does not decrypt: wrong password, or corrupt")
@@ -279,7 +288,7 @@ async def _block(client: Client, wants: list[_Want], discard_limit: int | None, 
                     piece = w.parts.pop()
                     if isinstance(w.layer, SevenZipLayer):
                         w.crc = zlib.crc32(piece, w.crc)
-                    elif w.hcrc != w.layer.hcrc:
+                    elif not w.header_ok():
                         # Do not expose payload under a mismatched tar header.
                         continue
                     yield w.given[0], _Partial(piece)
@@ -291,9 +300,10 @@ async def _block(client: Client, wants: list[_Want], discard_limit: int | None, 
             if w.got == w.hi - w.lo:
                 result = w.result()
             else:
-                result = short_read(src, w.lo, w.hi, w.got, f"Member {w.layer.name!r}")
-                if _fatal(result):
-                    raise result
+                # The decode ended cleanly before this Member's end: storage faults raise
+                # inside the read, so the pointer names bytes the parent does not hold.
+                result = InvalidArchive(f"Member {w.layer.name!r}: bytes {w.lo} to {w.hi} run past the end of "
+                                        f"the {pos} bytes its block decodes to")
             for given in w.given:
                 yield given, result
     except Exception as e:
