@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from typing import ClassVar, Union
+from typing import Annotated, ClassVar, Union
 
 import msgspec
 
@@ -25,6 +25,11 @@ _BLOCK_PREFIX = "dfb1."
 BLOCK_GROUP = 64 << 20  # decoded bytes of a stream that one MemberPointer.block group spans
 
 _STRUCT = dict(frozen=True, forbid_unknown_fields=True, omit_defaults=True)
+
+# Offsets, sizes, counts and checksums in a pointer: msgspec rejects a value out of
+# range while decoding, so an edited pointer raises InvalidPointer before any read.
+U63 = Annotated[int, msgspec.Meta(ge=0, le=(1 << 63) - 1)]
+UInt = Annotated[int, msgspec.Meta(ge=0)]  # an identity value that never reaches storage
 
 _encoder = msgspec.json.Encoder(order="sorted")
 
@@ -47,7 +52,7 @@ class SourceObject(msgspec.Struct, **_STRUCT):
     key: str
     etag: str
     version_id: str | None = None
-    size: int | None = msgspec.field(default=None)
+    size: U63 | None = msgspec.field(default=None)
 
     def identity(self) -> dict:
         return {"bucket": self.bucket, "etag": self.etag, "key": self.key}
@@ -63,7 +68,7 @@ class SourceSeries(msgspec.Struct, **_STRUCT):
 
     bucket: str
     first: str
-    count: int
+    count: U63
     naming: str
     digest: str
 
@@ -94,13 +99,13 @@ class ZipLayer(_Layer, tag="zip", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("lho",)
 
     name: str
-    lho: int
-    csize: int
-    usize: int
-    method: int
-    crc32: int
-    hint: int
-    name_crc: int
+    lho: U63
+    csize: U63
+    usize: U63
+    method: U63
+    crc32: U63
+    hint: U63
+    name_crc: U63
     encrypted: bool = False
     strong: bool = False
 
@@ -113,11 +118,11 @@ class Seek(msgspec.Struct, **_STRUCT):
 
     bucket: str
     key: str
-    at: int
-    n: int
-    crc: int
-    cin: int
-    uout: int
+    at: U63
+    n: U63
+    crc: U63
+    cin: U63
+    uout: U63
 
 
 class Restart(msgspec.Struct, **_STRUCT):
@@ -126,9 +131,9 @@ class Restart(msgspec.Struct, **_STRUCT):
     the most significant bit (0 to 7), and it decodes to offset `uout`. Unlike a
     Seek it needs no index object."""
 
-    cin: int
-    uout: int
-    bit: int = 0
+    cin: U63
+    uout: U63
+    bit: U63 = 0
 
 
 class TarLayer(_Layer, tag="tar", tag_field="format", **_STRUCT):
@@ -141,9 +146,9 @@ class TarLayer(_Layer, tag="tar", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("offset",)
 
     name: str
-    offset: int
-    size: int
-    hcrc: int
+    offset: U63
+    size: U63
+    hcrc: U63
     seek: Seek | None = None
     restart: Restart | None = None
 
@@ -171,7 +176,7 @@ class VdiskLayer(_Layer, tag="vdisk", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("kind",)
 
     kind: str
-    size: int
+    size: U63
 
 
 class DmgLayer(_Layer, tag="dmg", tag_field="format", **_STRUCT):
@@ -182,7 +187,7 @@ class DmgLayer(_Layer, tag="dmg", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("kind",)
 
     kind: str
-    size: int
+    size: U63
 
 
 class EwfLayer(_Layer, tag="ewf", tag_field="format", **_STRUCT):
@@ -191,8 +196,8 @@ class EwfLayer(_Layer, tag="ewf", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ()
 
-    size: int
-    chunk: int
+    size: U63
+    chunk: U63
 
 
 class PartitionLayer(_Layer, tag="part", tag_field="format", **_STRUCT):
@@ -202,10 +207,10 @@ class PartitionLayer(_Layer, tag="part", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("start",)
 
-    index: int
-    start: int
-    size: int
-    ecrc: int
+    index: U63
+    start: U63
+    size: U63
+    ecrc: U63
 
 
 class VssLayer(_Layer, tag="vss", tag_field="format", **_STRUCT):
@@ -217,7 +222,7 @@ class VssLayer(_Layer, tag="vss", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("store",)
 
     store: str
-    size: int
+    size: U63
 
 
 class BdeLayer(_Layer, tag="bde", tag_field="format", **_STRUCT):
@@ -229,7 +234,7 @@ class BdeLayer(_Layer, tag="bde", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("volume",)
 
     volume: str
-    size: int
+    size: U63
 
 
 class L01Layer(_Layer, tag="l01", tag_field="format", **_STRUCT):
@@ -244,8 +249,8 @@ class L01Layer(_Layer, tag="l01", tag_field="format", **_STRUCT):
 
     id: str
     name: str
-    offset: int
-    size: int
+    offset: U63
+    size: U63
     md5: str | None = None
     fill: bool = False
 
@@ -261,10 +266,10 @@ class NtfsLayer(_Layer, tag="ntfs", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("record", "seq")
 
-    record: int
-    seq: int
+    record: U63
+    seq: U63
     name: str
-    size: int
+    size: U63
     stream: str = ""
     deleted: bool = False
 
@@ -281,8 +286,8 @@ class SevenZipCoder(msgspec.Struct, **_STRUCT):
     """One coder of a 7z folder: its 7z `method` ID (0x21 for LZMA2, 0x06F10701 for
     7zAES), its `props` bytes, and `size`, the bytes it outputs."""
 
-    method: int
-    size: int
+    method: U63
+    size: U63
     props: bytes = b""
 
 
@@ -291,8 +296,8 @@ class SevenZipInput(msgspec.Struct, **_STRUCT):
     stream at `pack`, `psize` bytes in the parent, decoded by `coders` in order,
     first coder first. No coders means the pack stream is the input as stored."""
 
-    pack: int
-    psize: int
+    pack: U63
+    psize: U63
     coders: tuple[SevenZipCoder, ...] = ()
 
 
@@ -310,13 +315,13 @@ class SevenZipLayer(_Layer, tag="7z", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("index",)
 
     name: str
-    index: int
-    pack: int
-    psize: int
-    size: int
+    index: U63
+    pack: U63
+    psize: U63
+    size: U63
     coders: tuple[SevenZipCoder, ...] = ()
-    offset: int = 0
-    crc32: int | None = None
+    offset: U63 = 0
+    crc32: U63 | None = None
     inputs: tuple[SevenZipInput, ...] = ()
 
     @property
@@ -343,10 +348,10 @@ class ExtLayer(_Layer, tag="ext", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("inode", "gen")
 
-    inode: int
-    gen: int
+    inode: U63
+    gen: U63
     name: str
-    size: int
+    size: U63
     journal: bool = False
 
 
@@ -361,10 +366,10 @@ class FatLayer(_Layer, tag="fat", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("entry",)
 
-    entry: int
-    ecrc: int
+    entry: U63
+    ecrc: U63
     name: str
-    size: int
+    size: U63
     deleted: bool = False
 
     def address(self) -> dict:
@@ -384,7 +389,7 @@ class ApfsVolumeLayer(_Layer, tag="apfsvol", tag_field="format", **_STRUCT):
     ADDRESS: ClassVar[tuple[str, ...]] = ("volume",)
 
     volume: str
-    snapshot: int = 0
+    snapshot: U63 = 0
 
     def address(self) -> dict:
         out = super().address()
@@ -401,10 +406,10 @@ class ApfsLayer(_Layer, tag="apfs", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("inode", "created")
 
-    inode: int
-    created: int
+    inode: U63
+    created: UInt
     name: str
-    size: int
+    size: U63
 
 
 class HfsLayer(_Layer, tag="hfs", tag_field="format", **_STRUCT):
@@ -416,11 +421,11 @@ class HfsLayer(_Layer, tag="hfs", tag_field="format", **_STRUCT):
 
     ADDRESS: ClassVar[tuple[str, ...]] = ("cnid",)
 
-    node: int
-    cnid: int
-    created: int
+    node: U63
+    cnid: U63
+    created: U63
     name: str
-    size: int
+    size: U63
 
 
 # The tagged union of every Layer type.
@@ -553,31 +558,7 @@ def _decode_pointer_json(raw: bytes) -> MemberPointer:
     for obj in pointer.source:
         if not obj.bucket or not obj.key:
             raise InvalidPointer("a pointer source object needs a bucket and a key")
-    _check_ranges(pointer, "pointer")
     return pointer
-
-
-_INT_MAX = (1 << 63) - 1
-
-
-def _check_ranges(value, where: str) -> None:
-    """Raise InvalidPointer for an integer outside 0 to 2**63 - 1 anywhere in a
-    decoded pointer. Offsets, sizes and counts are never negative, and storage
-    ranges are signed 64-bit, so an edited pointer fails here before any read."""
-    if isinstance(value, bool):
-        return
-    if isinstance(value, int):
-        if not 0 <= value <= _INT_MAX:
-            raise InvalidPointer(f"{where} is {value}, outside 0 to 2**63 - 1")
-    elif isinstance(value, msgspec.Struct):
-        for name in value.__struct_fields__:
-            _check_ranges(getattr(value, name), f"{where}.{name}")
-    elif isinstance(value, (tuple, list)):
-        for i, item in enumerate(value):
-            _check_ranges(item, f"{where}[{i}]")
-    elif isinstance(value, dict):
-        for k, item in value.items():
-            _check_ranges(item, f"{where}[{k!r}]")
 
 
 class ImageFacts(msgspec.Struct, **_STRUCT):
