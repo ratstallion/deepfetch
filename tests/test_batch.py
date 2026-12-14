@@ -540,6 +540,51 @@ async def test_write_many_mixes_independent_and_solid_members(monkeypatch):
         assert len([k for _, k, _, _ in reader.gets() if k == "a.zip"]) == 2
 
 
+class SlowReader(MemoryReader):
+    """Counts the most reads in flight at once."""
+
+    def __init__(self):
+        super().__init__(chunk=1 << 10)
+        self.active = self.peak = 0
+
+    async def read_range(self, obj, start, end):
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        try:
+            async for piece in super().read_range(obj, start, end):
+                await asyncio.sleep(0.001)
+                yield piece
+        finally:
+            self.active -= 1
+
+
+async def test_write_many_reads_large_files_ahead_while_one_writer_is_busy(monkeypatch):
+    import contextlib
+    from deepfetch import batch
+
+    monkeypatch.setattr(batch, "STREAM_AT", 1 << 10)
+    monkeypatch.setattr(batch, "HOLD", 20 << 10)
+    reader = SlowReader()
+    files = {f"f{i}": bytes([i]) * (8 << 10) for i in range(6)}
+    for name, data in files.items():
+        reader.put(zipfix.make([(name, data)], compression=zipfile.ZIP_STORED), key=f"{name}.zip")
+    async with Client(reader) as client:
+        ptrs = [(await pointers(client, f"{name}.zip"))[name] for name in files]
+        out = {}
+
+        @contextlib.contextmanager
+        def entry(pointer):
+            # One archive writer: an entry stays open across its file's chunks.
+            buf = out[pointer.layers[-1].name] = io.BytesIO()
+            yield buf
+
+        reader.peak = 0
+        assert await client.write_many(ptrs, entry) == len(files)
+        assert {name: buf.getvalue() for name, buf in out.items()} == files
+        # The writer streams one file, and the HOLD budget reads two more ahead.
+        assert reader.peak == 3
+
+
 async def test_write_many_sorts_shuffled_zip_files_with_other_sources_mixed_in():
     reader = MemoryReader()
     files = {str(i): bytes([i]) * 1024 for i in range(192)}

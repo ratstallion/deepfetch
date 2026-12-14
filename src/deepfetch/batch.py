@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 ALONE = 8  # independent requests in flight
 STREAM_AT = 16 << 20  # write_many streams files this large instead of holding them
+HOLD = 256 << 20  # bytes of such files write_many may read ahead while its one writer is busy
 ZIP_SPAN = 2 << 20
 ZIP_OUTPUT = 4 << 20
 ZIP_GAP = 512
@@ -361,7 +362,7 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
             archive = ZipContainer(ZipRange(parts, lo, await parts.get(lo, hi)))
         for given, pointer in group:
             if deliver is not None and archive is None and _large(pointer):
-                await deliver(given, client.stream(pointer, **kw))
+                await deliver(given, client.stream(pointer, **kw), _size(pointer))
                 continue
             try:
                 if archive is None:
@@ -406,9 +407,13 @@ async def _alone(client: Client, items: list[tuple[MemberPointer | str, MemberPo
         await asyncio.gather(*running, return_exceptions=True)
 
 
-def _large(pointer: MemberPointer) -> bool:
+def _size(pointer: MemberPointer) -> int | None:
     layer = pointer.layers[-1] if pointer.layers else None
-    size = layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
+    return layer.usize if isinstance(layer, ZipLayer) else getattr(layer, "size", None)
+
+
+def _large(pointer: MemberPointer) -> bool:
+    size = _size(pointer)
     return size is None or size >= STREAM_AT
 
 
@@ -418,19 +423,28 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
     Solid blocks decode one at a time, streaming their large Members. Independent
     files then read up to ALONE at a time. Path destinations are written as their
     reads run. Writers from a context manager are opened one at a time, so a single
-    archive writer can take every file. Each file's failure goes to `failed`."""
+    archive writer can take every file. A large file that would wait for that
+    writer is read into memory while it waits, up to HOLD bytes in all, so large
+    reads overlap. Each file's failure goes to `failed`."""
     options = dict(discard_limit=discard_limit, password=password, keys=keys)
     written = 0
+    held = 0
     one_writer = asyncio.Lock()
 
-    async def deliver(given, result) -> None:
-        nonlocal written
+    async def deliver(given, result, size: int | None = None) -> None:
+        nonlocal written, held
         if isinstance(result, DeepfetchError):
             failed.append((given, result))
             return
-        chunks = async_chunks(result) if isinstance(result, bytes) else result
+        stream = None if isinstance(result, bytes) else result
+        # Only a context-manager writer holds the lock across awaits.
+        hold = size if stream is not None and size is not None and one_writer.locked() and held + size <= HOLD else 0
+        held += hold
         meta = given.meta if isinstance(given, File) else None
         try:
+            if hold:
+                result = b"".join([chunk async for chunk in stream])
+            chunks = async_chunks(result) if isinstance(result, bytes) else result
             async with one_writer:
                 target = open_file(given)
                 if not isinstance(target, (str, os.PathLike)):
@@ -446,8 +460,9 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
             failed.append((given, e.with_traceback(None)))
             return
         finally:
-            if not isinstance(result, bytes):
-                await result.aclose()
+            held -= hold
+            if stream is not None:
+                await stream.aclose()
         written += 1
 
     batch = None
