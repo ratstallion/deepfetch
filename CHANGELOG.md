@@ -4,15 +4,6 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
-### Fixed
-- A failed CLI fetch preserves an existing output file.
-- Local reads distinguish replacement files with the same size and modification time. Concurrent first reads on one event loop share a single file hash.
-
-### Changed
-- Cold reads near the start of a stored ZIP member can combine its header and payload. Concurrent distant reads share header discovery.
-- Batch reads group nearby ZIP members across up to 64 inputs while retaining the same byte limits. `fetch_many` also sorts direct members of one ZIP by offset before grouping.
-- ZIP scans reuse the part of the central directory already read with the end record.
-
 ## 1.9.0 - 2026-12-14
 
 ### Upgrading
@@ -31,7 +22,14 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - Both clients offer `stream_many` to iterate file chunks while batching small reads and grouping solid blocks.
 - `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
 
+### Fixed
+- A failed CLI fetch preserves an existing output file.
+- Local reads distinguish replacement files with the same size and modification time. Concurrent first reads on one event loop share a single file hash.
+
 ### Changed
+- Cold reads near the start of a stored ZIP member can combine its header and payload. Concurrent distant reads share header discovery.
+- Batch reads group nearby ZIP members across up to 64 inputs while retaining the same byte limits. `fetch_many` also sorts direct members of one ZIP by offset before grouping.
+- ZIP scans reuse the part of the central directory already read with the end record.
 - Multi-chunk fetches accumulate bytes incrementally. Path destinations stage one file in the destination directory.
 - `fetch-many` streams files to disk and replaces each destination only after its checks pass.
 - NTFS can read scattered fragments concurrently on seekable sources. Large ranges keep streaming.
