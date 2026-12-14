@@ -1,0 +1,30 @@
+# A walk reads more bytes to send fewer requests
+
+A walk reads the first 2,048 bytes of every file to learn its format, and a Container scan makes many small reads close together. Before 1.9 each of those reads was one GET. A walk of a full file system extraction of an iPhone, 420,710 files, sent 769,473 GETs and took 813 s on a 1 GbE lab network. Request latency set the pace, not bandwidth.
+
+From 1.9 a walk's reads go through three caches that trade bytes read for requests sent:
+
+- **Windowed blocks** (`parts.py`). A read of at most `BLOCK` (1 MiB) that lands in or next to a block read lately is served from whole `BLOCK`-aligned blocks. A `Parts` keeps `BLOCKS` (64) of them, and a miss also starts the next `AHEAD` (4). The first read in a region reads only its own bytes, so reads far apart stay small. The `WINDOWED` ContextVar turns this on only inside a walk.
+- **Held decodes** (`client.py`, `source.py`). A Container on a compressed Member of at most `HELD_MAX` (64 MiB) decoded bytes reads a whole decode of the Member, kept with up to `HELD_BYTES` (256 MiB) per client.
+- **Grouped probes** (`client.py`). The files of one solid block are probed with one `fetch_many` decode, up to `PROBE_GROUP` (8,192) files a group.
+
+Measured on the lab network:
+
+| Extraction | Before | After | GETs before | GETs after | Read before | Read after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| iPhone, 420,710 files | 813 s | 171 s | 769,473 | 11,601 | 0.8 GiB | 10.3 GiB |
+| Samsung, 1,035,144 files | 2,483 s | 359 s | 1,053,488 | 25,398 | 69 GiB | 21.5 GiB |
+
+The iPhone walk reads 13 times the bytes with 66 times fewer requests. The Samsung walk reads fewer bytes as well, because held decodes stopped compressed APEX Members being decoded from their start for every read.
+
+## Considered options
+
+- **One GET per probe, more concurrency.** The request count stays at one per file, and the lab server already limited single-file reads at 64 workers (695 files/s). Rejected.
+- **A list of extensions a walk does not open, such as `.bin` and `.apk`.** It hides real Containers, since APEX and APK files hold file system images, and the cost was the per-read GET, not the files themselves. Rejected.
+- **Larger blocks.** Once nearby probes share 1 MiB blocks, larger blocks add bytes and remove few requests. Rejected.
+
+## Consequences
+
+- Where bytes cost more than requests, a walk now costs more. That holds across cloud regions, over the internet, and on metered links. Inside one region or on a local network the trade is a gain.
+- To move back towards fewer bytes, in order of effect: lower `BLOCK`, set `AHEAD` to 0, or stop setting `WINDOWED` in `_walk`'s `inside`. Lower `HELD_MAX` only if memory is the problem, since held decodes cut bytes read as well as time.
+- Each cache has a fixed bound, listed above. Outside a walk, `fetch`, `fetch_many` and `write_many` do not set `WINDOWED`, so they read only the bytes they need.
