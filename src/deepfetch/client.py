@@ -64,7 +64,7 @@ from .formats import EWF_LOGICAL, EWF_SIGNATURES, SB_OFFSET, SEVENZIP_SIGNATURE,
 from .formats import is_ext_head as _is_ext_head
 from .formats import is_tar as _is_tar
 from .formats import mount as _mount
-from .source import UNBOUNDED, DecodedSource, aclose, read_all
+from .source import UNBOUNDED, DecodedSource, HeldSource, aclose, read_all
 
 if TYPE_CHECKING:
     from .images.bde import VolumeKey
@@ -80,6 +80,9 @@ WALK_DEPTH = 32  # most Layers a walk enters
 PROBE = 2048  # first bytes a walk reads to learn a file's format
 PROBE_GROUP = 8192  # most files of one solid block whose probes share one decode
 MOUNT_CACHE_BYTES = 512 << 20  # most bytes the caches of mounted Containers hold together
+# A Container mounted on a compressed Member of at most HELD_MAX decoded bytes reads
+# it from memory, decoded once; the client keeps up to HELD_BYTES of such Members.
+HELD_MAX, HELD_BYTES = 64 << 20, 256 << 20
 
 
 class _Default:
@@ -161,6 +164,7 @@ class Client:
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
         self._sized: set[tuple] = set()  # keys of mounted Containers with a cache: those with `nbytes`
+        self._held: OrderedDict[tuple, HeldSource] = OrderedDict()
         self._mount_cache_size = mount_cache_size
         self._layouts: dict = {}  # EWF Image layouts from add_layout, by the root they read
 
@@ -178,6 +182,7 @@ class Client:
                 await result
         self._mounted.clear()
         self._sized.clear()
+        self._held.clear()
         self._layouts.clear()
 
     # Scan
@@ -514,6 +519,8 @@ class Client:
         self._check_checkpoints(checkpoints)
         password, keys = _password(password), _keys(keys)
         parent = self._opened(_root(pointer), pointer.layers, password=password, keys=keys)
+        if checkpoints is None:
+            parent = self._hold(_root(pointer), pointer.layers, parent, password, keys)
         scan = await self._scan(pointer.source, pointer.layers, parent, discover=False, series=pointer.series,
                                 chunk_size=chunk_size, concurrency=concurrency, checkpoints=checkpoints,
                                 password=password, keys=keys, deleted=deleted, snapshots=snapshots)
@@ -1216,8 +1223,27 @@ class Client:
         if container is not None:
             self._mounted.move_to_end(key)
             return container
-        parent = self._parts(source) if not above else self._opened(source, above, password=password, keys=keys)
+        if above:
+            parent = self._hold(source, above, self._opened(source, above, password=password, keys=keys),
+                                password, keys)
+        else:
+            parent = self._parts(source)
         return self._container_on(source, above, layer, parent, password, keys)
+
+    def _hold(self, source, layers: tuple[Layer, ...], parent: ByteSource, password: bytes | None, keys: tuple):
+        """`parent` for a Container: a compressed Member of at most HELD_MAX bytes
+        comes back as a HeldSource, shared by every Container on the same bytes."""
+        if (not isinstance(parent, DecodedSource) or parent.seekable or parent.size is None
+                or parent.size > HELD_MAX):
+            return parent
+        key = _mount_key(source, layers, layers[-1], password, keys)
+        held = self._held.get(key)
+        if held is None:
+            held = self._held[key] = HeldSource(parent)
+        self._held.move_to_end(key)
+        while len(self._held) > 1 and sum(h.nbytes for h in self._held.values()) > HELD_BYTES:
+            self._held.popitem(last=False)[1].drop()
+        return held
 
     def _container_on(self, source, above, layer: Layer, parent: ByteSource, password: bytes | None,
                       keys: tuple):

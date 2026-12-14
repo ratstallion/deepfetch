@@ -530,3 +530,26 @@ async def test_walk_probes_a_solid_block_with_one_decode(monkeypatch):
         assert len(paths) == 302 and "inner.zip/leaf.txt" in paths
         # Each Member probed alone would decode the stream from its start: 301 decodes.
         assert len(fetches) <= 2
+
+
+async def test_a_container_in_a_compressed_member_decodes_it_once(monkeypatch):
+    from deepfetch import source
+
+    inner = zipfix.make([(f"f{i}.txt", b"text %d " % i * 200) for i in range(200)])
+    reader = MemoryReader()
+    reader.put(zipfix.make([("inner.zip", inner)], compression=zipfile.ZIP_DEFLATED))
+    decodes = []
+    read = source.DecodedSource.read
+
+    def counted(self, start, end, **kw):
+        if self.size == len(inner):
+            decodes.append(start)
+        return read(self, start, end, **kw)
+
+    monkeypatch.setattr(source.DecodedSource, "read", counted)
+    async with Client(reader) as client:
+        files = [f async for f in client.files("b", "a.zip", nested=True)]
+        assert len(files) == 201
+        # Each read of the inner zip, for its directory and each probe, would decode inner.zip again.
+        assert len(decodes) <= 3
+        assert await client.fetch(files[5]) == b"text 4 " * 200
