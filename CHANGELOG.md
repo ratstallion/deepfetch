@@ -17,7 +17,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - Both clients offer `files(bucket, key)` to list files ready to queue, across archives and disk partitions. Each `File` carries its path, size, pointer string, Member key and metadata.
 - `files(pointer)` lists a nested archive in a fresh worker. Recursive listings mark expanded files with `is_container`.
 - `fetch(pointer, into=...)` writes to a path or an open binary writer without collecting the whole file in memory.
-- `write_many(pointers, open_file)` writes a selection to paths or binary writers. Reads overlap as in `fetch_many`, one destination is open at a time, and a file that fails its checks is reported while the rest are written.
+- `write_many(pointers, open_file)` writes a selection to paths or binary writers. Reads overlap as in `fetch_many`, paths are written alongside each other, writers from context managers open one at a time, and a file that fails its checks is reported while the rest are written.
 - A `File` passed to `fetch(into=path)` or `write_many` sets the written file's modification and access times from the source record.
 - Every call that takes a pointer also takes a `File`.
 - `walk` and `files` accept a source `version_id`.

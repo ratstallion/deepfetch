@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import os
 import zlib
 from typing import TYPE_CHECKING, AsyncIterator, Iterable, NamedTuple
 
@@ -415,9 +416,9 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
                      password: bytes | None, keys: tuple) -> int:
     """Client.write_many: run fetch_many's plan and write each file as it is read.
     Solid blocks decode one at a time, streaming their large Members. Independent
-    files then read up to ALONE at a time. Reads overlap, but one destination is
-    open at a time, so a single archive writer can take every file. Each file's
-    failure goes to `failed`."""
+    files then read up to ALONE at a time. Path destinations are written as their
+    reads run. Writers from a context manager are opened one at a time, so a single
+    archive writer can take every file. Each file's failure goes to `failed`."""
     options = dict(discard_limit=discard_limit, password=password, keys=keys)
     written = 0
     one_writer = asyncio.Lock()
@@ -428,9 +429,16 @@ async def write_many(client: Client, pointers, open_file, failed: list, *, disca
             failed.append((given, result))
             return
         chunks = async_chunks(result) if isinstance(result, bytes) else result
+        meta = given.meta if isinstance(given, File) else None
         try:
             async with one_writer:
-                with opened(open_file(given), given.meta if isinstance(given, File) else None) as output:
+                target = open_file(given)
+                if not isinstance(target, (str, os.PathLike)):
+                    with opened(target, meta) as output:
+                        await write_chunks(output, chunks)
+            if isinstance(target, (str, os.PathLike)):
+                # Separate files: write alongside the other reads.
+                with opened(target, meta) as output:
                     await write_chunks(output, chunks)
         except DeepfetchError as e:
             if _fatal(e):

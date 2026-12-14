@@ -988,10 +988,11 @@ class Client:
 
         Reads overlap as in `fetch_many`: nearby zip Members of one archive share a
         range in any input order, each solid block decodes once, and up to eight
-        reads run at a time. One destination is open at a time, so every file can
-        go into one archive writer. Files of 16 MiB or more stream to their
-        destination instead of being held in memory. Files are written as their
-        reads finish, not in input order.
+        reads run at a time. Paths are written alongside each other. Writers from a
+        context manager are opened one at a time, so every file can go into one
+        archive writer. Files of 16 MiB or more stream to their destination instead
+        of being held in memory. Files are written as their reads finish, not in
+        input order.
 
         A file whose own read or checks fail is not written, and the rest go on. With
         a list as `failed`, each such (pointer, error) is appended to it. Without
