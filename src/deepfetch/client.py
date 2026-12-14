@@ -239,7 +239,7 @@ class Client:
         return await _only_snapshots(scan, snapshots)
 
     async def files(self, bucket: str | File | MemberPointer, key: str | Sequence[str] | None = None, *,
-                    nested: bool | str | tuple[str, ...] = False, concurrency: int = 16,
+                    nested: bool | str | tuple[str, ...] = False, concurrency: int = 64,
                     version_id: str | None = None, password: str | bytes | None = None,
                     keys: Sequence[VolumeKey] = (), deleted: bool = False, snapshots: bool = False,
                     skipped: list[tuple[str, DeepfetchError]] | None = None) -> AsyncIterator[File]:
@@ -276,7 +276,7 @@ class Client:
             raise error
 
     async def walk(self, bucket: str, key: str | Sequence[str], *, nested: bool | str | tuple[str, ...] = True,
-                   concurrency: int = 16, version_id: str | None = None,
+                   concurrency: int = 64, version_id: str | None = None,
                    password: str | bytes | None = None, keys: Sequence[VolumeKey] = (),
                    deleted: bool = False, snapshots: bool = False,
                    skipped: list[tuple[str, DeepfetchError]] | None = None,
@@ -320,7 +320,7 @@ class Client:
             async for path, record, pointer, _ in entries:
                 yield path, record, pointer
 
-    async def _discover(self, bucket, key, *, nested, concurrency=16, version_id=None, password=None,
+    async def _discover(self, bucket, key, *, nested, concurrency=64, version_id=None, password=None,
                         keys=(), deleted=False, snapshots=False, skipped=None):
         if isinstance(nested, str):
             nested = (nested,)
