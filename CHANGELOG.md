@@ -7,31 +7,36 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 ## 1.9.0 - 2026-12-14
 
 ### Upgrading
-- Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, use `nested=False` and defer explicit expansion of those images.
+- Upgrade fetch workers before scanners. A 1.8 worker cannot read a pointer into a nested EWF image. During rollout, list with `files` (its default is `nested=False`) or `walk(nested=False)`, and defer expanding those images.
 
 ### Added
 - GitHub releases include an offline Linux x86-64 wheelhouse for CPython 3.11, 3.12 and 3.13.
 - Run `deepfetch doctor` to check optional codecs and native acceleration offline.
 - Build a Linux container with all optional decoders for AMD64 and ARM64. Stable releases publish it to GitHub Container Registry.
 - Workers can fetch files inside a complete single-segment EWF image in a seekable member of known length.
-- `manifest(pointer)` lists a nested archive in a fresh worker. Recursive listings mark expanded files with `is_container`.
-- `write_many(pointers, open_file)` groups reads and writes one binary destination at a time.
-- Both clients offer `manifest(bucket, key)` to list files with encoded pointers across archives and disk partitions.
+- Both clients offer `files(bucket, key)` to list files ready to queue, across archives and disk partitions. Each `File` carries its path, size, pointer string, Member key and metadata.
+- `files(pointer)` lists a nested archive in a fresh worker. Recursive listings mark expanded files with `is_container`.
 - `fetch(pointer, into=...)` writes to a path or an open binary writer without collecting the whole file in memory.
-- `walk` and `manifest` accept a source `version_id`.
-- Both clients offer `stream_many` to iterate file chunks while batching small reads and grouping solid blocks.
+- `write_many(pointers, open_file)` writes a selection to paths or binary writers. Reads overlap as in `fetch_many`, one destination is open at a time, and a file that fails its checks is reported while the rest are written.
+- A `File` passed to `fetch(into=path)` or `write_many` sets the written file's modification and access times from the source record.
+- Every call that takes a pointer also takes a `File`.
+- `walk` and `files` accept a source `version_id`.
 - `walk` accepts a suffix or tuple of suffixes in `nested` to limit file probes. The default still checks every eligible file.
 
 ### Fixed
 - A failed CLI fetch preserves an existing output file.
+- A tar fetch checks the pointer's size against the Member's header, so an edited size raises MemberMismatch instead of returning short or over-long bytes.
+- A pointer with a negative or out-of-range number, or an empty bucket or key, raises InvalidPointer before any read.
+- In `fetch_many`, a pointer that runs past the end of its decoded block fails alone instead of stopping the batch.
+- A pointer with a wrong vdisk or DMG kind no longer leaves a mount that breaks correct pointers to the same image on that client.
 - Local reads distinguish replacement files with the same size and modification time. Concurrent first reads on one event loop share a single file hash.
 
 ### Changed
 - Cold reads near the start of a stored ZIP member can combine its header and payload. Concurrent distant reads share header discovery.
-- Batch reads group nearby ZIP members across up to 64 inputs while retaining the same byte limits. `fetch_many` also sorts direct members of one ZIP by offset before grouping.
+- Batch reads group nearby ZIP members of each archive across the whole selection, in any input order, within the same byte limits.
 - ZIP scans reuse the part of the central directory already read with the end record.
-- Multi-chunk fetches accumulate bytes incrementally. Path destinations stage one file in the destination directory.
-- `fetch-many` streams files to disk and replaces each destination only after its checks pass.
+- Multi-chunk fetches accumulate bytes incrementally. A path destination follows a link, keeps an existing file's permission bits and stages one file beside it.
+- `fetch-many` writes files through `write_many` and replaces each destination only after its checks pass.
 - NTFS can read scattered fragments concurrently on seekable sources. Large ranges keep streaming.
 - `fetch_many` can read nearby stored and Deflate ZIP Members in one request. Each Member retains its own checks and result.
 - Parallel reads can pass large storage chunks through without first joining them into one range buffer.

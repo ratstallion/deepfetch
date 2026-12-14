@@ -133,7 +133,7 @@ def _doctor(args) -> int:
         fallback = "Python fallback" if extra in ("ntfs", "lzfse") else "unavailable"
         print(f"{extra}: {'available' if available else fallback}")
     if missing:
-        print("Check optional dependencies: " + ", ".join(missing))
+        print(f'Missing: {", ".join(missing)}. Install with: python -m pip install "deepfetch[{",".join(missing)}]"')
         if "ntfs" in missing or "lzfse" in missing:
             print("A Python fallback works without native acceleration.")
     return int(args.strict and bool(missing))

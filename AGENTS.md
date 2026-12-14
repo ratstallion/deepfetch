@@ -35,7 +35,7 @@ An installed extra that cannot be used (`lzfse` on Windows, a broken install) em
 - `Record`: one scanned entry. `kind` is `file`, `dir`, `link`, `container` (partition, volume, snapshot) or `other`. `path` is relative to its parent. `size` is int, or None when unknown until decoded.
 - `MemberPointer`: where a Member's bytes are, through every Layer. `str(pointer)` is `dfp1.…`, the string to queue or store. `MemberPointer.decode(s)` parses one. It pins the object's ETag.
 - Member key: `pointer.key()`, `dfk1.…`. Stable across releases and the same for every hard-linked name. Use it as the database key.
-- `manifest()` yields files with encoded pointers. `write_manifest()` saves a full Scan as JSON Lines. A Scan iterates once.
+- `files()` yields `File`s: path, size, pointer string, Member key and metadata, ready to queue. A Manifest is a saved scan: `write_manifest()` writes a Scan as JSON Lines. A Scan iterates once.
 
 ## API
 
@@ -43,26 +43,29 @@ An installed extra that cannot be used (`lzfse` on Windows, a broken install) em
 Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard_limit=64 << 20, **s3store_kwargs)
 SyncClient(...)   # same arguments and methods, blocking; one per process, shared by threads; close() or `with`
 
-client.manifest(bucket, key_or_parts, *, nested=False, skipped=None, **options)  # async iterator of ManifestEntry
-client.manifest(pointer)  # children with their own pointers, paths relative to the supplied member
-await client.write_many(pointers, open_file)  # binary context manager per pointer, returns count
+client.files(bucket, key_or_parts, *, nested=False, concurrency=16, version_id=None, password=None, keys=(),
+             deleted=False, snapshots=False, skipped=None) -> AsyncIterator[File]
+client.files(pointer_or_file, ...)  # the files inside one file, paths relative to it; NotAnArchive if none
 await client.fetch(pointer, into=path_or_binary_writer)  # complete read, returns None
+await client.write_many(pointers, open_file, *, discard_limit=..., password=None, keys=(), failed=None) -> int
+    # open_file(pointer) returns a path or a binary context manager; failed collects (pointer, error)
 
 await client.scan(bucket, key_or_parts, *, version_id=None, chunk_size=8 << 20, concurrency=4, checkpoints=None,
                   password=None, keys=(), deleted=False, snapshots=False) -> Scan
 await client.scan_member(pointer, *, chunk_size=8 << 20, concurrency=4, checkpoints=None, password=None,
                          keys=(), deleted=False, snapshots=False) -> Scan
-client.walk(bucket, key, *, nested=True, concurrency=16, password=None, keys=(), deleted=False,
+client.walk(bucket, key, *, nested=True, concurrency=16, version_id=None, password=None, keys=(), deleted=False,
             snapshots=False, skipped=None) -> AsyncIterator[tuple[str, Record, MemberPointer]]
+    # nested: True, False, or a suffix or tuple of suffixes to probe
 await client.fetch(pointer, *, first=None, raw=False, discard_limit=..., password=None, keys=()) -> bytes
 client.fetch_many(pointers, *, discard_limit=..., password=None, keys=()) -> AsyncIterator[tuple[MemberPointer | str, bytes | DeepfetchError]]
-client.stream_many(pointers, *, stream_at=16 << 20, discard_limit=..., password=None, keys=()) -> AsyncIterator[tuple[MemberPointer | str, AsyncIterator[bytes]]]
 await client.layout(pointer) -> bytes | None
 client.add_layout(layout: bytes) -> None
 client.stream(pointer, *, raw=False, discard_limit=..., password=None, keys=()) -> AsyncIterator[bytes]
 await client.write_manifest(scan, out, *, gzip=False) -> int
 await client.read_manifest(source) -> Scan
 
+file.path, file.name, file.size, file.pointer, file.key, file.meta, file.is_container
 scan.header                  # ManifestHeader; scan.header.image holds an E01's stored hashes and case fields
 scan.pointer(record)         # MemberPointer
 record.meta()                # dict: mtime, atime, ctime, btime, fn_* (NTFS), mode, uid, gid, uname, gname, attrib
@@ -70,9 +73,9 @@ deepfetch.detect_format(first_2_kib) -> str | None
 deepfetch.VolumeKey.recovery(digits) | .password(text) | .startup_key(bek_bytes) | .fvek(raw)
 ```
 
-- `pointer` arguments take a `MemberPointer` or its string.
+- `pointer` arguments take a `MemberPointer`, its string or a `File`. `fetch(file, into=path)` and `write_many` set a File's `mtime` and `atime` on a written path; `ctime` and `btime` stay in `meta`.
 - `fetch` and `stream` check size and CRC. `stream` checks at the end, so its bytes are unverified until the loop ends cleanly.
-- Use `stream_many` for mixed sizes. Finish each inner iterator before advancing. Solid blocks decode once. Repeated and overlapping results can still buffer entire files.
+- Use `write_many` for a selection of mixed sizes: it overlaps reads, decodes each solid block once, streams files of 16 MiB or more and opens one destination at a time.
 - Group pointers with the same non-null `pointer.block` into one `fetch_many` job. Each block yields results in archive order. Check each result for `DeepfetchError`. Storage errors raise. Pass nearby ZIP pointers together when available. A batch can share their storage reads. Use walk with nested=False to skip file probes or a suffix tuple to select them.
 - For EWF Images, store the scanner's `await client.layout(pointer)` bytes and call `client.add_layout(blob)` once per worker before the first fetch. See [Store an E01 layout](docs/guide.md#store-an-e01-layout).
 - Upgrade workers before scanners. A 1.7 worker rejects a tar.bz2 pointer with a bzip2 restart point.

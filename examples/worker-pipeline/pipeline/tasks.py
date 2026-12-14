@@ -5,8 +5,8 @@ stage that needs a file's bytes fetches them from the pointer alone, in its own
 process, so a run shows that a pointer made by one worker delivers the right
 bytes to another.
 
-  scan     scan an object, or scan_member a nested Archive or partition;
-           partitions go back to this queue, files go to fetch
+  scan     list an object's files, across its partitions and volumes, or the
+           files inside a nested Archive; each file goes to fetch
   fetch    fetch a file, hash it, guess its type from magic bytes, and write its
            doc with the metadata from the scan record; a file whose first bytes
            name a format deepfetch reads goes back to scan
@@ -76,48 +76,42 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def dispatch(scan, source_key: str, parent: str) -> int:
-    """Queue each record of a Scan: partitions to scan, files to fetch with their
-    metadata. The fetch worker sends a file that holds an Archive back to scan."""
+def dispatch(files, source_key: str, parent: str) -> int:
+    """Queue each listed file to fetch with its metadata. The fetch worker sends a
+    file that holds an Archive back to scan."""
     n = 0
-    for record in scan:
-        path = f"{parent}/{record.path}" if parent else record.path or "media"
-        pointer = str(scan.pointer(record))
-        if record.kind == "container":
-            scan_member.send(source_key, path, pointer)
-        elif record.kind == "file":
-            meta = record.meta() if hasattr(record, "meta") else {}
-            fetch_file.send(source_key, path, pointer, record.size, meta)
+    for file in files:
+        path = f"{parent}/{file.path}" if parent else file.path or "media"
+        fetch_file.send(source_key, path, file.pointer, file.size, file.meta)
         n += 1
     return n
 
 
 @dramatiq.actor(queue_name=SCAN, max_retries=3, time_limit=3_600_000)
 def scan_object(source_key: str):
-    scan = client().scan(BUCKET, source_key)
-    if scan.header.image is not None:  # an E01 or Ex01: its stored hashes and case fields
-        db().sources.update_one({"_id": source_key}, {"$set": {"image": msgspec.to_builtins(scan.header.image)}},
-                                upsert=True)
-    n = dispatch(scan, source_key, "")
-    print(f"[{HOST}] scan {source_key}: {n} records", flush=True)
+    with client().scan(BUCKET, source_key) as scan:  # the header alone; files() reuses the mount
+        image = scan.header.image
+    if image is not None:  # an E01 or Ex01: its stored hashes and case fields
+        db().sources.update_one({"_id": source_key}, {"$set": {"image": msgspec.to_builtins(image)}}, upsert=True)
+    n = dispatch(client().files(BUCKET, source_key), source_key, "")
+    print(f"[{HOST}] scan {source_key}: {n} files", flush=True)
 
 
 @dramatiq.actor(queue_name=SCAN, max_retries=3, time_limit=3_600_000)
 def scan_member(source_key: str, path: str, pointer: str, size: int | None = None, meta: dict | None = None):
     try:
-        n = dispatch(client().scan_member(pointer), source_key, path)
+        n = dispatch(client().files(pointer), source_key, path)
     except errors.ObjectChanged as e:
         changed(source_key, e)  # retrying the same pointer cannot help
         return
     except errors.DeepfetchError as e:
-        # NotAnArchive: a partition with no Filesystem deepfetch reads, or a file whose
-        # first bytes only looked like an Archive. Anything else (encrypted, corrupt) is
-        # logged. Either way the bytes are kept as a file.
+        # NotAnArchive: a file whose first bytes only looked like an Archive. Anything
+        # else (encrypted, corrupt) is logged. Either way the bytes are kept as a file.
         if not isinstance(e, NotAnArchive):
             print(f"[{HOST}] {path} does not open: {type(e).__name__}: {e}", flush=True)
         fetch_file.send(source_key, path, pointer, size, meta or {}, probed=True)
         return
-    print(f"[{HOST}] scan {path}: {n} records", flush=True)
+    print(f"[{HOST}] scan {path}: {n} files", flush=True)
 
 
 MAGIC = [(b"MZ", "pe"), (b"PK\x03\x04", "zip"), (b"\x7fELF", "elf"), (b"%PDF", "pdf"), (b"\x89PNG", "png"),

@@ -4,7 +4,7 @@ A queue-driven pipeline of dramatiq workers over RabbitMQ, Mongo and RustFS (an 
 
 | Queue | Worker does |
 | --- | --- |
-| `deepfetch-scan` | `scan` an object, or `scan_member` a nested Archive or partition. Partitions go back to this queue; files go to fetch with their metadata. |
+| `deepfetch-scan` | List an object's files with `files(bucket, key)`, across its partitions and volumes, or the files inside a nested Archive with `files(pointer)`. Each file goes to fetch with its metadata. |
 | `deepfetch-fetch` | Fetches the file from its pointer, hashes it and guesses its type from magic bytes. A file whose first bytes name a format deepfetch reads (`detect_format`) goes back to scan. Writes one doc per file. |
 | `deepfetch-batch` | Claims one source's `FETCHED` docs into batches of up to 500. |
 | `deepfetch-verify` | Fetches each batched file again from the pointer stored in Mongo and checks the SHA-256 of the first fetch. |
@@ -24,7 +24,7 @@ Each file has one doc in `deepfetch_example.files`:
 | `status` | `FETCHED`, `BATCHED`, `VERIFIED`, `UNREADABLE`, `CHANGED` (the object was replaced after its scan, also set as `changed` on the source) or `VERIFY_FAILED`, with `error` holding the deepfetch exception when one was raised. A `ShortRead` is retried once, then marked `UNREADABLE` |
 | `fetched_by`, `verified_by`, `fetch_count` | Which container did each stage, and how many times the fetch ran |
 
-`pointer`, `member_key` and `meta` come from deepfetch. For an E01 or Ex01, the scan worker also stores the Image's own facts (`scan.header.image`: the MD5 and SHA-1 the imager stored, case number, examiner, acquisition date and so on) on the source's doc in `deepfetch_example.sources`. Everything else is this example's own bookkeeping.
+`pointer`, `member_key` and `meta` come from deepfetch. For an E01 or Ex01, the scan worker also reads the scan header and stores the Image's own facts (`scan.header.image`: the MD5 and SHA-1 the imager stored, case number, examiner, acquisition date and so on) on the source's doc in `deepfetch_example.sources`. Everything else is this example's own bookkeeping.
 
 ## Run
 

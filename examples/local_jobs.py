@@ -1,4 +1,4 @@
-"""Scan locally, then read with a fresh worker.
+"""List locally, then read with a fresh worker.
 
 python examples/local_jobs.py /data src fs.zip
 python examples/local_jobs.py /data src fs.7z --batch
@@ -9,23 +9,34 @@ import argparse
 import asyncio
 import hashlib
 from contextlib import aclosing, closing
+from itertools import islice
 
 import deepfetch
 
 
-def show(pointer, size, digest):
-    print(deepfetch.MemberPointer.decode(pointer).key(), size, digest.hexdigest())
+class Digest:
+    """A binary writer that hashes what write_many gives it, for one file."""
+
+    def __init__(self, file: deepfetch.File):
+        self.file, self.size, self.digest = file, 0, hashlib.sha256()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if exc[0] is None:
+            print(self.file.key, self.size, self.digest.hexdigest())
+
+    def write(self, chunk: bytes) -> int:
+        self.digest.update(chunk)
+        self.size += len(chunk)
+        return len(chunk)
 
 
 def run(args):
-    files = []
     with deepfetch.SyncClient(deepfetch.LocalReader(args.root)) as scanner:
-        with closing(scanner.walk(args.bucket, args.key, nested=False)) as records:
-            for _, record, pointer in records:
-                if record.kind == "file":
-                    files.append(str(pointer))
-                    if not args.batch:
-                        break
+        with closing(scanner.files(args.bucket, args.key)) as listing:
+            files = list(islice(listing, None if args.batch else 1))
         if not files:
             raise SystemExit("No files found")
         layout = scanner.layout(files[0])
@@ -33,24 +44,17 @@ def run(args):
     with deepfetch.SyncClient(deepfetch.LocalReader(args.root)) as worker:
         if layout is not None:
             worker.add_layout(layout)
-        with closing(worker.stream_many(files)) as results:
-            for pointer, chunks in results:
-                size, digest = 0, hashlib.sha256()
-                for chunk in chunks:
-                    digest.update(chunk)
-                    size += len(chunk)
-                show(pointer, size, digest)
+        worker.write_many(files, Digest)
 
 
 async def run_async(args):
-    files = []
     async with deepfetch.Client(deepfetch.LocalReader(args.root)) as scanner:
-        async with aclosing(scanner.walk(args.bucket, args.key, nested=False)) as records:
-            async for _, record, pointer in records:
-                if record.kind == "file":
-                    files.append(str(pointer))
-                    if not args.batch:
-                        break
+        async with aclosing(scanner.files(args.bucket, args.key)) as listing:
+            files = []
+            async for file in listing:
+                files.append(file)
+                if not args.batch:
+                    break
         if not files:
             raise SystemExit("No files found")
         layout = await scanner.layout(files[0])
@@ -58,13 +62,7 @@ async def run_async(args):
     async with deepfetch.Client(deepfetch.LocalReader(args.root)) as worker:
         if layout is not None:
             worker.add_layout(layout)
-        async with aclosing(worker.stream_many(files)) as results:
-            async for pointer, chunks in results:
-                size, digest = 0, hashlib.sha256()
-                async for chunk in chunks:
-                    digest.update(chunk)
-                    size += len(chunk)
-                show(pointer, size, digest)
+        await worker.write_many(files, Digest)
 
 
 if __name__ == "__main__":

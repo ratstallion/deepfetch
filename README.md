@@ -14,7 +14,7 @@ The [installation guide](https://github.com/ratstallion/deepfetch/blob/main/docs
 
 ## Try it on local files
 
-These examples require deepfetch 1.9 or later. This example creates a ZIP in a temporary directory and reads one file. It needs no cloud account or sample data.
+These examples need deepfetch 1.9 or later. This one makes a ZIP in a temporary directory and reads one file from it. It needs no cloud account or sample data.
 
 ```python
 from pathlib import Path
@@ -27,42 +27,46 @@ with TemporaryDirectory() as root:
     with ZipFile(Path(root) / "sample.zip", "w") as archive:
         archive.writestr("notes.txt", "hello")
     with deepfetch.SyncClient(deepfetch.LocalReader(root)) as client:
-        for file in client.manifest(".", "sample.zip"):
-            print(client.fetch(file.pointer).decode())  # hello
+        for file in client.files(".", "sample.zip"):
+            print(file.path, file.meta["mtime"], client.fetch(file).decode())  # notes.txt 2026-... hello
 ```
 
-`LocalReader(root)` reads `root/bucket/key`. Here the bucket is `.`. For S3, use `SyncClient()` with a bucket and object key. The async equivalent is `Client()`.
+`LocalReader(root)` reads `root/bucket/key`, and here the bucket is `.`. For S3, use `SyncClient()` with a bucket and an object key. `Client()` is the async equivalent.
 
 ## Dispatch files to workers
 
-In 1.9, use `manifest` to discover files and `fetch` to read them. Each entry has a display path, a name, a size in bytes when known and a pointer string. Queue the pointer even if two paths match. A separate worker can read it without the original manifest.
+`files` lists the files of an object and `fetch` reads one. Each `File` has a path, a name, a size in bytes when known, a pointer string and `meta`, the file's timestamps, mode, owner and attributes as the format stores them. Queue the pointer, and store `meta` with it for a forensic record. A separate worker reads the pointer without listing the source again. Two files with the same path have different pointers.
 
 ```python
 def dispatch(client, bucket, key, queue):
-    for file in client.manifest(bucket, key):
-        queue.send({"path": file.path, "size": file.size, "pointer": file.pointer})
+    for file in client.files(bucket, key):
+        queue.send({"path": file.path, "pointer": file.pointer, "key": file.key, "meta": file.meta})
 
 
 def dispatch_children(client, message, queue):
-    for child in client.manifest(message["pointer"]):
-        queue.send({"parent_pointer": message["pointer"], "path": child.path, "pointer": child.pointer})
+    try:
+        children = list(client.files(message["pointer"]))
+    except deepfetch.NotAnArchive:
+        return  # an ordinary file
+    for child in children:
+        queue.send({"parent": message["key"], "path": child.path, "pointer": child.pointer, "key": child.key})
 
 
 def read_message(client, message):
     return client.fetch(message["pointer"])
 
 
-def copy_message(client, message, destination):
-    client.fetch(message["pointer"], into=destination)
+def copy_message(client, message, path):
+    client.fetch(message["pointer"], into=path)
 ```
 
-Keep a `SyncClient()` open in each worker. Use `read_message` when the consumer requires the whole file in memory. For arbitrary sizes, pass `copy_message` a path you control or an open binary writer. A path changes only after a successful read. Discard a failed writer's output, including any unfinished archive.
+Keep one `SyncClient()` open in each worker. `read_message` returns the whole file in memory. For files of any size, pass `copy_message` a path or an open binary writer. A path is replaced only after every check passes. Discard a failed writer's output, including any unfinished archive. `file.key` is a stable database key for the file.
 
-When a worker recognises an archive, call `dispatch_children`. Each child has its own pointer. Use the same `read_message` for a file at any depth. Store parent relationships separately.
+`files` lists the archives inside an object as files. A worker that fetches one can list it with `dispatch_children`, at any depth. To expand every archive at ingest instead, pass `nested=True`, and skip files whose `is_container` is set when you want only the files inside. Finish the iteration before marking discovery complete. The [worker guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#dispatch-files-to-workers) covers incomplete listings and async clients.
 
-For recursive discovery at ingest, use `manifest(bucket, key, nested=True)`. Skip entries with `file.is_container` when you only want the files inside expanded archives. Finish iteration before marking discovery complete. The [worker guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#dispatch-files-to-workers) covers partial results, direct ZIP output and async clients.
+To fetch a selection at once, `write_many(files, open_file)` writes each file where `open_file(file)` says: a path, or a binary writer such as a ZIP entry. It overlaps reads, shares ranges between nearby ZIP files and decompresses each solid block once, in any input order. A file that fails its checks is reported and the rest are written. `fetch_many(files)` does the same for files that fit in memory, and yields each one with its bytes or its error.
 
-When writing a selection to a ZIP, `write_many(pointers, open_file)` groups reads and opens one output at a time. If several files fit in memory, `fetch_many(pointers)` can combine nearby reads and share decompression. It yields each pointer with its bytes or an error, possibly out of order. The [recipes](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md#recipes) cover chunk consumers and lower-level scans.
+When `fetch(file, into=path)` or `write_many` writes a `File` to a path, it sets the file's modification and access times from `meta`. Linux cannot set a file's change or creation time, so those stay in `meta` only.
 
 ## What it reads
 
@@ -81,11 +85,13 @@ Every file comes with its metadata as the format stored it: all timestamps at th
 deepfetch ls s3://bucket/disk.E01
 deepfetch --local data ls s3://evidence/laptop.E01
 deepfetch fetch dfp1.… -o out.bin --password …
+deepfetch fetch-many pointers.txt -o out/
 deepfetch manifest s3://bucket/dump.zip -o dump.jsonl
 deepfetch check-store s3://bucket/prefix
+deepfetch doctor
 ```
 
-`ls` prints every file at every depth: path, kind, size and pointer. `check-store` checks that an S3-compatible endpoint supports every call deepfetch makes.
+`ls` prints every file at every depth: path, kind, size and pointer. `fetch-many` writes each pointer's file under its Member key. `manifest` saves a full scan as a JSON Lines Manifest. `check-store` checks that an S3-compatible endpoint supports every call deepfetch makes. `doctor` reports which optional decoders are installed.
 
 ## Docs
 

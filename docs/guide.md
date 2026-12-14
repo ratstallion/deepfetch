@@ -32,25 +32,31 @@ Capitalized words such as Archive, Member and Layer are terms with one meaning e
 - **Member pointer.** A Member is one file inside an Archive, Image or Filesystem. Its pointer, a `MemberPointer` whose `str()` is `dfp1.…`, says exactly where its bytes are, through every Layer: E01, then partition, then NTFS, then zip, then the file. A worker fetches the file from the pointer alone, with no scan and usually one ranged GET. A pointer pins the object's ETag, so it never returns bytes from a replaced object.
 - **Member key.** `pointer.key()`, a `dfk1.…` string that names the file, not its location details. Use it as a database key: it is the same for every pointer to the same file, including every hard-linked name of one file.
 
-A **Manifest** lists the files available for retrieval. Use `manifest()` for queue-ready entries. To save a full scan as JSON Lines for later dispatch, use `write_manifest()`.
+A **Manifest** is a saved scan: a JSON Lines file of every record, written by `write_manifest()` and read by `read_manifest()`. To list files ready to queue, use `files()`.
 
 ## Dispatch files to workers
 
-In 1.9, keep one client open per worker process. A manifest yields only files, including files inside partitions and volumes. The pointer is a string ready for JSON, a queue or a database. It pins the source. A worker needs access to that source and any required decryption secrets. It does not need a copy of the listing.
+Keep one client open per worker process. `files` yields only files, including those inside partitions and volumes. Each `File` has:
+
+| Field | Holds |
+| --- | --- |
+| `path`, `name` | The display path, `/`-joined across partitions and nested archives, and its last component. Paths can repeat. A bare compressed stream can have an empty path. |
+| `size` | Bytes, or `None` when the format does not store it |
+| `pointer` | The `dfp1.` pointer string, ready for JSON, a queue or a database. It pins the source. |
+| `key` | The Member key, a stable database key for the file |
+| `meta` | Timestamps, mode, owner and attributes as the format stores them (see [Records and metadata](#records-and-metadata)) |
+| `is_container` | Whether the listing went inside the file (`nested=True`) |
+
+A worker needs access to the source and any decryption secrets. It does not need the listing.
 
 ```python
 def ingest(client, bucket, key, queue):
-    for file in client.manifest(bucket, key):
-        queue.send({"path": file.path, "size": file.size, "pointer": file.pointer})
+    for file in client.files(bucket, key):
+        queue.send({"path": file.path, "pointer": file.pointer, "key": file.key, "meta": file.meta})
 
 
 def prepare_file(client, job, local_path):
     client.fetch(job["pointer"], into=local_path)
-
-
-def add_to_bundle(client, job, bundle, output_name):
-    with bundle.open(output_name, "w", force_zip64=True) as target:
-        client.fetch(job["pointer"], into=target)
 
 
 def write_bundle(client, bundle, output_names):
@@ -60,22 +66,25 @@ def write_bundle(client, bundle, output_names):
     return client.write_many(output_names, open_file)
 ```
 
-Here `bundle` is a writable Python `zipfile.ZipFile`. For a selection, `output_names` maps each distinct pointer to a unique output name. Use `write_bundle` so Deepfetch can combine nearby reads and share decoding. The callback receives the original pointer and returns a synchronous context manager for an open binary writer. Output order can differ from input order. The first error stops the operation. On success the method returns the number of outputs. With the async client use `await client.write_many(...)` and a writer that accepts writes on a worker thread.
+Here `bundle` is a writable `zipfile.ZipFile`, and `output_names` maps each distinct pointer to a unique output name. `write_many` calls `open_file` with each pointer as given. It accepts a path, or a context manager that yields a binary writer, and opens one at a time, so a single archive writer can take every file. It overlaps up to eight reads, shares ranges between nearby ZIP files in any input order and decodes each solid block once. Files of 16 MiB or more stream to their destination. Files are written as their reads finish, not in input order. It returns the number of files written.
 
-Choose unique output names yourself. Paths in the source can repeat and need not be valid local paths. Publish a bundle only after all reads and the final close succeed. A failed write to an open stream can leave partial or unchecked bytes. Discard the unfinished bundle on failure.
+A file whose own read or checks fail is not written, and the rest go on. Pass `failed=[]` to collect each (pointer, error) pair. Without it, the first error raises once every other file is written. A storage error, such as `ObjectChanged` or `ShortRead`, raises at once. A failed file can leave partial bytes in a writer you supplied, so discard an unfinished bundle on any error.
 
-- Use `fetch(pointer)` for a consumer that requires bytes in memory. Use `into=` for a destination that accepts incremental writes, regardless of file size. The return value with `into=` is `None`. On POSIX, a path destination replaces the file with a private temporary file, normally mode `0600`. To share output with another account, set permissions after a successful fetch or supply a binary writer you control.
-- A path requires an existing parent directory and space for a temporary file. Deepfetch replaces the path only on success. An open binary writer stays open. Its synchronous `write` must return a byte count. The async client runs writes in a worker thread.
-- An entry's `name` is the final component of its display `path`. A bare compressed stream can have an empty path and a size of `None`.
-- By default, an archive within a file appears once as a file. Use `nested=True` or a tuple of suffixes to include both nested archives and their contents. This probes eligible files and can cost extra reads. See [nested discovery](#list-everything-at-every-depth) for the limits.
-- Finish iteration before marking ingestion complete. If a container scan fails, the default reports the first recorded skip at the end. To accept partial listings, create `errors = []`, pass `skipped=errors` and inspect its path and error pairs. Storage failures can interrupt iteration. A listed file can still fail to decode. Make retries safe for already queued jobs.
+- `fetch(pointer)` returns the whole file in memory. `fetch(pointer, into=...)` writes to a path or an open binary writer instead, for files of any size, and returns `None`.
+- A path destination needs an existing parent directory. deepfetch writes a staging file beside it and replaces the path only after every check passes. It follows a link at the path and keeps an existing file's permission bits. A new file gets the usual permissions, 0666 less the umask.
+- Pass a `File` to `fetch(into=)` or `write_many` and a written path takes the file's `mtime` and `atime` from `meta`. A time with no zone, as FAT and the zip MS-DOS field store, is set as UTC. Linux cannot set a file's change or creation time, so `ctime` and `btime` stay in `meta`. Keep `meta` as the record of the source's times.
+- An open binary writer stays open. Its `write` must return a byte count. The async client runs writes in a worker thread.
+- By default, an archive inside the object is listed once, as a file. Pass `nested=True`, or a tuple of suffixes, to list nested archives and their contents too. This probes eligible files and costs extra reads. See [nested discovery](#list-everything-at-every-depth) for the limits.
+- Finish iteration before marking ingestion complete. If a container cannot be entered, `files` raises the first such error at the end. To accept a partial listing, pass `skipped=[]` and inspect its (path, error) pairs. A listed file can still fail to decode. Make retries safe for jobs already queued.
 - For a compressed archive, separate fetches can repeat decompression or hit the discard limit. When the selection is available together, [group the pointers](#solid-archives).
 
-The async client uses the same arguments. Use an async queue in this example.
+`files` takes the same arguments as `walk`, except that `nested` defaults to `False`. `deepfetch ls` uses `walk`, which defaults to `nested=True`, so it also lists the files inside nested archives.
+
+The async client takes the same arguments:
 
 ```python
 async def dispatch(client, bucket, key, queue):
-    async for file in client.manifest(bucket, key):
+    async for file in client.files(bucket, key):
         await queue.put(file.pointer)
 
 
@@ -83,21 +92,25 @@ async def retrieve(client, pointer, path):
     await client.fetch(pointer, into=path)
 ```
 
-For complete format metadata, directory records or a saved JSON Lines manifest, use the scan APIs below.
+For directory records, or a saved JSON Lines Manifest, use the scan APIs below.
 
 ### Address a nested file
 
-A worker that recognises an archive can resume discovery with its pointer, even after the ingest client has closed. Paths in this listing are relative to the parent. Store the relationship using the parent job ID. Use the child's own pointer to fetch it.
+A worker that fetches an archive can list it from its pointer, even after the ingest client has closed. Pass the pointer string, a `MemberPointer` or a `File` alone. Paths in this listing are relative to the parent. A file that is not an archive raises `NotAnArchive`.
 
 ```python
 def expand(client, parent, queue):
-    for child in client.manifest(parent["pointer"]):
-        queue.send({"parent_id": parent["id"], "path": child.path, "pointer": child.pointer})
+    try:
+        children = list(client.files(parent["pointer"]))
+    except deepfetch.NotAnArchive:
+        return
+    for child in children:
+        queue.send({"parent": parent["key"], "path": child.path, "pointer": child.pointer})
 ```
 
-For example, two inner ZIPs can each contain `photo.jpg`. The two child pointers identify different files even if the display names are identical. Fetching a compressed child may still require decoding part of its parent. Supply the same decryption secrets to discovery and retrieval. No secret travels in the pointer.
+For example, two inner ZIPs can each contain `photo.jpg`. The two child pointers name different files even though their paths match. Fetching a compressed child can still require decoding part of its parent. Supply the same decryption secrets to discovery and retrieval. No secret travels in the pointer.
 
-Alternatively, discover all levels in one call with `manifest(bucket, key, nested=True)`. This probes files regardless of suffix. The iterator yields each expanded archive first with `is_container=True`. To queue only the remaining files, skip those entries. An unprobed, unreadable or unrecognised file can have `is_container=False`. Keep it eligible for inspection. The flag describes discovery, not a file type. Do not dispatch a second expansion for every archive if recursive discovery already supplied its children.
+To discover every level in one call instead, use `files(bucket, key, nested=True)`. It probes files whatever their names. Each expanded archive comes first, with `is_container=True`, followed by its files. To queue only the files inside, skip those entries. A file that was not probed, or could not be read or recognised, has `is_container=False`, so keep it eligible for inspection. The flag describes discovery, not a file type. Do not expand an archive again in a worker if the recursive listing already gave its children.
 
 ## Recipes
 
@@ -147,31 +160,11 @@ async for piece in client.stream(pointer):
 checksum = digest.hexdigest()
 ```
 
-Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object. It can keep eight independent jobs active. Within each set of 64 inputs, nearby ZIP files can share a read of up to 2 MiB with up to 4 MiB of declared output. `fetch_many` orders a selection of direct members from one ZIP by offset before grouping. For `stream_many` and `write_many`, pass files in archive order when practical. These methods keep input buffering bounded. On the first read inside a stored ZIP member, Deepfetch may transfer up to 4 KiB of intervening data to avoid a second request. Budget memory for those whole files or use `stream` instead.
-
-### Stream several files
-
-Use `stream_many` when you want chunks for every file, regardless of size. Pass a finite iterable of pointers or encoded strings. Each result contains the original pointer and a chunk iterator. Finish that iterator before asking for the next result. Advancing closes the previous iterator, even if you skipped its bytes.
-
-```python
-import hashlib
-from contextlib import aclosing
-
-async with aclosing(client.stream_many(pointers)) as files:
-    async for pointer, chunks in files:
-        digest = hashlib.sha256()
-        async for chunk in chunks:
-            digest.update(chunk)
-        print(pointer, digest.hexdigest())
-```
-
-With `SyncClient`, use `contextlib.closing` and ordinary loops. Empty files produce no chunks. Accept a result only after the inner loop finishes successfully. If it raises, discard any partial output. Invalid pointer strings can fail during planning. Storage failures can also raise in the outer loop. Close the outer iterator on early exit to stop outstanding work.
-
-Small independent files can share ZIP reads. Independent files of unknown size or at least 16 MiB stream individually. Set `stream_at` in bytes to change this threshold. This does not cap process memory. Solid blocks decode once. Large members stream as the decoder reaches them. Repeated or overlapping requests within a block can still buffer a whole file. Skipping a member can require decoding the remaining bytes to reach the next file. Results can arrive out of input order.
+Use one stream per large file and limit the number you run at once. `fetch_many` returns each file as one bytes object and keeps up to eight independent reads in flight. Nearby stored and Deflate files of one ZIP share a read of up to 2 MiB with up to 4 MiB of declared output, grouped by offset across the whole selection. On the first read inside a stored ZIP Member, deepfetch can transfer up to 4 KiB of intervening data to avoid a second request. Budget memory for whole files, or use `write_many` or `stream` instead.
 
 ### Fetch nearby ZIP files together
 
-When you already have several pointers, pass them together in scan order. Nearby stored or Deflate Members of the same pinned ZIP can share a storage request. Each Member still gets its own header, size and CRC checks. Scattered files may see little change. You do not need to sort offsets or wait for more work.
+When you already have several pointers, pass them together. Nearby stored or Deflate Members of the same pinned ZIP share a storage request, in whatever order you give them. Each Member keeps its own header, size and CRC checks. Scattered files see little change. You do not need to sort offsets or wait for more work.
 
 ```python
 async for pointer, result in client.fetch_many(pointers):
@@ -181,9 +174,9 @@ async for pointer, result in client.fetch_many(pointers):
     print(pointer, len(result))
 ```
 
-Results can arrive out of order. Match each result by its pointer. A storage error raises and ends the call. For large sets, submit bounded batches. Keep all the pointers for a [solid block](#solid-archives) together.
+Results can arrive out of order, so match each result by its pointer. A storage error raises and ends the call. For large sets, submit bounded batches, and keep all the pointers of a [solid block](#solid-archives) together. To write files instead of holding them in memory, pass the same pointers to `write_many`.
 
-[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to collect the pointers and read all files, or `--async` to use the async client. It prints the Member key, byte count and SHA-256. Batch mode retains the pointer list and calls `stream_many`.
+[Local examples](../examples/local_jobs.py) show a scanner and a fresh worker using either client. The example reads the first file by default. Pass `--batch` to write every file with `write_many`, or `--async` to use the async client. It prints the Member key, byte count and SHA-256.
 
 ### Synchronous code and dramatiq
 
@@ -226,11 +219,11 @@ To inspect only selected names, use `client.walk(bucket, key, nested=(".zip", ".
 
 ### Fan out across workers
 
-A pipeline that spreads work over many workers scans one level per message instead of walking:
+A pipeline that spreads work over many workers lists one level per message instead of walking:
 
-1. Scan the object. Send partitions (`kind == "container"`) back to the scan queue, and files to the fetch queue.
-2. In the fetch worker, read the file. If `deepfetch.detect_format(first_2_kib)` names a format, send it to the scan queue.
-3. In the scan worker, `client.scan_member(pointer)` scans what a file or partition holds. Catch `NotAnArchive` and treat the item as a plain file: its first bytes only looked like an Archive.
+1. List the object with `files(bucket, key)` and send each file to the fetch queue.
+2. In the fetch worker, read the file. If `deepfetch.detect_format(first_2_kib)` names a format, send its pointer to the listing queue.
+3. In the listing worker, `files(pointer)` lists what the file holds. Catch `NotAnArchive` and treat the file as a plain file: its first bytes only looked like an Archive.
 
 [examples/worker-pipeline](../examples/worker-pipeline) is this pipeline, complete, on dramatiq, RabbitMQ, an S3-compatible server and Mongo.
 
@@ -325,7 +318,7 @@ print(scan.header.image.md5, scan.header.image.info.get("case_number"))
 
 ### Passwords and volume keys
 
-Pass `password=` (a str is UTF-8) to `fetch`, `stream`, `scan_member` and `walk` for encrypted zip and 7z Members. A 7z whose header is encrypted also needs it on `scan`. `ZipRecord.encrypted` and `SevenZipRecord.encrypted` say which files need one. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
+Pass `password=` (a str is UTF-8) to `files`, `walk`, `scan_member`, `fetch`, `stream`, `fetch_many` and `write_many` for encrypted zip and 7z Members. A 7z whose header is encrypted also needs it on `scan`. `ZipRecord.encrypted` and `SevenZipRecord.encrypted` say which files need one. A wrong password raises `WrongPassword`. `fetch(..., raw=True)` returns the encrypted bytes without one.
 
 `EncryptedMember.password_helps` is False for encryption deepfetch does not open: PKWARE strong encryption, EFS, fscrypt, FileVault and EnCase. A scan marks a zip Member with PKWARE strong encryption in `ZipRecord.strong`, and its fetch raises before any GET, with or without a password. A pointer from a scan before 1.4.2 has no such mark: its fetch with no password says a password may help, and one with a password says it does not. `EncryptedMember.extra` is `"aes"` when a BitLocker volume needs `deepfetch[aes]` installed first.
 
