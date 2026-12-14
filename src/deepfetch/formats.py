@@ -57,6 +57,11 @@ def is_tar(block: bytes) -> bool:
     """Whether `block` is a valid tar header: 512 bytes with a good checksum."""
     if len(block) < 512:
         return False
+    # Most heads fail here: the checksum field up to its first NUL holds octal
+    # digits and spaces, or is a base-256 number, before tarfile parses anything.
+    field = block[148:156].split(b"\0", 1)[0]
+    if field[:1] not in (b"\x80", b"\xff") and field.translate(None, b"01234567 "):
+        return False
     try:
         tarfile.TarInfo.frombuf(block[:512], "utf-8", "surrogateescape")
     except tarfile.HeaderError:
