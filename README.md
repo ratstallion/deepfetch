@@ -33,6 +33,22 @@ with TemporaryDirectory() as root:
 
 `LocalReader(root)` reads `root/bucket/key`, and here the bucket is `.`. For S3, use `SyncClient()` with a bucket and an object key. `Client()` is the async equivalent.
 
+## Which call to use
+
+| To | Call |
+| --- | --- |
+| List the files of an object | `files(bucket, key)` |
+| Also list the files inside archives within it | `files(bucket, key, nested=True)` |
+| List the files inside one file you listed earlier | `files(pointer)` |
+| Read one file into memory | `fetch(pointer)` |
+| Write one file of any size to a path or writer | `fetch(pointer, into=path)` |
+| Read a large file in pieces | `stream(pointer)` |
+| Read many files into memory | `fetch_many(pointers)` |
+| Write many files to paths, or into one ZIP | `write_many(pointers, open_file)` |
+| Save a whole listing as a file | `write_manifest(scan, path)` |
+
+Every call that takes a pointer also takes the pointer string or a `File`. The [guide](https://github.com/ratstallion/deepfetch/blob/main/docs/guide.md) covers each call.
+
 ## Dispatch files to workers
 
 `files` lists the files of an object and `fetch` reads one. Each `File` has a path, a name, a size in bytes when known, a pointer string and `meta`, the file's timestamps, mode, owner and attributes as the format stores them. Queue the pointer, and store `meta` with it for a forensic record. A separate worker reads the pointer without listing the source again. Two files with the same path have different pointers.

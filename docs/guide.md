@@ -66,7 +66,7 @@ def write_bundle(client, bundle, output_names):
     return client.write_many(output_names, open_file)
 ```
 
-Here `bundle` is a writable `zipfile.ZipFile`, and `output_names` maps each distinct pointer to a unique output name. `write_many` calls `open_file` with each pointer as given. It accepts a path, or a context manager that yields a binary writer. Paths are written alongside each other. Context managers are opened one at a time, so a single archive writer can take every file. While that writer is busy, up to 256 MiB of large files are read ahead into memory, so their reads overlap. It overlaps up to eight reads, shares ranges between nearby ZIP files in any input order and decodes each solid block once. Files of 16 MiB or more stream to their destination. Files are written as their reads finish, not in input order. It returns the number of files written.
+Here `bundle` is a writable `zipfile.ZipFile`, and `output_names` maps each distinct pointer to a unique output name. `write_many` calls `open_file` with each pointer as given. It accepts a path, or a context manager that yields a binary writer. Paths are written alongside each other. Context managers are opened one at a time, so a single archive writer can take every file. It overlaps up to eight reads, shares ranges between nearby ZIP files in any input order and decodes each solid block once. Files that are read and wait for their writer stay in memory, up to 256 MiB in all. Files of 16 MiB or more stream to a path. With one archive writer, they are read into memory first, so their reads overlap, and only a file larger than 256 MiB streams. Files are written as their reads finish, not in input order. It returns the number of files written.
 
 A file whose own read or checks fail is not written, and the rest go on. Pass `failed=[]` to collect each (pointer, error) pair. Without it, the first error raises once every other file is written. A storage error, such as `ObjectChanged` or `ShortRead`, raises at once. A failed file can leave partial bytes in a writer you supplied, so discard an unfinished bundle on any error.
 
@@ -226,6 +226,32 @@ A pipeline that spreads work over many workers lists one level per message inste
 3. In the listing worker, `files(pointer)` lists what the file holds. Catch `NotAnArchive` and treat the file as a plain file: its first bytes only looked like an Archive.
 
 [examples/worker-pipeline](../examples/worker-pipeline) is this pipeline, complete, on dramatiq, RabbitMQ, an S3-compatible server and Mongo.
+
+### List and bundle a phone extraction
+
+A full file system extraction of a phone is usually a stored ZIP64 of the device's files. Vendors often wrap it in an outer ZIP together with keychain files and hashes. The numbers below come from two public extractions on an S3-compatible server over a 1 Gb link: an iPhone 14 Plus (294,934 files, 18 GiB) and a Samsung A53 (131,416 files, 36 GiB).
+
+1. If the extraction is inside a Deflate-compressed outer ZIP, copy the inner ZIP out to its own object first. Inside a compressed Member, every fetch decodes the inner ZIP from its start, and a file more than `discard_limit` (64 MiB) into it raises `DiscardLimitExceeded`.
+2. List the files with `files(bucket, key)`. The iPhone listing took 5.6 s and 20 GETs.
+3. To list the files inside the archives the phone holds as well, such as APKs, 7z files and gzip files, pass `nested=True`. The iPhone listing grew to 420,710 files in 171 s, and the Samsung listing to 1,035,144 files in 359 s. To spread that work over workers instead, use the [fan-out pipeline](#fan-out-across-workers).
+4. Fetch selections with `write_many`, or `fetch_many` when the files fit in memory. A ZIP bundle of 29,496 iPhone files took 25 s, with 5,265 GETs.
+
+```python
+import zipfile
+
+def bundle(client, files, path):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
+        names = {file.pointer: file.path.lstrip("/") for file in files}
+
+        def open_file(file):
+            return archive.open(zipfile.ZipInfo(names[file.pointer]), "w", force_zip64=True)
+
+        failed = []
+        client.write_many(files, open_file, failed=failed)
+        return failed
+```
+
+An Android extraction lists some files under several paths, because the device mounts one directory at several places. The Samsung extraction holds each app's private files under `/data/data`, `/data/user/0` and `/data_mirror/data_ce/null/0`, and shared storage under six paths. Each copy is its own ZIP entry with its own pointer. To fetch each content once, group ZIP records from `walk(bucket, key, nested=False)` by `record.size` and `record.crc32`, and confirm a match with a hash after the fetch.
 
 ### Store an E01 layout
 
