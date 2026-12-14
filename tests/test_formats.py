@@ -4,6 +4,7 @@ import importlib
 import struct
 import subprocess
 import sys
+import tarfile
 import typing
 
 import pytest
@@ -48,3 +49,22 @@ def test_a_zip_head_that_also_reads_as_a_partition_table_names_another_format():
     assert formats.detect_format(bytes(head)) == "zip"
     assert formats.other_format(bytes(head))  # as in 1.4.1: zip is not trusted alone
     assert not formats.other_format(b"PK\x03\x04" + bytes(508))
+
+
+@pytest.mark.parametrize("fmt", [tarfile.USTAR_FORMAT, tarfile.GNU_FORMAT, tarfile.PAX_FORMAT])
+def test_is_tar_accepts_each_writer_and_rejects_a_bad_checksum_field(fmt):
+    from deepfetch.formats import is_tar
+
+    info = tarfile.TarInfo("a.txt")
+    info.size = 3
+    head = info.tobuf(fmt)[:512]
+    assert is_tar(head)
+    v7 = bytearray(head)
+    v7[257:265] = bytes(8)  # no ustar magic: a v7 header
+    v7[148:156] = b"        "
+    v7[148:154] = b"%06o" % sum(v7)
+    v7[154:156] = b"\0 "
+    assert is_tar(bytes(v7))
+    bad = bytearray(head)
+    bad[148:156] = b"12345+7\0"
+    assert not is_tar(bytes(bad))
