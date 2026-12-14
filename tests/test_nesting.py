@@ -498,3 +498,14 @@ async def test_walk_probes_nearby_files_and_nested_archives_through_shared_block
         reader.calls.clear()
         assert await client.fetch(files[0]) == plain[0][1]
         assert reader.gets() and all(end - start < 1 << 16 for _, _, start, end in reader.gets())
+
+
+async def test_walk_probes_of_files_far_apart_read_only_their_own_bytes():
+    rnd = random.Random(6)
+    reader = MemoryReader()
+    reader.put(zipfix.make([(f"big{i}.bin", rnd.randbytes(3 << 20)) for i in range(6)]))
+    async with Client(reader) as client:
+        reader.calls.clear()
+        assert len([f async for f in client.files("b", "a.zip", nested=True)]) == 6
+        probes = [end - start for _, _, start, end in reader.gets() if end - start < 1 << 20]
+        assert len(probes) >= 6 and sum(end - start for _, _, start, end in reader.gets()) < 1 << 20
