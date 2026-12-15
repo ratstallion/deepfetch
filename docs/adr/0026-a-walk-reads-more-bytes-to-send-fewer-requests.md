@@ -38,10 +38,10 @@ The best `BLOCK` and `AHEAD` depend on the store. On a 1 GbE network the walk is
 | 1 MiB, 4 (1.9) | 170, 9.8 GiB | 336, 20.1 GiB | 9.0 |
 | 1 MiB, 0 | 233, 7.1 GiB | | |
 | 512 KiB, 8 | | | 9.7 |
-| 256 KiB, 4 (1.10 default) | 120, 5.9 GiB | 234, 11.5 GiB | 17.8 |
+| 256 KiB, 4 (1.10 default) | 120, 5.9 GiB | 234 to 236, 11.5 GiB | 17.8 |
 | 256 KiB, 16 | 130, 7.8 GiB | 272, 15.6 GiB | 10.7 |
 | 128 KiB, 8 | 109, 5.3 GiB | | |
 
 Reading ahead only when the block before a miss is cached saved 4% of bytes on the iPhone walk and changed no time. Most extra bytes come from whole blocks around probes of files of a few hundred KiB, not from read-ahead.
 
-From these numbers, 1.10 made the block a client setting, `walk_block`, and set its default to 256 KiB for S3-compatible storage on the caller's own network. One setting covers both kinds of store: with four blocks read ahead, 256 KiB is the best measured setting on 1 GbE and 1 MiB the best with 30 ms per GET. Cloud S3 callers pass `walk_block=1 << 20`.
+From these numbers, 1.10 made the block a client setting, `walk_block`, and set its default to 256 KiB for S3-compatible storage on the caller's own network. No one value suits both kinds of store, but one setting is enough: with four blocks read ahead, 256 KiB is the best measured block on 1 GbE and 1 MiB the best with 30 ms per GET, so only the block size changes between them. Cloud S3 callers pass `walk_block=1 << 20`.

@@ -684,7 +684,11 @@ async def test_a_walk_reads_blocks_of_the_clients_walk_block(block):
     assert ((64 << 10) + (1 << 20) - block) not in ranges
 
 
-@pytest.mark.parametrize("bad", [0, 1000, 32 << 20, 1.5, True, None])
+@pytest.mark.parametrize("bad", [-1, 0, 1000, 32 << 20, 1.5, True, None])
 def test_walk_block_must_be_a_size_from_4_kib_to_16_mib(bad):
+    from deepfetch import SyncClient
+
     with pytest.raises(ValueError, match="walk_block"):
         Client(MemoryReader(), walk_block=bad)
+    with pytest.raises(ValueError, match="walk_block"):
+        SyncClient(MemoryReader(), walk_block=bad)

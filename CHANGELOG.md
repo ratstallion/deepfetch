@@ -10,7 +10,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - `Client(walk_block=)` and `SyncClient(walk_block=)` set the block size of a walk's shared reads, from 4 KiB to 16 MiB. Use the default for S3-compatible storage on your own network, and `walk_block=1 << 20` for cloud S3, where a walk with 30 ms per GET takes about half as long. See [ADR 0026](docs/adr/0026-a-walk-reads-more-bytes-to-send-fewer-requests.md).
 
 ### Changed
-- A walk reads 256 KiB blocks by default, down from 1 MiB. Over a 1 Gb link, a nested listing of a 295,000-file iPhone extraction fell from 170 s and 9.8 GiB read to 120 s and 5.9 GiB, and of a 131,000-file Samsung extraction from 336 s and 20.1 GiB to 236 s and 11.5 GiB. Each sends about 2.5 times as many GETs: 27,549 and 55,469.
+- A walk reads 256 KiB blocks by default, down from 1 MiB. Over a 1 Gb link, a nested listing of a 295,000-file iPhone extraction (420,710 files listed with nesting) fell from 170 s and 9.8 GiB read to 120 s and 5.9 GiB, and of a 131,000-file Samsung extraction (1,035,144 listed) from 336 s and 20.1 GiB to 236 s and 11.5 GiB. They send 2.3 to 2.5 times as many GETs: 27,549 and 55,469.
 
 ## 1.9.0 - 2026-12-15
 
