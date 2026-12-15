@@ -3,7 +3,7 @@
 name: ci
 on:
   push:
-    branches: [main, release/1.9]
+    branches: [main, "release/**"]
   pull_request:
 
 jobs:
