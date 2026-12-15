@@ -45,6 +45,11 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - `fetch_many` can read nearby stored and Deflate ZIP Members in one request. Each Member retains its own checks and result.
 - Parallel reads can pass large storage chunks through without first joining them into one range buffer.
 
+## 1.8.1 - 2026-12-14
+
+### Changed
+- Package metadata and the copyright notice use the project maintainer's handle, `ratstallion`. Runtime behaviour and pointer formats are unchanged.
+
 ## 1.8.0 - 2026-12-13
 
 ### Upgrading
