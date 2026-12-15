@@ -624,3 +624,41 @@ async def test_a_walk_frees_its_blocks_when_it_ends(monkeypatch):
         for _ in range(2):
             assert len([f async for f in client.files("b", "a.zip", nested=True)]) == 400
         assert len(windows) == 2 and all(w.closed and not w.blocks for w in windows)
+
+
+async def test_a_held_decode_that_fails_lists_what_the_member_read_lists(monkeypatch):
+    import struct
+
+    from deepfetch import client as client_module
+
+    inner = zipfix.make([(f"f{i}.txt", b"line %d " % i * 300) for i in range(30)])
+    outer = bytearray(zipfix.make([("inner.zip", inner)], compression=zipfile.ZIP_DEFLATED))
+    # A wrong CRC for inner.zip: its whole decode fails the check at its end.
+    local = outer.index(b"PK\x03\x04")
+    central = outer.index(b"PK\x01\x02")
+    crc = struct.unpack_from("<I", outer, local + 14)[0] ^ 1
+    struct.pack_into("<I", outer, local + 14, crc)
+    struct.pack_into("<I", outer, central + 16, crc)
+
+    async def listing():
+        reader = MemoryReader()
+        reader.put(bytes(outer), key="a.zip")
+        skipped = []
+        async with Client(reader) as client:
+            paths = sorted([f.path async for f in client.files("b", "a.zip", nested=True, skipped=skipped)])
+        return paths, [(path, type(e).__name__) for path, e in skipped]
+
+    from deepfetch import source
+
+    failed = []
+    loaded = source.HeldSource._loaded
+
+    def counted(self, loading):
+        loaded(self, loading)
+        failed.append(self._failed)
+
+    monkeypatch.setattr(source.HeldSource, "_loaded", counted)
+    held = await listing()
+    assert failed == [True]
+    monkeypatch.setattr(client_module, "HELD_MAX", 0)  # no held decodes: the Member read as before
+    assert held == await listing()

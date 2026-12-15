@@ -303,7 +303,10 @@ class HeldPool:
             held.drop()
 
     def clear(self) -> None:
+        """Drop every kept source and cancel the loads in flight: the client closes."""
         for held in list(self._kept):
+            if held._loading is not None:
+                held._loading.cancel()
             self.release(held)
 
 
