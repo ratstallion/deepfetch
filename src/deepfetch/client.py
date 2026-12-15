@@ -72,7 +72,7 @@ if TYPE_CHECKING:
 from .storage.base import UNPINNED, ByteSource, ObjectReader, ObjectWriter, UploadSink, can_upload
 from .archives.tar import scan_tar
 from .archives.zip import NotZip, scan_zip
-from .parts import WINDOWED, Parts, Window
+from .parts import BLOCK, WINDOWED, Parts, Window
 
 # The default most bytes one fetch may decode and discard to reach its start
 # ("Decide what a read inside compressed bytes may cost").
@@ -140,7 +140,10 @@ class Client:
     for MinIO. The writer defaults to the reader when the reader can also upload.
     `discard_limit` is the default for every fetch and stream (see `fetch`).
     `decoders` maps compression method codes to decoder factories and overrides
-    the built-ins (ADR 0006).
+    the built-ins (ADR 0006). `walk_block` is the block a walk reads where its
+    probes lie close together: 256 KiB suits storage on your network, where
+    bandwidth is the limit, and 1 MiB suits cloud S3, where each GET's latency is
+    (ADR 0026). A walk keeps 64 such blocks.
     """
 
     def __init__(
@@ -151,8 +154,11 @@ class Client:
         decoders: Mapping[int, DecoderFactory] | None = None,
         mount_cache_size: int = 256,
         discard_limit: int | None = DISCARD_LIMIT,
+        walk_block: int = BLOCK,
         **store_kwargs,
     ) -> None:
+        if isinstance(walk_block, bool) or not isinstance(walk_block, int) or not 4 << 10 <= walk_block <= 16 << 20:
+            raise ValueError("walk_block is a number of bytes from 4 KiB to 16 MiB")
         if reader is None:
             from .storage.obstore import ObstoreReader
 
@@ -163,6 +169,7 @@ class Client:
         self.writer = writer if writer is not None else (reader if can_upload(reader) else None)
         self._decoders = dict(decoders or {})
         self.discard_limit = discard_limit
+        self.walk_block = walk_block
         # Mounted Containers keyed by (source, Layers above, format), least recently used first.
         self._mounted: OrderedDict[tuple, object] = OrderedDict()
         self._sized: set[tuple] = set()  # keys of mounted Containers with a cache: those with `nbytes`
@@ -296,10 +303,10 @@ class Client:
         `nested=(".zip", ".tar.gz")`, to probe only matching files, case insensitively.
         With the default `nested=True`, each file whose first 2 KiB name
         a format deepfetch reads is scanned too, up to `concurrency` probes at a
-        time. Probes of files close together share 1 MiB block reads, with four
-        blocks read ahead, so a phone extraction of 300,000 small files costs a
-        few thousand GETs, not one per file. The walk keeps up to 64 MiB of
-        blocks and frees them when it ends (ADR 0026). A file that turns out not to be an Archive, or that
+        time. Probes of files close together share block reads of the client's
+        `walk_block`, with four blocks read ahead, so a phone extraction of
+        300,000 small files costs tens of thousands of GETs, not one per file.
+        The walk keeps up to 64 blocks and frees them when it ends (ADR 0026). A file that turns out not to be an Archive, or that
         deepfetch cannot open (encrypted with no password, an unsupported method,
         corrupt), is yielded as a file and not entered. Nesting stops at WALK_DEPTH
         Layers, so a zip that contains itself ends. With `snapshots`, each NTFS
@@ -339,7 +346,7 @@ class Client:
             scan = await self.scan_member(bucket, password=password, keys=keys, deleted=deleted)
         else:
             scan = await self.scan(bucket, key, version_id=version_id, password=password, keys=keys, deleted=deleted)
-        window = Window()
+        window = Window(self.walk_block)
         try:
             async with contextlib.aclosing(self._walk(scan, "", nested, max(1, concurrency), password, keys, deleted,
                                                       snapshots, skipped, window)) as items:

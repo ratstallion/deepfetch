@@ -40,7 +40,8 @@ An installed extra that cannot be used (`lzfse` on Windows, a broken install) em
 ## API
 
 ```python
-Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard_limit=64 << 20, **s3store_kwargs)
+Client(reader=None, *, writer=None, decoders=None, mount_cache_size=256, discard_limit=64 << 20, walk_block=256 << 10,
+       **s3store_kwargs)  # walk_block: 1 << 20 for cloud S3 (ADR 0026)
 SyncClient(...)   # same arguments and methods, blocking; one per process, shared by threads; close() or `with`
 
 client.files(bucket, key_or_parts, *, nested=False, concurrency=64, version_id=None, password=None, keys=(),

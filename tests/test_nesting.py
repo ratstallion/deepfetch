@@ -612,8 +612,8 @@ async def test_a_walk_frees_its_blocks_when_it_ends(monkeypatch):
     windows = []
     window = parts.Window
 
-    def kept():
-        windows.append(window())
+    def kept(*args):
+        windows.append(window(*args))
         return windows[-1]
 
     monkeypatch.setattr("deepfetch.client.Window", kept)
@@ -662,3 +662,29 @@ async def test_a_held_decode_that_fails_lists_what_the_member_read_lists(monkeyp
     assert failed == [True]
     monkeypatch.setattr(client_module, "HELD_MAX", 0)  # no held decodes: the Member read as before
     assert held == await listing()
+
+
+@pytest.mark.parametrize("block", [64 << 10, 1 << 20])
+async def test_a_walk_reads_blocks_of_the_clients_walk_block(block):
+    rnd = random.Random(10)
+    reader = MemoryReader()
+    reader.put(zipfix.make([(f"f{i}.bin", rnd.randbytes(3000)) for i in range(800)]), key="a.zip")
+    ranges = []
+    read_range = reader.read_range
+
+    def recorded(obj, start, end):
+        ranges.append(end - start)
+        return read_range(obj, start, end)
+
+    reader.read_range = recorded
+    async with Client(reader, walk_block=block) as client:
+        assert len([f async for f in client.files("b", "a.zip", nested=True)]) == 800
+    # Probes close together read whole blocks of the given size, not of the other one.
+    assert block in ranges
+    assert ((64 << 10) + (1 << 20) - block) not in ranges
+
+
+@pytest.mark.parametrize("bad", [0, 1000, 32 << 20, 1.5, True, None])
+def test_walk_block_must_be_a_size_from_4_kib_to_16_mib(bad):
+    with pytest.raises(ValueError, match="walk_block"):
+        Client(MemoryReader(), walk_block=bad)
