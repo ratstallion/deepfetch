@@ -28,3 +28,18 @@ The iPhone walk reads 13 times the bytes with 66 times fewer requests. The Samsu
 - Where bytes cost more than requests, a walk now costs more. That holds across cloud regions, over the internet, and on metered links. Inside one region or on a local network the trade is a gain.
 - To move back towards fewer bytes, in order of effect: lower `BLOCK`, set `AHEAD` to 0, or stop setting `WINDOWED` in `_walk`'s `inside`. Lower `HELD_MAX` only if memory is the problem, since held decodes cut bytes read as well as time.
 - Each cache has a fixed bound, listed above. Outside a walk, `fetch`, `fetch_many` and `write_many` neither read whole blocks nor start a held decode, so they read only the bytes they need. They do use a decode a walk has already kept.
+
+## Tuning data
+
+The best `BLOCK` and `AHEAD` depend on the store. On a 1 GbE network the walk is limited by bandwidth, so smaller blocks are faster. With 30 ms per GET and no bandwidth limit, the walk is limited by latency, and what counts is how far ahead it reads. Walk times in seconds, measured 2026-12-15:
+
+| `BLOCK`, `AHEAD` | iPhone, 1 GbE | Samsung, 1 GbE | 80,200-file synthetic, 30 ms per GET |
+| --- | ---: | ---: | ---: |
+| 1 MiB, 4 (default) | 170, 9.8 GiB | 336, 20.1 GiB | 9.0 |
+| 1 MiB, 0 | 233, 7.1 GiB | | |
+| 512 KiB, 8 | | | 9.7 |
+| 256 KiB, 4 | 120, 5.9 GiB | 234, 11.5 GiB | 17.8 |
+| 256 KiB, 16 | 130, 7.8 GiB | 272, 15.6 GiB | 10.7 |
+| 128 KiB, 8 | 109, 5.3 GiB | | |
+
+Reading ahead only when the block before a miss is cached saved 4% of bytes on the iPhone walk and changed no time. Most extra bytes come from whole blocks around probes of files of a few hundred KiB, not from read-ahead.
